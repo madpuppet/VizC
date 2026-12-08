@@ -13,9 +13,9 @@ enum class Tok {
     FloatLit,
     // keywords
     KwNumeric, KwVoid, // KwNumeric: i8 u8 i16 u16 i32 u32 i64 u64 f32 f64 (spelling in text)
-    KwStruct, KwReturn, KwExtern, KwThis, KwFunction,
+    KwStruct, KwReturn, KwExtern, KwThis, KwFunction, KwCast,
     // punctuation
-    LParen, RParen, LBrace, RBrace, LBracket, RBracket, Semi, Comma, Dot, Assign, Bind, PlusAssign, MinusAssign, StarAssign, SlashAssign,
+    LParen, RParen, LBrace, RBrace, LBracket, RBracket, Semi, Comma, Dot, Assign, Bind, Less, Greater, PlusAssign, MinusAssign, StarAssign, SlashAssign,
     Plus, Minus, Star, Slash, Percent, Pipe, Amp, Caret,
 };
 

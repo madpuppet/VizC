@@ -402,13 +402,9 @@ ExprPtr Parser::parseUnary() {
         advance();
         return parseUnary();
     }
-    // C-style cast: (u8)x. Only built-in types can be cast to, so "(name)" stays a parenthesised expression.
-    if (t.kind == Tok::LParen && isBuiltinTypeTok(peek(1).kind) && peek(2).kind == Tok::RParen) {
-        advance();
-        TypeRef target = parseType();
-        expect(Tok::RParen, "to close cast");
-        return std::make_unique<CastExpr>(t.loc, std::move(target), parseUnary(), false);
-    }
+    // The old C-style cast, (u8)x, is gone: every conversion is written cast<u8>(x).
+    if (t.kind == Tok::LParen && isBuiltinTypeTok(peek(1).kind) && peek(2).kind == Tok::RParen)
+        fail(t.loc, "C-style casts are not supported; write cast<" + peek(1).text + ">(value)");
     return parsePostfix();
 }
 
@@ -465,6 +461,16 @@ ExprPtr Parser::parsePrimary() {
         return std::make_unique<ThisExpr>(t.loc);
     case Tok::LBracket:
         return parseLambda();
+    case Tok::KwCast: { // cast<T>(value): the only way to convert a value to another type
+        advance();
+        expect(Tok::Less, "after 'cast', as in cast<u32>(value)");
+        TypeRef target = parseType();
+        expect(Tok::Greater, "to close the type in cast<...>");
+        expect(Tok::LParen, "after cast<...>, as in cast<u32>(value)");
+        ExprPtr operand = parseExpr();
+        expect(Tok::RParen, "to close cast<...>(value)");
+        return std::make_unique<CastExpr>(t.loc, std::move(target), std::move(operand), false);
+    }
     case Tok::Ident: {
         advance();
         if (check(Tok::LParen)) {

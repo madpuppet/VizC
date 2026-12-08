@@ -1,0 +1,2 @@
+// expect: C-style casts are not supported; write cast<u8>(value)
+i32 f() { i32 x = 1; u8 b = (u8)x; return 0; };

@@ -43,14 +43,11 @@ struct Type {
     static const Type* numeric(const std::string& name);
 };
 
-// True if every value of type `from` converts to `to` exactly:
-//   integers widen to a larger integer of the same signedness, and unsigned widens to a larger signed type;
-//   integers convert to a float whose mantissa holds them (f32: up to 16 bits, f64: up to 32 bits);
-//   f32 widens to f64.
+// VIZC has no implicit conversions; these are only used to type arithmetic on literals alone (1 + 2.5 is f64).
+// True if every value of type `from` converts to `to` exactly.
 bool isWidening(const Type* from, const Type* to);
 
-// The smallest type that both operands of a binary operator widen to, or null if there is none
-// (e.g. i64 and u64, or u64 and f64).
+// The smallest type that both widen to, or null if there is none.
 const Type* commonType(const Type* a, const Type* b);
 
 // Range of an integer type, as int64 (lo) and uint64 (hi).

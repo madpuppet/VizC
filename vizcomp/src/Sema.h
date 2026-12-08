@@ -5,7 +5,7 @@
 
 namespace viz {
 
-// Resolves names and types, inserts implicit conversions and checks the rules.
+// Resolves names and types and checks the rules. There are no implicit conversions: only literals adapt.
 // All top-level names (structs, globals, functions, methods) are collected first,
 // so declaration order never matters: there are no headers or forward declarations.
 class Sema {

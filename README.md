@@ -144,23 +144,17 @@ i32 useIt()
 * **Types:** `i8 u8 i16 u16 i32 u32 i64 u64` (signed and unsigned integers) and `f32 f64` (IEEE floats).
   Integer arithmetic wraps in the type's own width. `/` and `%` are signed or unsigned to match the type.
 * **Operators:** `+ - * / %` and, for integers, `|` `&` `^`. Precedence follows C (`|` lowest, then `^`, `&`, `+ -`, `* / %`).
-  Compound assignment `+= -= *= /=` works on variables, fields and references: `x += v` is `x = x + v`, and
-  the result must convert back to `x`'s type without loss (so `u8 b; b += myInt;` needs a cast).
-* **Conversions:** only conversions that keep every value are implicit:
-  * an integer to a larger integer of the same signedness (`i8 → i16 → i32 → i64`, `u8 → u16 → u32 → u64`);
-  * an unsigned integer to a larger signed one (`u8 → i16`, `u16 → i32`, `u32 → i64`), never signed to unsigned
-    and never between same-size types (`i32 ↔ u32` needs a cast);
-  * an integer to a float that holds it exactly: up to 16 bits to `f32`, up to 32 bits to `f64`
-    (`i32 → f32` and `i64 → f64` need a cast);
-  * `f32 → f64`.
-
-  Everything else needs a cast, e.g. `(u8)x`, `(f32)d`, `(i32)u`. When the two sides of an operator differ,
-  both convert to the smallest type that holds every value of both: `i8 + u8` is `i16`, `i32 + u32` is `i64`,
-  `f32 + i32` is `f64`. `i64 + u64` has no such type, so one side needs a cast.
-* **Literals:** an integer literal is `i32` if it fits, else `i64`, else `u64`, and adapts to the type it's used
-  with if its value fits, so `u8 b = 256;` is an error and `myByte + 1` stays `u8`. Constant expressions may
-  narrow the same way (`u8 m = 0xF0 | 0x0F;`). Float literals and constant float expressions adapt to `f32`,
-  rounded to the nearest `f32` value.
+  Compound assignment `+= -= *= /=` works on variables, fields and references: `x += v` is `x = x + v`, so
+  `v` must have `x`'s type (`u8 b; b += cast<u8>(myInt);`).
+* **Conversions:** there are no implicit conversions. Every conversion is written `cast<T>(value)`, e.g.
+  `cast<u8>(x)`, `cast<f64>(n)`, `cast<i32>(u)`; even `u8 → i32` and `f32 → f64` need one. Casts to a smaller
+  integer wrap, and float to integer truncates. Assignments, initialisers, arguments and return values must
+  have exactly the target's type, and both sides of an operator must have the same type. The old C-style
+  `(u8)x` is an error.
+* **Literals:** the one exception. A literal adapts to the type it's used with if its value fits, so
+  `u8 b = 10;`, `x += 1` and `myF32 * 2` need no cast, while `u8 b = 256;` is an error. Arithmetic on
+  nothing but literals adapts the same way (`u8 m = 0xF0 | 0x0F;`, `f32 t = 1.0 / 3.0;`). On its own an
+  integer literal is `i32` if it fits, else `i64`, else `u64`. A float literal never becomes an integer.
 * **Variables:** globals must be initialised with constant expressions. Globals and locals without an
   initialiser start at zero, or for a struct, at its fields' default values.
 * **Structs:** inside a method, a bare field or method name refers to the current object;

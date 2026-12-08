@@ -1,4 +1,6 @@
-// All the basic types, their conversions, and compound assignment. Must print exactly numbers.expected.
+// All the basic types, cast<T>(value) conversions, and compound assignment. Must print exactly numbers.expected.
+// VIZC has no implicit conversions: every conversion is written cast<T>(value). Literals adapt to the type
+// they're used with, if their value fits.
 
 struct Stats
 {
@@ -10,19 +12,19 @@ struct Stats
     {
         total += v;
         count += 1;
-        average = (f32)total / (f32)count;
+        average = cast<f32>(total) / cast<f32>(count);
     };
 };
 
 i8  gSmall = -128;
+u64 gHuge  = 0xFFFFFFFFFFFFFFFF;
+f32 gThird = 1.0 / 3.0;                 // arithmetic on literals adapts too, rounded to f32
 
 // Small types as parameters and return values.
 i8 negate8(i8 v) { return -v; };
 u16 twice16(u16 v) { return v * 2; };
 
 function i16 Shrink(i16);
-u64 gHuge  = 0xFFFFFFFFFFFFFFFF;
-f32 gThird = 1.0 / 3.0;                 // folded as f64, then rounded to f32
 
 i32 main()
 {
@@ -51,15 +53,14 @@ i32 main()
     printU64(gHuge); printNewline();          // 18446744073709551615
     printF32(gThird); printNewline();         // 0.333333
 
-    // Implicit widening: same signedness to a larger type, unsigned to a larger signed type,
-    // small integers to floats that hold them exactly, and f32 to f64.
-    i16 ab = a;                               // i8 -> i16
-    i32 bd = d;                               // u16 -> i32
-    u64 fh = f;                               // u32 -> u64
-    i64 ef = f;                               // u32 -> i64
-    f32 cx = c;                               // i16 -> f32
-    f64 ey = e;                               // i32 -> f64
-    f64 xy = x;                               // f32 -> f64
+    // Converting to a larger type keeps the value; it still needs cast<T>.
+    i16 ab = cast<i16>(a);
+    i32 bd = cast<i32>(d);
+    u64 fh = cast<u64>(f);
+    i64 ef = cast<i64>(f);
+    f32 cx = cast<f32>(c);
+    f64 ey = cast<f64>(e);
+    f64 xy = cast<f64>(x);
     printI16(ab); printNewline();             // -100
     printI32(bd); printNewline();             // 60000
     printU64(fh); printNewline();             // 4000000000
@@ -68,11 +69,11 @@ i32 main()
     printF64(ey); printNewline();             // -2000000000.0
     printF64(xy); printNewline();             // 1.5
 
-    // Mixed operands use the smallest type that holds both.
-    printI16(a + b); printNewline();          // i8 + u8 -> i16: 100
-    printI64(e + f); printNewline();          // i32 + u32 -> i64: 2000000000
-    printF64(x + e); printNewline();          // f32 + i32 -> f64: -1999999998.5
-    printF32(x * 2); printNewline();          // literal adapts: f32 3.0
+    // Both sides of an operator must be the same type.
+    printI16(cast<i16>(a) + cast<i16>(b)); printNewline();   // 100
+    printI64(cast<i64>(e) + cast<i64>(f)); printNewline();   // 2000000000
+    printF64(cast<f64>(x) + cast<f64>(e)); printNewline();   // -1999999998.5
+    printF32(x * 2); printNewline();          // the literal adapts to f32: 3.0
 
     // Signed and unsigned division and remainder.
     i32 sneg = -7;
@@ -82,13 +83,13 @@ i32 main()
     printI32(sneg % 4); printNewline();       // -3
     printU32(big % 4); printNewline();        // 1
 
-    // Explicit casts narrow, wrap and convert.
-    printU8((u8)d); printNewline();           // 60000 & 0xFF = 96
-    printI8((i8)b); printNewline();           // 200 -> -56
-    printU32((u32)e); printNewline();         // 2294967296
-    printI32((i32)y); printNewline();         // 2
-    printF32((f32)y); printNewline();         // 2.25
-    printU64((u64)(i64)-1); printNewline();   // 18446744073709551615
+    // Casts to smaller types wrap, and float to integer truncates.
+    printU8(cast<u8>(d)); printNewline();     // 60000 & 0xFF = 96
+    printI8(cast<i8>(b)); printNewline();     // 200 -> -56
+    printU32(cast<u32>(e)); printNewline();   // 2294967296
+    printI32(cast<i32>(y)); printNewline();   // 2
+    printF32(cast<f32>(y)); printNewline();   // 2.25
+    printU64(cast<u64>(cast<i64>(-1))); printNewline();   // 18446744073709551615
 
     // Wrap-around in a type's own width.
     u8 wrap = 250;
@@ -98,7 +99,7 @@ i32 main()
     wrap2 += 1;
     printI8(wrap2); printNewline();           // -128
 
-    // Compound assignment: += -= *= /= on variables, fields, references and through methods.
+    // Compound assignment: += -= *= /= on variables, fields, references and in methods.
     i32 n = 10;
     n += 5;
     n -= 3;
@@ -106,7 +107,7 @@ i32 main()
     n /= 6;
     printI32(n); printNewline();              // 8
     f64 m = 1.0;
-    m += x;                                   // f32 widens to f64
+    m += cast<f64>(x);
     m *= 4;
     m /= 2;
     m -= 1;

@@ -1,0 +1,2 @@
+// expect: operator '+' needs both sides to be the same type, not i32 and u8; convert one with cast<i32>(value)
+i32 f() { i32 a = 1; u8 b = 2; return a + b; };

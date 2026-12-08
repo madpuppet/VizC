@@ -1,0 +1,2 @@
+// expect: cannot implicitly convert u8 to i32 in initialiser of 'n'; VIZC has no implicit conversions, use cast<i32>(value)
+i32 f() { u8 b = 1; i32 n = b; return n; };

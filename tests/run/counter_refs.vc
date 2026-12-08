@@ -7,7 +7,7 @@ struct Counter
 
     i32 total()
     {
-        return count + steps;
+        return count + cast<i32>(steps);
     };
 
     void add(i32 val)

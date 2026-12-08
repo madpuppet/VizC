@@ -1,0 +1,2 @@
+// expect: expected '>' to close the type in cast<...>
+i32 f() { i32 x = 1; u8 b = cast<u8 (x); return 0; };

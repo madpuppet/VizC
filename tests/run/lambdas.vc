@@ -51,7 +51,7 @@ i32 main() {
     f64 x = 1.5;
     f64 y = 2.25;
     i32 n = 4;
-    Mix mix = [x, y, n] (f64 p, f64 q) { return x * p + y * q + n; };
+    Mix mix = [x, y, n] (f64 p, f64 q) { return x * p + y * q + cast<f64>(n); };
     printF64(mix(2.0, 4.0)); printNewline();             // 16
     printI32(heapAllocations()); printNewline();         // 1
 
@@ -126,5 +126,5 @@ i32 makeAndDrop(i32 v) {
     f64 y = 1.0;
     Mix m = [x, y] (f64 p, f64 q) { return x * p + y * q; };
     Mix m2 = m;
-    return (i32)m2((f64)v, 6.0);
+    return cast<i32>(m2(cast<f64>(v), 6.0));
 };

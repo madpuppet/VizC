@@ -1,0 +1,2 @@
+// expect: cannot implicitly convert f32 to f64 in argument 1 of 'printF64'
+i32 f() { f32 x = 1.0; printF64(x); return 0; };

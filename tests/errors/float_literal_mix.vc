@@ -1,0 +1,2 @@
+// expect: floating literal cannot be implicitly converted to i32 in operator '*'; use cast<i32>(value)
+i32 f() { i32 n = 2; return n * 1.5; };

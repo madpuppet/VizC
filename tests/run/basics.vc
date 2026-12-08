@@ -17,16 +17,16 @@ i32 add(i32 a, i32 b) { return a + b; };
 
 f64 average(i32 a, i32 b)
 {
-    f64 total = a + b;      // i32 widens to f64 implicitly
+    f64 total = cast<f64>(a + b);   // no implicit conversions: i32 -> f64 needs a cast
     return total / 2.0;
 };
 
 u8 wrapByte(u8 x) { return x + 1; };          // literal adapts to u8, so 255 + 1 wraps to 0
-u8 lowByte(i32 x) { return (u8)(x & 0xFF); }; // narrowing needs an explicit cast
+u8 lowByte(i32 x) { return cast<u8>(x & 0xFF); }; // every conversion is an explicit cast
 i32 divide(i32 a, i32 b) { return a / b; };
 i32 modulo(i32 a, i32 b) { return a % b; };
 u8 udivide(u8 a, u8 b) { return a / b; };
-i32 toInt(f64 x) { return (i32)x; };
+i32 toInt(f64 x) { return cast<i32>(x); };
 
 i32 locals()
 {
@@ -39,7 +39,7 @@ i32 locals()
         i = i + shadow;
     }
     i = i + shadow;         // 2031 + 100 + 1
-    return i + b + (i32)f;  // 2132 + 10 + 10239
+    return i + cast<i32>(b) + cast<i32>(f);  // 2132 + 10 + 10239
 };
 
 void bumpCounter() { zeroed = zeroed + 1; };

@@ -20,6 +20,9 @@ const char* tokName(Tok t) {
     case Tok::KwExtern: return "'extern'";
     case Tok::KwThis: return "'this'";
     case Tok::KwFunction: return "'function'";
+    case Tok::KwCast: return "'cast'";
+    case Tok::Less: return "'<'";
+    case Tok::Greater: return "'>'";
     case Tok::LParen: return "'('";
     case Tok::RParen: return "')'";
     case Tok::LBrace: return "'{'";
@@ -122,6 +125,8 @@ Token Lexer::next() {
     case ',': t.kind = Tok::Comma; break;
     case '.': t.kind = Tok::Dot; break;
     case '=': t.kind = Tok::Assign; break;
+    case '<': t.kind = Tok::Less; break;
+    case '>': t.kind = Tok::Greater; break;
     case ':':
         if (peek() == '=') {
             advance();
@@ -234,7 +239,7 @@ Token Lexer::lexIdentOrKeyword() {
         {"i32", Tok::KwNumeric},   {"u32", Tok::KwNumeric},   {"i64", Tok::KwNumeric},   {"u64", Tok::KwNumeric},
         {"f32", Tok::KwNumeric},   {"f64", Tok::KwNumeric},
         {"void", Tok::KwVoid},     {"struct", Tok::KwStruct}, {"return", Tok::KwReturn},
-        {"extern", Tok::KwExtern}, {"this", Tok::KwThis},     {"function", Tok::KwFunction},
+        {"extern", Tok::KwExtern}, {"this", Tok::KwThis},     {"function", Tok::KwFunction}, {"cast", Tok::KwCast},
     };
     Token t;
     t.loc = loc_;

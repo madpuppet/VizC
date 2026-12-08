@@ -1,6 +1,6 @@
 // expect: lambda parameter 'p' is u8 but 'Callback' expects i32
 function i32 Callback(i32);
 i32 main() {
-    Callback cb = [] (u8 p) { return p; };
+    Callback cb = [] (u8 p) { return 1; };
     return 0;
 };

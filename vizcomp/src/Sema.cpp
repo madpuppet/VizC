@@ -5,7 +5,24 @@
 
 namespace viz {
 
-static bool isLiteral(const Expr& e) { return e.kind == ExprKind::IntLit || e.kind == ExprKind::FloatLit; }
+// A literal, or arithmetic on nothing but literals (e.g. 0xF0 | 0x0F, or -1). These adapt to the type
+// they're used with, if the value fits; every other conversion must be written cast<T>(value).
+static bool isLiteral(const Expr& e) {
+    switch (e.kind) {
+    case ExprKind::IntLit:
+    case ExprKind::FloatLit: return true;
+    case ExprKind::Unary: return isLiteral(*static_cast<const UnaryExpr&>(e).operand);
+    case ExprKind::Binary: {
+        auto& b = static_cast<const BinaryExpr&>(e);
+        return isLiteral(*b.lhs) && isLiteral(*b.rhs);
+    }
+    case ExprKind::Cast: { // only the conversions Sema inserted while adapting literals
+        auto& c = static_cast<const CastExpr&>(e);
+        return c.isImplicit && isLiteral(*c.operand);
+    }
+    default: return false;
+    }
+}
 
 // True if the integer constant v (of type `from`; a u64 above INT64_MAX is held as a negative int64) fits in `to`.
 static bool constFits(int64_t v, const Type* from, const Type* to) {
@@ -498,7 +515,7 @@ bool Sema::requireValue(Expr& e, const char* what) {
     return true;
 }
 
-// Converts `e` to `to`, inserting an implicit cast when the conversion is lossless.
+// Checks that `e` has type `to`. Only literals (and arithmetic on literals) adapt; anything else needs cast<T>.
 // Integer literals adapt to the target type if they fit; narrowing needs an explicit cast.
 bool Sema::coerce(ExprPtr& e, const Type* to, const std::string& context) {
     if (!e->type || !to) return false;
@@ -539,18 +556,23 @@ bool Sema::coerce(ExprPtr& e, const Type* to, const std::string& context) {
         lit.type = to;
         return true;
     }
-    if (e->kind == ExprKind::FloatLit && to->isInteger()) {
-        diag_.error(e->loc, "floating literal cannot be implicitly converted to " + to->name +
-                                " in " + context + "; use an explicit cast like (" + to->name + ")");
+    if (e->type->isFloat() && to->isInteger() && isLiteral(*e)) {
+        diag_.error(e->loc, "floating literal cannot be implicitly converted to " + to->name + " in " + context +
+                                "; use cast<" + to->name + ">(value)");
         return false;
     }
-    // A constant integer expression may narrow if its value fits, e.g. u8 m = 0xF0 | 0x0F;
+    // Arithmetic on literals adapts like a literal if its value fits, e.g. u8 m = 0xF0 | 0x0F; f32 t = 1.0 / 3.0;
     ConstValue cv;
-    bool narrowConstant = e->type->isInteger() && to->isInteger() && evalConstant(*e, cv, nullptr) &&
-                          constFits(cv.i, e->type, to);
-    // ...and a constant float expression may round to f32, like a float literal: f32 third = 1.0 / 3.0;
-    narrowConstant = narrowConstant || (e->type->isFloat() && to->kind == TypeKind::F32 && evalConstant(*e, cv, nullptr));
-    if (narrowConstant || isWidening(e->type, to)) {
+    bool adapts = false;
+    if (isLiteral(*e) && evalConstant(*e, cv, nullptr)) {
+        if (to->isFloat()) adapts = true;
+        else if (!constFits(cv.i, e->type, to))
+            diag_.error(e->loc, "constant " + constText(cv.i, e->type) + " does not fit in " + to->name + " (range " +
+                                    rangeText(to) + ")");
+        else adapts = true;
+        if (!adapts) return false;
+    }
+    if (adapts) {
         SourceLoc loc = e->loc;
         TypeRef tr{to->name, loc, to};
         auto cast = std::make_unique<CastExpr>(loc, tr, std::move(e), true);
@@ -559,7 +581,7 @@ bool Sema::coerce(ExprPtr& e, const Type* to, const std::string& context) {
         return true;
     }
     diag_.error(e->loc, "cannot implicitly convert " + e->type->name + " to " + to->name + " in " + context +
-                            " (possible loss of data); use an explicit cast like (" + to->name + ")");
+                            "; VIZC has no implicit conversions, use cast<" + to->name + ">(value)");
     return false;
 }
 
@@ -692,19 +714,18 @@ void Sema::checkExpr(ExprPtr& e) {
 
         // A literal adapts to the other side's type (so "myByte + 1" stays u8);
         // otherwise both sides widen to the smallest type that holds both (see commonType).
-        const Type* common;
-        if (isLiteral(*b.rhs) && !isLiteral(*b.lhs) &&
-            !(b.lhs->type->isInteger() && b.rhs->kind == ExprKind::FloatLit))
-            common = b.lhs->type;
-        else if (isLiteral(*b.lhs) && !isLiteral(*b.rhs) &&
-                 !(b.rhs->type->isInteger() && b.lhs->kind == ExprKind::FloatLit))
-            common = b.rhs->type;
-        else
-            common = commonType(b.lhs->type, b.rhs->type);
+        // Both sides must have the same type. A literal side adapts to the other side's type;
+        // arithmetic on literals alone uses the type that holds both (1 + 2.5 is f64).
+        bool litL = isLiteral(*b.lhs), litR = isLiteral(*b.rhs);
+        const Type* common = nullptr;
+        if (litR && !litL) common = b.lhs->type;
+        else if (litL && !litR) common = b.rhs->type;
+        else if (litL && litR) common = commonType(b.lhs->type, b.rhs->type);
+        else if (b.lhs->type == b.rhs->type) common = b.lhs->type;
         if (!common) {
-            diag_.error(b.loc, std::string("operator '") + opSpelling(b.op) + "' can't mix " + b.lhs->type->name +
-                                   " and " + b.rhs->type->name + " (no type holds every value of both); cast one side, e.g. (" +
-                                   b.lhs->type->name + ")");
+            diag_.error(b.loc, std::string("operator '") + opSpelling(b.op) + "' needs both sides to be the same type, not " +
+                                   b.lhs->type->name + " and " + b.rhs->type->name + "; convert one with cast<" +
+                                   b.lhs->type->name + ">(value)");
             break;
         }
 
@@ -722,6 +743,7 @@ void Sema::checkExpr(ExprPtr& e) {
     case ExprKind::Cast: {
         auto& c = static_cast<CastExpr&>(*e);
         checkExpr(c.operand);
+        if (!c.target.type && !resolveType(c.target, "a cast type", false, true)) break;
         if (!requireValue(*c.operand, "the operand of a cast")) break;
         if (!c.target.type->isNumeric()) {
             diag_.error(c.loc, "cannot cast to " + c.target.name);

@@ -1,0 +1,2 @@
+// expect: constant 256 does not fit in u8 (range 0 to 255)
+u8 g = 0xF0 + 0x10;

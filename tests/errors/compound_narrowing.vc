@@ -1,2 +1,2 @@
-// expect: cannot implicitly convert i32 to u8 in '+='
+// expect: operator '+' needs both sides to be the same type, not u8 and i32
 i32 f() { u8 b = 1; i32 n = 2; b += n; return 0; };

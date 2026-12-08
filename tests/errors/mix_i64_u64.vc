@@ -1,2 +1,0 @@
-// expect: operator '+' can't mix i64 and u64 (no type holds every value of both); cast one side, e.g. (i64)
-i64 f() { i64 a = 1; u64 b = 2; return a + b; };
