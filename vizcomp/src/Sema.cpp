@@ -47,6 +47,10 @@ bool Sema::resolveType(TypeRef& t, const char* context, bool allowVoid, bool all
         }
         t.type = &it->second->type;
     }
+    if (t.isRef && t.type->isVoid()) {
+        diag_.error(t.loc, "there are no references to void");
+        return false;
+    }
     if (t.type->isVoid() && !allowVoid) {
         diag_.error(t.loc, std::string("'void' is not allowed as ") + context);
         return false;
@@ -85,6 +89,7 @@ void Sema::collect(Module& m) {
         for (size_t i = 0; i < s->fields.size(); ++i) {
             auto& f = s->fields[i];
             resolveType(f.type, "a field type", false, true);
+            if (f.type.isRef) diag_.error(f.loc, "struct fields can't be references");
             for (size_t j = 0; j < i; ++j)
                 if (s->fields[j].name == f.name) diag_.error(f.loc, "duplicate field '" + f.name + "'");
         }
@@ -169,6 +174,7 @@ void Sema::collect(Module& m) {
         resolveType(g->type, "a variable type", false, true);
         g->sym.name = g->name;
         g->sym.type = g->type.type;
+        g->sym.isRef = g->type.isRef;
         g->sym.storage = VarSymbol::Storage::Global;
         g->sym.irName = "@" + g->name;
         if (structs_.count(g->name)) diag_.error(g->loc, "'" + g->name + "' is already a struct name");
@@ -178,9 +184,11 @@ void Sema::collect(Module& m) {
 
 void Sema::declareFunction(FuncDecl& fn) {
     resolveType(fn.ret, "a return type", true, false);
+    if (fn.ret.isRef) diag_.error(fn.ret.loc, "functions can't return references yet");
     for (size_t i = 0; i < fn.params.size(); ++i) {
         auto& p = fn.params[i];
-        resolveType(p.type, "a parameter type", false, false);
+        // Structs can't be passed by value yet, but can be passed by reference: "Counter &c".
+        resolveType(p.type, "a parameter type", false, p.type.isRef);
         for (size_t j = 0; j < i; ++j)
             if (fn.params[j].name == p.name) diag_.error(p.loc, "duplicate parameter '" + p.name + "'");
     }
@@ -209,6 +217,25 @@ void Sema::checkStructCycles(Module& m) {
 }
 
 void Sema::checkGlobal(GlobalVarDecl& g) {
+    if (g.type.isRef) {
+        // A global reference must refer to another global, whose address is fixed.
+        if (!g.init) {
+            diag_.error(g.loc, "reference '" + g.name + "' must be initialised with the object it refers to");
+            return;
+        }
+        auto* v = g.init->kind == ExprKind::VarRef ? static_cast<VarRefExpr*>(g.init.get()) : nullptr;
+        auto it = v ? globals_.find(v->name) : globals_.end();
+        if (it == globals_.end()) {
+            diag_.error(g.init->loc, "global reference '" + g.name + "' must refer to a global variable");
+            return;
+        }
+        v->sym = it->second;
+        v->type = it->second->type;
+        if (g.type.type && v->type != g.type.type)
+            diag_.error(g.init->loc, "reference of type " + g.type.type->name + "& can't refer to '" + v->name +
+                                         "' of type " + v->type->name);
+        return;
+    }
     if (!g.init || !g.type.type) return;
     if (g.type.type->isStruct()) {
         diag_.error(g.init->loc, "struct globals can't have an initialiser yet; they start zeroed");
@@ -231,6 +258,7 @@ void Sema::checkFunction(FuncDecl& fn) {
     for (auto& p : fn.params) {
         p.sym.name = p.name;
         p.sym.type = p.type.type;
+        p.sym.isRef = p.type.isRef;
         p.sym.storage = VarSymbol::Storage::Param;
         p.sym.irName = uniqueLocalName(p.name);
         scopes_.back()[p.name] = &p.sym;
@@ -276,11 +304,21 @@ void Sema::checkStmt(Stmt& s) {
         auto& d = static_cast<VarDeclStmt&>(s);
         if (scopes_.back().count(d.name)) diag_.error(d.loc, "'" + d.name + "' is already declared in this scope");
         bool typeOk = resolveType(d.type, "a variable type", false, true);
-        if (d.init) {
+        if (d.type.isRef) {
+            // A reference is bound once, to an existing object, and can't be re-bound:
+            // later assignments to it assign to that object.
+            if (!d.init)
+                diag_.error(d.loc, "reference '" + d.name + "' must be initialised with the object it refers to");
+            else {
+                checkExpr(d.init);
+                if (typeOk) bindReference(d.init, d.type.type, "reference '" + d.name + "'");
+            }
+        } else if (d.init) {
             checkExpr(d.init);
             if (typeOk) coerce(d.init, d.type.type, "initialiser of '" + d.name + "'");
         }
         d.sym.name = d.name;
+        d.sym.isRef = d.type.isRef;
         d.sym.type = typeOk ? d.type.type : Type::i32();
         d.sym.storage = VarSymbol::Storage::Local;
         d.sym.irName = uniqueLocalName(d.name);
@@ -409,6 +447,22 @@ bool Sema::coerce(ExprPtr& e, const Type* to, const std::string& context) {
     return false;
 }
 
+// A reference binds to an existing object of exactly its type: a variable, a field, 'this',
+// or another reference (which binds to the same object). No conversions happen.
+bool Sema::bindReference(ExprPtr& e, const Type* to, const std::string& context) {
+    if (!e->type) return false;
+    if (!isLValue(*e)) {
+        diag_.error(e->loc, context + " must refer to a variable or field, not a temporary value");
+        return false;
+    }
+    if (e->type != to) {
+        diag_.error(e->loc, context + " has type " + to->name + "& and can't refer to a value of type " +
+                                e->type->name);
+        return false;
+    }
+    return true;
+}
+
 void Sema::checkArgs(std::vector<ExprPtr>& args, FuncDecl& fn, SourceLoc loc) {
     std::string display = displayName(fn);
     if (args.size() != fn.params.size()) {
@@ -417,8 +471,10 @@ void Sema::checkArgs(std::vector<ExprPtr>& args, FuncDecl& fn, SourceLoc loc) {
     }
     for (size_t i = 0; i < args.size(); ++i) {
         checkExpr(args[i]);
-        if (i < fn.params.size() && fn.params[i].type.type)
-            coerce(args[i], fn.params[i].type.type, "argument " + std::to_string(i + 1) + " of '" + display + "'");
+        if (i >= fn.params.size() || !fn.params[i].type.type) continue;
+        std::string what = "argument " + std::to_string(i + 1) + " of '" + display + "'";
+        if (fn.params[i].type.isRef) bindReference(args[i], fn.params[i].type.type, what);
+        else coerce(args[i], fn.params[i].type.type, what);
     }
 }
 

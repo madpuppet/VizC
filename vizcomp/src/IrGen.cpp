@@ -88,6 +88,11 @@ void IrGen::emitStructType(const StructDecl& s) {
 
 void IrGen::emitGlobal(const GlobalVarDecl& g) {
     const Type* t = g.type.type;
+    if (g.sym.isRef) { // holds the address of the global it refers to
+        out_ << g.sym.irName << " = dso_local global ptr " << static_cast<const VarRefExpr&>(*g.init).sym->irName
+             << ", align 8\n";
+        return;
+    }
     std::string init = defaultValue(t);
     if (g.init) {
         ConstValue cv;
@@ -106,7 +111,7 @@ std::string IrGen::signature(const FuncDecl& fn, bool withNames) {
     for (auto& p : fn.params) {
         if (!first) s += ", ";
         first = false;
-        s += p.type.type->llvmName + " noundef";
+        s += (p.type.isRef ? std::string("ptr") : p.type.type->llvmName) + " noundef"; // references pass an address
         if (withNames) s += " " + p.sym.irName + ".in";
     }
     return s + ")";
@@ -122,10 +127,10 @@ void IrGen::emitFunction(const FuncDecl& fn) {
 
     // Parameters live in stack slots like any local; LLVM's mem2reg cleans this up.
     for (auto& p : fn.params) {
-        const Type* t = p.type.type;
-        allocas_ << "  " << p.sym.irName << " = alloca " << t->llvmName << alignSuffix(t) << "\n";
-        body_ << "  store " << t->llvmName << " " << p.sym.irName << ".in, ptr " << p.sym.irName
-              << alignSuffix(t) << "\n";
+        std::string ty = p.sym.isRef ? "ptr" : p.type.type->llvmName;
+        std::string align = p.sym.isRef ? ", align 8" : alignSuffix(p.type.type);
+        allocas_ << "  " << p.sym.irName << " = alloca " << ty << align << "\n";
+        body_ << "  store " << ty << " " << p.sym.irName << ".in, ptr " << p.sym.irName << align << "\n";
     }
 
     emitStmt(*fn.body);
@@ -148,6 +153,12 @@ void IrGen::emitStmt(const Stmt& s) {
     case StmtKind::VarDecl: {
         auto& d = static_cast<const VarDeclStmt&>(s);
         const Type* t = d.sym.type;
+        if (d.sym.isRef) { // the slot holds the address of the object it refers to
+            allocas_ << "  " << d.sym.irName << " = alloca ptr, align 8\n";
+            std::string target = emitAddr(*d.init);
+            body_ << "  store ptr " << target << ", ptr " << d.sym.irName << ", align 8\n";
+            break;
+        }
         allocas_ << "  " << d.sym.irName << " = alloca " << t->llvmName << alignSuffix(t) << "\n";
         // Locals without an initialiser start zeroed.
         std::string v = d.init ? emitExpr(*d.init) : defaultValue(t);
@@ -183,7 +194,13 @@ void IrGen::emitStmt(const Stmt& s) {
 
 std::string IrGen::emitAddr(const Expr& e) {
     switch (e.kind) {
-    case ExprKind::VarRef: return static_cast<const VarRefExpr&>(e).sym->irName;
+    case ExprKind::VarRef: {
+        const VarSymbol* sym = static_cast<const VarRefExpr&>(e).sym;
+        if (!sym->isRef) return sym->irName;
+        std::string t = tmp(); // a reference: load the address it holds
+        body_ << "  " << t << " = load ptr, ptr " << sym->irName << ", align 8\n";
+        return t;
+    }
     case ExprKind::This: return "%this";
     case ExprKind::Member: {
         auto& m = static_cast<const MemberExpr&>(e);
@@ -211,7 +228,10 @@ std::string IrGen::emitCast(const std::string& v, const Type* from, const Type* 
 
 std::string IrGen::emitCall(const FuncDecl& fn, const std::string* thisPtr, const std::vector<ExprPtr>& args) {
     std::vector<std::string> vals;
-    for (auto& a : args) vals.push_back(emitExpr(*a));
+    for (size_t i = 0; i < args.size(); ++i) {
+        bool byRef = i < fn.params.size() && fn.params[i].type.isRef;
+        vals.push_back(byRef ? emitAddr(*args[i]) : emitExpr(*args[i]));
+    }
     std::string call = "call " + fn.ret.type->llvmName + " " + fn.irName + "(";
     bool first = true;
     if (thisPtr) {
@@ -221,7 +241,8 @@ std::string IrGen::emitCall(const FuncDecl& fn, const std::string* thisPtr, cons
     for (size_t i = 0; i < args.size(); ++i) {
         if (!first) call += ", ";
         first = false;
-        call += args[i]->type->llvmName + " noundef " + vals[i];
+        bool byRef = i < fn.params.size() && fn.params[i].type.isRef;
+        call += (byRef ? std::string("ptr") : args[i]->type->llvmName) + " noundef " + vals[i];
     }
     call += ")";
     if (fn.ret.type->isVoid()) {

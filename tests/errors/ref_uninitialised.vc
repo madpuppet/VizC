@@ -1,0 +1,2 @@
+// expect: reference 'r' must be initialised
+i32 f() { i32 &r; return 0; };

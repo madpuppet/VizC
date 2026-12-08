@@ -89,6 +89,7 @@ TypeRef Parser::parseType() {
     default: fail(tok.loc, "expected a type, found '" + tok.text + "'");
     }
     advance();
+    t.isRef = match(Tok::Amp); // "Counter &ref" or "i32& ref"
     return t;
 }
 
@@ -217,7 +218,11 @@ std::unique_ptr<VarDeclStmt> Parser::parseVarDecl() {
 
 StmtPtr Parser::parseStmt() {
     const Token& t = peek();
-    if (isBuiltinTypeTok(t.kind) || (t.kind == Tok::Ident && peek(1).kind == Tok::Ident)) return parseVarDecl();
+    // A declaration starts with a type: "i32 x", "Counter c", or a reference "Counter &r = c".
+    bool structRef = t.kind == Tok::Ident && peek(1).kind == Tok::Amp && peek(2).kind == Tok::Ident &&
+                     (peek(3).kind == Tok::Assign || peek(3).kind == Tok::Semi);
+    if (isBuiltinTypeTok(t.kind) || (t.kind == Tok::Ident && peek(1).kind == Tok::Ident) || structRef)
+        return parseVarDecl();
     if (t.kind == Tok::LBrace) return parseBlock();
     if (t.kind == Tok::Semi) {
         advance();

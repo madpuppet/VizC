@@ -131,13 +131,18 @@ extern i32 MulDiv(i32 number, i32 numerator, i32 denominator);
 * **Structs:** inside a method, a bare field or method name refers to the current object;
   `this.field` also works. Structs can nest, be copied (`Counter b = a;`) and be globals.
   Fields can have constant default values (`i32 count = 5;`).
+* **References:** `Counter &ref = counter1;` or `i32 &r = x;` gives another name for an existing object, as in C++.
+  A reference must be initialised with a variable, field, `this` or another reference of exactly its type, and it
+  can't be re-bound: `ref = counter2;` copies `counter2` into `counter1`. Parameters can be references
+  (`void bump(Counter &c)`), which is also how to pass a struct to a function. A global reference must refer to a
+  global. Fields and return values can't be references yet.
 * **Nameless methods:** a struct can have one method without a name, `i32 (i32 x) { ... };`. It is called
   on the object as if the object were a function: `counter(10)`, `s.inner(1)`, or `this(1)` inside a method.
 * **Linking:** globals and functions keep their names. A method `S.m(args)` is the C-callable function
   `S_m(S* this, args)`, a nameless method is `S_call(S* this, args)`, and struct layout matches the
   equivalent C struct.
 
-Not there yet: control flow (`if`, loops, comparisons), pointers, arrays, strings, struct parameters and
+Not there yet: control flow (`if`, loops, comparisons), pointers, arrays, strings, struct parameters by value and
 return values, and the reflection and visualisation features themselves.
 
 ## Tests

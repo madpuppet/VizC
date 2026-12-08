@@ -1,0 +1,2 @@
+// expect: struct fields can't be references
+struct S { i32 &x; };

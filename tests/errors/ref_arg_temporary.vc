@@ -1,0 +1,3 @@
+// expect: argument 1 of 'addTo' must refer to a variable or field
+void addTo(i32 &t, i32 v) { t = t + v; };
+i32 f() { addTo(3, 4); return 0; };

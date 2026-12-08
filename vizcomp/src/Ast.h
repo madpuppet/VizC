@@ -18,6 +18,7 @@ struct TypeRef {
     std::string name;
     SourceLoc loc;
     const Type* type = nullptr;
+    bool isRef = false; // written "Type &name": a reference to an existing object
 };
 
 struct VarSymbol {
@@ -25,6 +26,7 @@ struct VarSymbol {
     std::string name;
     const Type* type = nullptr;
     Storage storage = Storage::Local;
+    bool isRef = false; // a reference: its storage holds the address of the object it refers to
     std::string irName; // "@name" for globals, "%name" / "%name.N" for locals
 };
 

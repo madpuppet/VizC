@@ -25,6 +25,7 @@ private:
     void checkStmt(Stmt& s);
     void checkExpr(ExprPtr& e);
     bool coerce(ExprPtr& e, const Type* to, const std::string& context);
+    bool bindReference(ExprPtr& e, const Type* to, const std::string& context);
     bool requireValue(Expr& e, const char* what);
     bool isLValue(const Expr& e) const;
     void checkArgs(std::vector<ExprPtr>& args, FuncDecl& fn, SourceLoc loc);
