@@ -102,7 +102,7 @@ void Sema::collect(Module& m) {
         declareFunction(*fn);
     }
 
-    // main is the program's entry point, called by the C runtime or, with --nocrt, by vizcomp's own.
+    // main is the program's entry point, called by the mainCRTStartup that IrGen emits.
     for (auto& fn : m.funcs) {
         if (fn->name != "main" || fn->isExtern) continue;
         if (!fn->params.empty() || (fn->ret.type && fn->ret.type != Type::i32()))

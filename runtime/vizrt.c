@@ -1,15 +1,12 @@
 /*
  * vizrt: the VIZC runtime.
  *
- * Gives VIZC programs output and exit without needing the C runtime, and supplies the
- * helpers that LLVM-generated code expects when there is no C runtime (memcpy, memset,
- * memmove, memcmp, __chkstk, _fltused).
+ * VIZC programs never link the C runtime. This file gives them output and exit straight
+ * from kernel32, and supplies the helpers that LLVM-generated code expects to find
+ * (memcpy, memmove, memset, memcmp, __chkstk, _fltused).
  *
- * vizcomp compiles this file with clang when it builds an exe:
- *   with --nocrt   VIZRT_NOCRT is defined, everything goes straight to kernel32.
- *   without        the C runtime already has the helpers, so only the VIZC functions are built.
- *
- * Everything here is plain C with no #includes, so it builds freestanding.
+ * vizcomp compiles it with clang -ffreestanding into every exe. It is plain C with no
+ * #includes; the few Win32 functions it needs are declared below.
  */
 
 typedef unsigned char u8;
@@ -19,9 +16,7 @@ typedef long long i64;
 typedef unsigned long long u64;
 typedef unsigned long long usize;
 
-/* ------------------------------------------------------------------ platform */
-
-#if defined(_WIN32)
+/* ------------------------------------------------------------------- kernel32 */
 
 typedef void* HANDLE;
 #define STD_OUTPUT_HANDLE ((u32)-11)
@@ -36,20 +31,7 @@ static void rt_write(const char* buf, usize len) {
     WriteFile(out, buf, (u32)len, &written, 0);
 }
 
-static void rt_exit(i32 code) { ExitProcess((u32)code); }
-
-#else /* POSIX, for building and testing vizcomp on Linux/macOS with the C runtime */
-
-extern long write(int fd, const void* buf, unsigned long len);
-extern void _exit(int code) __attribute__((noreturn));
-static void rt_write(const char* buf, usize len) { (void)write(1, buf, len); }
-static void rt_exit(i32 code) { _exit(code); }
-
-#endif
-
-/* ------------------------------------------- helpers LLVM expects without a CRT */
-
-#if defined(VIZRT_NOCRT)
+/* ------------------------------------------- helpers LLVM-generated code expects */
 
 /* The compiler must not turn these loops back into calls to themselves. */
 #define RT_NO_BUILTIN __attribute__((no_builtin))
@@ -88,7 +70,6 @@ RT_NO_BUILTIN int memcmp(const void* a, const void* b, usize n) {
     return 0;
 }
 
-#if defined(_WIN32)
 /* Referenced by any object that uses floating point. */
 int _fltused = 0;
 
@@ -98,7 +79,6 @@ int _fltused = 0;
  * stack in order. Like MSVC's __chkstk on x64 it does not move RSP, and it preserves every
  * register.
  */
-#if defined(__x86_64__)
 __attribute__((naked)) void __chkstk(void) {
     __asm__ volatile(
         "pushq %rcx\n\t"
@@ -119,10 +99,6 @@ __attribute__((naked)) void __chkstk(void) {
         "popq  %rcx\n\t"
         "retq");
 }
-#endif
-#endif /* _WIN32 */
-
-#endif /* VIZRT_NOCRT */
 
 /* ------------------------------------------------------ VIZC-visible functions */
 /* vizcomp declares these automatically, so VIZC code can call them without 'extern'. */
@@ -194,4 +170,4 @@ void printF64(double v) {
     }
 }
 
-void exitProcess(i32 code) { rt_exit(code); }
+void exitProcess(i32 code) { ExitProcess((u32)code); }

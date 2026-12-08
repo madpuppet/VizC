@@ -1,5 +1,5 @@
-// Runs with or without the C runtime (vizcomp --nocrt) and must print exactly hello.expected.
-// printI32, printU8, printF64, printChar and printNewline come from the VIZC runtime: no 'extern' needed.
+// exit: 7
+// Must print exactly hello.expected and exit with code 7.
 
 struct Counter
 {

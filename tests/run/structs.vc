@@ -1,3 +1,5 @@
+// Structs with fields and methods. Must print exactly structs.expected.
+
 struct Vec2
 {
     f64 x;
@@ -39,23 +41,25 @@ struct MyStruct
 
 MyStruct gStruct;                  // struct globals start zeroed
 
-i32 testMyStruct()
+i32 main()
 {
     MyStruct s;
     s.myVar = 5;
-    i32 r = s.myFunc(10, 20);      // 30
-    s.addToVar(r);                 // myVar = 35
+    i32 r = s.myFunc(10, 20);
+    printI32(r); printNewline();                    // 30
+    s.addToVar(r);
+    printI32(s.myVar); printNewline();              // 35
     s.pos.x = 3.0;
     s.pos.y = 4.0;
-    s.pos.scale(2.0);              // (6, 8)
-    MyStruct copy = s;             // struct copy
+    s.pos.scale(2.0);
+    printF64(s.pos.x); printNewline();              // 6.0
+    printF64(s.pos.lengthSquared()); printNewline(); // 100.0
+    MyStruct copy = s;                              // struct copy
     copy.myVar = 0;
-    return s.myVar + (i32)s.pos.lengthSquared() + copy.myVar;   // 35 + 100 + 0
-}
+    printI32(s.myVar + copy.myVar); printNewline(); // 35
 
-i32 useGlobalStruct()
-{
     gStruct.addToVar(7);
     gStruct.addToVar(8);
-    return gStruct.myVar;          // 15
+    printI32(gStruct.myVar); printNewline();        // 15
+    return 0;
 }

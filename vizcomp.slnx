@@ -3,10 +3,9 @@
     <Platform Name="x64" />
   </Configurations>
   <Folder Name="/tests/">
-    <File Path="tests/basics.vc" />
-    <File Path="tests/structs.vc" />
-    <File Path="tests/externs.vc" />
-    <File Path="tests/main.c" />
+    <File Path="tests/run/basics.vc" />
+    <File Path="tests/run/structs.vc" />
+    <File Path="tests/run/win32.vc" />
     <File Path="tests/run/hello.vc" />
     <File Path="tests/run_tests.ps1" />
   </Folder>

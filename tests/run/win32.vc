@@ -1,0 +1,15 @@
+// Calling Windows API functions directly with 'extern'. kernel32 is always linked;
+// other system libraries can be added with -l<name>, e.g. -luser32.
+
+extern i32 MulDiv(i32 number, i32 numerator, i32 denominator);
+extern i32 GetCurrentProcessId();
+
+i32 main()
+{
+    printI32(MulDiv(10, 3, 2)); printNewline();       // 15
+    printI32(MulDiv(1000000, 1000000, 1000)); printNewline(); // 1000000000 (no 32-bit overflow)
+    printI32(MulDiv(1, 1, 0)); printNewline();        // -1: MulDiv reports division by zero
+    i32 pid = GetCurrentProcessId();
+    printI32(pid - pid); printNewline();              // 0, but proves the call links
+    return 0;
+}

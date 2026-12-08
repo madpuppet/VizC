@@ -13,9 +13,9 @@ namespace viz {
 class IrGen {
 public:
     IrGen(Diagnostics& diag) : diag_(diag) {}
-    // With noCrt, a module that defines main also gets a mainCRTStartup entry point
-    // that calls main and passes its result to ExitProcess, so no C runtime is needed.
-    std::string generate(const Module& m, const std::string& sourceName, const std::string& triple, bool noCrt);
+    // A module that defines main also gets the exe's entry point, mainCRTStartup,
+    // which calls main and passes its result to ExitProcess (VIZC never uses the C runtime).
+    std::string generate(const Module& m, const std::string& sourceName, const std::string& triple);
 
 private:
     void emitStructType(const StructDecl& s);

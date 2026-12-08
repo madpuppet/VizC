@@ -1,54 +1,53 @@
 # VIZC
 
 VIZC is a C-style language built around reflection and runtime visualisation.
-This repository holds **vizcomp**, the compiler: it turns a `.vc` source file into
-textual LLVM IR (`.ll`), which clang compiles and links with ordinary C code and C libraries.
+This repository holds **vizcomp**, the compiler. It turns `.vc` source files into small Windows
+executables that never link the C runtime: the only DLL they depend on is `kernel32.dll`.
 
 There are no header files: every `.vc` file is self-contained, and declaration order
 doesn't matter (a function can call one defined further down the file).
 
-## Building
+## Building vizcomp
 
 Open `vizcomp.slnx` in Visual Studio 2026 and build `x64 | Debug` or `Release`.
 The compiler lands in `bin\x64\<Configuration>\vizcomp.exe`.
 It has no dependencies beyond the C++20 standard library, and doesn't need the LLVM SDK.
 
-To build programs vizcomp uses **clang**: install "C++ Clang Compiler for Windows" in the
-Visual Studio Installer (vizcomp finds it automatically) or put LLVM's clang on your `PATH`.
+vizcomp uses **clang** to turn its LLVM IR into machine code. Install "C++ Clang Compiler for
+Windows" in the Visual Studio Installer; vizcomp finds it automatically.
 
 ## Usage
 
-Build a program in one step. vizcomp compiles each `.vc` file to a `.ll` beside the exe,
-then runs clang to compile and link them with the VIZC runtime (`runtime/vizrt.c`):
-
 ```
-vizcomp hello.vc -o build\hello.exe                 # links with the C runtime
-vizcomp hello.vc -o build\hello.exe --nocrt         # no C runtime: needs only kernel32.dll
-vizcomp a.vc b.vc helpers.c mylib.lib -o build\app.exe
+vizcomp hello.vc                          # builds hello.exe
+vizcomp a.vc b.vc -o build\app.exe        # several source files, one program
+vizcomp app.vc -luser32 -o app.exe        # link another system library
+vizcomp hello.vc -o hello.ll              # only write LLVM IR
 ```
 
-Or just produce LLVM IR from one file: `vizcomp source.vc [-o source.ll]`.
+vizcomp compiles each `.vc` file to a `.ll` file next to the exe, then runs clang to compile those
+with the VIZC runtime (`runtime\vizrt.c`) and link them against `kernel32.lib` only.
 
 | Option | Meaning |
 | --- | --- |
-| `--nocrt` | Build without the C runtime (Windows only). The exe imports only kernel32. |
+| `-o <file>` | `.exe` to build (default: first source name), or `.ll` for IR only. |
 | `-O0`…`-O3` | Optimisation level passed to clang (default `-O2`). |
-| `--target <triple>` | LLVM target triple (default on Windows `x86_64-pc-windows-msvc`). |
+| `-l<lib>`, `-L<dir>` | Extra libraries to link; `.lib` and `.obj` files work too. |
 | `--clang <path>` | clang to use. Default: `VIZC_CLANG`, then `PATH`, then Visual Studio's clang (found with vswhere). |
 | `--runtime <file>` | `vizrt.c` to use. Default: `VIZC_RUNTIME`, else `runtime\vizrt.c` next to or above `vizcomp.exe`. |
-| `-l<lib>`, `-L<dir>` | Passed to the linker. |
 | `-v` | Print the clang command line. |
 
 Errors are printed as `file(line,col): error: message`, so Visual Studio's Error List can jump to them.
 
-### Without the C runtime (`--nocrt`)
+### No C runtime
 
-* vizcomp adds a `mainCRTStartup` entry point that calls `i32 main()` and passes its result to `ExitProcess`.
-* clang links with `-nostdlib /NODEFAULTLIB` and only `kernel32.lib`.
-* `runtime/vizrt.c` supplies output (via `WriteFile`) and the helpers LLVM-generated code expects:
+* The module that defines `i32 main()` also gets the exe's entry point, `mainCRTStartup`, which calls
+  `main` and passes its result to `ExitProcess`.
+* clang links with `-nostdlib /NODEFAULTLIB`, so `kernel32.lib` is the only default library.
+* `runtime\vizrt.c` provides output through `WriteFile` and the helpers LLVM-generated code expects:
   `memcpy`, `memmove`, `memset`, `memcmp`, `__chkstk` and `_fltused`.
-* Calling C library functions with `extern` still works in normal builds; in a `--nocrt` build you must
-  link whatever library provides them.
+* `extern` can call any Windows API function or other library that doesn't need the C runtime
+  (see `tests\run\win32.vc`). Libraries that depend on the C runtime won't link.
 
 ### Runtime functions
 
@@ -83,8 +82,8 @@ struct MyStruct
 // Functions
 i32 add(i32 a, i32 b) { return a + b; }
 
-// C functions
-extern f64 sqrt(f64 x);
+// Windows API functions
+extern i32 MulDiv(i32 number, i32 numerator, i32 denominator);
 ```
 
 * **Operators:** `+ - * / %` and, for integers, `|` `&` `^`. Precedence follows C (`|` lowest, then `^`, `&`, `+ -`, `* / %`).
@@ -96,7 +95,7 @@ extern f64 sqrt(f64 x);
 * **Structs:** inside a method, a bare field or method name refers to the current object;
   `this.field` also works. Structs can nest, be copied (`MyStruct b = a;`) and be globals.
   The trailing `;` after a method body or struct is optional.
-* **C interop:** globals and functions keep their names. A method `S.m(args)` is the C function
+* **Linking:** globals and functions keep their names. A method `S.m(args)` is the C-callable function
   `S_m(S* this, args)`, and struct layout matches the equivalent C struct.
 
 Not there yet: control flow (`if`, loops, comparisons), pointers, arrays, strings, struct parameters and
@@ -105,13 +104,12 @@ return values, and the reflection and visualisation features themselves.
 ## Tests
 
 ```
-tests\run_tests.ps1                       # Windows, uses bin\x64\Debug\vizcomp.exe
-tests/run_tests.sh path/to/vizcomp         # Linux/macOS
+tests\run_tests.ps1                       # uses bin\x64\Debug\vizcomp.exe
 ```
 
-`tests/*.vc` are compiled, linked with `tests/main.c` and run. Each `tests/run/*.vc` is built as its own
-program, with and without the C runtime, and must print its `.expected` file and exit with code 7.
-`tests/errors/*.vc` must each fail with the message on their first `// expect:` line.
+Each `tests\run\*.vc` is built into its own exe and run. It must print exactly its `.expected` file
+and exit with the code on its `// exit: N` line (default 0). Each `tests\errors\*.vc` must fail
+to compile with the message on its first `// expect:` line.
 
 ## Layout
 
@@ -122,5 +120,5 @@ program, with and without the C runtime, and must print its `.expected` file and
 | `src/Sema.*` | Name and type resolution, implicit conversions, constant folding |
 | `src/IrGen.*` | Syntax tree → LLVM IR text |
 | `src/Types.*` | Built-in and struct types |
-| `src/main.cpp` | Command line, and the clang driver for building exes |
-| `runtime/vizrt.c` | The VIZC runtime: output, exit, and the no-CRT helpers |
+| `src/main.cpp` | Command line, and running clang to build the exe |
+| `runtime/vizrt.c` | The VIZC runtime: output, exit, and the helpers LLVM code needs |

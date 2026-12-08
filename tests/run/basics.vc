@@ -1,0 +1,78 @@
+// Globals, functions, conversions and operators. Must print exactly basics.expected.
+
+u8  myByte   = 10;
+i32 myInt    = 2031;
+f64 myFloat  = 10239.0;
+u8  maxByte  = 255;
+i32 minInt   = -2147483648;
+i32 folded   = (3 + 4) * 2 - 1;   // constant-folded to 13
+f64 promoted = 7;                 // integer literal becomes 7.0
+u8  mask     = 0xF0 | 0x0F;       // 255
+i32 bits     = 12 & 10 ^ 1;       // (12 & 10) ^ 1 = 9
+i32 zeroed;                       // no initialiser: 0
+
+// Functions can be used before they are declared: there are no headers.
+i32 sum3(i32 a, i32 b, i32 c) { return add(add(a, b), c); }
+i32 add(i32 a, i32 b) { return a + b; }
+
+f64 average(i32 a, i32 b)
+{
+    f64 total = a + b;      // i32 widens to f64 implicitly
+    return total / 2.0;
+}
+
+u8 wrapByte(u8 x) { return x + 1; }          // literal adapts to u8, so 255 + 1 wraps to 0
+u8 lowByte(i32 x) { return (u8)(x & 0xFF); } // narrowing needs an explicit cast
+i32 divide(i32 a, i32 b) { return a / b; }
+i32 modulo(i32 a, i32 b) { return a % b; }
+u8 udivide(u8 a, u8 b) { return a / b; }
+i32 toInt(f64 x) { return (i32)x; }
+
+i32 locals()
+{
+    u8 b = 10;
+    i32 i = 2031;
+    f64 f = 10239.0;
+    i32 shadow = 1;
+    {
+        i32 shadow = 100;   // inner scope
+        i = i + shadow;
+    }
+    i = i + shadow;         // 2031 + 100 + 1
+    return i + b + (i32)f;  // 2132 + 10 + 10239
+}
+
+void bumpCounter() { zeroed = zeroed + 1; }
+
+void showI32(i32 v) { printI32(v); printNewline(); }
+void showU8(u8 v) { printU8(v); printNewline(); }
+void showF64(f64 v) { printF64(v); printNewline(); }
+
+i32 main()
+{
+    showU8(myByte);         // 10
+    showI32(myInt);         // 2031
+    showF64(myFloat);       // 10239.0
+    showU8(maxByte);        // 255
+    showI32(minInt);        // -2147483648
+    showI32(folded);        // 13
+    showF64(promoted);      // 7.0
+    showU8(mask);           // 255
+    showI32(bits);          // 9
+    showI32(zeroed);        // 0
+
+    showI32(sum3(1, 2, 3));         // 6
+    showF64(average(3, 4));         // 3.5
+    showU8(wrapByte(255));          // 0
+    showU8(wrapByte(9));            // 10
+    showU8(lowByte(0x1234));        // 52
+    showI32(divide(-7, 2));         // -3
+    showI32(modulo(-7, 2));         // -1
+    showU8(udivide(200, 3));        // 66
+    showI32(toInt(-3.9));           // -3
+    showI32(locals());              // 12381
+    bumpCounter();
+    bumpCounter();
+    showI32(zeroed);                // 2
+    return 0;
+}
