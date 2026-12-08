@@ -1,0 +1,2 @@
+// expect: cannot convert string to i32 in initialiser of 'n'
+i32 f() { string s = "a"; i32 n = s; return 0; };

@@ -1,0 +1,2 @@
+// expect: '+' can only join a string to another string, not to i32
+i32 f() { string s = "a"; i32 n = 1; string t = s + n; return 0; };

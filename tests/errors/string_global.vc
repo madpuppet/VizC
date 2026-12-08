@@ -1,0 +1,2 @@
+// expect: global variables can't hold strings yet; use a local variable
+string g;

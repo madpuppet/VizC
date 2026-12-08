@@ -1,0 +1,2 @@
+// expect: operator '-' doesn't work on strings; only '+' joins them
+i32 f() { string s = "a"; string t = s - "b"; return 0; };

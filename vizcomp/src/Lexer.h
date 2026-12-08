@@ -16,6 +16,7 @@ private:
     char advance();
     void skipWhitespaceAndComments();
     Token lexNumber();
+    Token lexString();
     Token lexIdentOrKeyword();
 
     const std::string& src_;

@@ -82,10 +82,11 @@ These are available in every VIZC program without an `extern` declaration:
 | --- | --- |
 | `printI8`, `printU8`, `printI16`, `printU16`, `printI32`, `printU32`, `printI64`, `printU64` | Print an integer of that type in decimal |
 | `printF32(f32)`, `printF64(f64)` | Print a float, up to 6 decimal places (`10239.0`, `0.333333`, `1.5e+20`) |
+| `printString(string &msg)` | Print a string (also takes a temporary: `printString("hi " + name);`) |
 | `printChar(i32)` | Print one character code |
 | `printNewline()` | Print `\n` |
 | `exitProcess(i32)` | Exit immediately with a code |
-| `heapAllocations()` | Number of lambda capture blocks currently on the heap (returns `i32`; `0` when all are freed) |
+| `heapAllocations()` | Number of heap blocks (string buffers and lambda captures) currently allocated (returns `i32`; `0` when all are freed) |
 
 ## The language so far
 
@@ -110,7 +111,7 @@ struct Counter
 
     i32 total(i32 test)
     {
-        return count + steps + test;
+        return count + cast<i32>(steps) + test;
     };
 };
 
@@ -127,6 +128,14 @@ i32 main()
 
 // Windows API functions
 extern i32 MulDiv(i32 number, i32 numerator, i32 denominator);
+
+// Strings
+void greet()
+{
+    string name = "James";
+    string msg = "hello " + name + "\n";
+    printString(msg);
+};
 
 // Function types and lambdas
 function i32 Callback(i32);                  // a type: takes an i32, returns an i32
@@ -167,6 +176,17 @@ i32 useIt()
   reference of exactly its type (no conversions). Parameters can be references (`void bump(Counter &c)`), which
   is also how to pass a struct to a function; arguments bind to them automatically. A global reference must refer
   to a global. Fields and return values can't be references yet.
+* **Strings:** `string msg = "hello\n";` A string is 16 bytes: bytes 0..7 hold the size including the 0
+  terminator (so the buffer works as a C string), bytes 8..15 point to a heap buffer of that size. The empty
+  string, `""` or a `string s;` with no initialiser, is size 0 with no buffer.
+  * `+` joins strings and literals in any mix: `"hello " + name + "\n"`. `+=` appends.
+  * Escapes: `\n \t \r \0 \\ \" \'` and `\xHH`.
+  * Every string owns its buffer. `string b = a;` and `b = a;` copy it, and a string's buffer is freed when its
+    block ends or its function returns. Temporaries, like the middle of `"a" + s + "b"` or a string built for a
+    `string&` argument, are freed straight away.
+  * Strings can be local variables, references (`string &r := s;`) and reference parameters (`string &name`),
+    and a `string&` parameter also accepts a temporary. They can't be globals, fields, by-value parameters,
+    return values or lambda captures yet, and `+` only joins strings (convert numbers yourself for now).
 * **Function types and lambdas:** `function i32 Callback(i32);` declares a function type (parameter names are
   optional). A lambda, `[captures] RET (params) { body }`, can be stored in a variable of that type and called
   like a function: `myCall(5)`. Details:

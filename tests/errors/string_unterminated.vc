@@ -1,0 +1,2 @@
+// expect: unterminated string literal
+i32 f() { string s = "abc; return 0; };

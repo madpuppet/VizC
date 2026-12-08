@@ -1,0 +1,2 @@
+// expect: struct fields can't hold strings yet; use a local variable
+struct S { string name; };

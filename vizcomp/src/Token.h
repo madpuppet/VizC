@@ -11,8 +11,9 @@ enum class Tok {
     Ident,
     IntLit,
     FloatLit,
+    StringLit,
     // keywords
-    KwNumeric, KwVoid, // KwNumeric: i8 u8 i16 u16 i32 u32 i64 u64 f32 f64 (spelling in text)
+    KwNumeric, KwVoid, KwString, // KwNumeric: i8 u8 i16 u16 i32 u32 i64 u64 f32 f64 (spelling in text)
     KwStruct, KwReturn, KwExtern, KwThis, KwFunction, KwCast,
     // punctuation
     LParen, RParen, LBrace, RBrace, LBracket, RBracket, Semi, Comma, Dot, Assign, Bind, Less, Greater, PlusAssign, MinusAssign, StarAssign, SlashAssign,
@@ -25,6 +26,7 @@ struct Token {
     std::string text;
     uint64_t intValue = 0;
     double floatValue = 0.0;
+    std::string strValue; // StringLit: the bytes, escapes decoded
 };
 
 const char* tokName(Tok t);

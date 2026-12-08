@@ -24,6 +24,7 @@ static const char* kEmptyFn =
 
 static std::string defaultValue(const Type* t) {
     if (t->isFunction()) return kEmptyFn;
+    if (t->isString()) return "zeroinitializer"; // the empty string: size 0, no buffer
     if (!t->isStruct()) return t->isFloat() ? "0.0" : "0";
     std::string s = "{ ";
     const StructDecl* sd = t->structDecl;
@@ -62,6 +63,28 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
 
     for (auto& s : m.structs) emitStructType(*s);
     if (!m.structs.empty()) out_ << "\n";
+
+    // Strings and their literals. A literal's constant holds its bytes and the 0 terminator.
+    if (m.usesStrings) {
+        out_ << "%vizc.str = type { i64, ptr } ; size including the 0 terminator, buffer\n";
+        for (auto* s : m.strings) {
+            out_ << s->irName << " = private unnamed_addr constant [" << s->value.size() + 1 << " x i8] c\"";
+            for (unsigned char ch : s->value) {
+                if (ch >= 32 && ch < 127 && ch != '"' && ch != '\\') out_ << ch;
+                else {
+                    char buf[4];
+                    std::snprintf(buf, sizeof buf, "\\%02X", ch);
+                    out_ << buf;
+                }
+            }
+            out_ << "\\00\", align 1\n";
+        }
+        out_ << "declare void @vizc_str_set(ptr, ptr, i64)\n"
+                "declare void @vizc_str_copy(ptr, ptr)\n"
+                "declare void @vizc_str_append(ptr, ptr, i64)\n"
+                "declare void @vizc_str_append_str(ptr, ptr)\n"
+                "declare void @vizc_str_release(ptr)\n\n";
+    }
 
     // Function values and the capture blocks of lambdas.
     if (!m.funcTypes.empty()) {
@@ -217,7 +240,13 @@ void IrGen::emitStmt(const Stmt& s) {
             }
             else
                 body_ << "  store %vizc.fn " << kEmptyFn << ", ptr " << d.sym.irName << ", align 8\n";
-            owned_.back().push_back(d.sym.irName);
+            owned_.back().push_back({d.sym.irName, "vizc_fn_release"});
+            break;
+        }
+        if (t->isString()) {
+            if (d.init) emitStringInto(*d.init, d.sym.irName);
+            else body_ << "  store %vizc.str zeroinitializer, ptr " << d.sym.irName << ", align 8\n";
+            owned_.back().push_back({d.sym.irName, "vizc_str_release"});
             break;
         }
         // Locals without an initialiser start zeroed.
@@ -245,6 +274,17 @@ void IrGen::emitStmt(const Stmt& s) {
             }
             break;
         }
+        if (t->isString()) {
+            // Build the new value first (it may read the target, as in s = s + "x"), then replace the old one.
+            std::string tmpStr = tempString();
+            emitStringInto(*a.value, tmpStr);
+            std::string dst = emitAddr(*a.target);
+            body_ << "  call void @vizc_str_release(ptr " << dst << ")\n";
+            std::string v = tmp();
+            body_ << "  " << v << " = load %vizc.str, ptr " << tmpStr << ", align 8\n";
+            body_ << "  store %vizc.str " << v << ", ptr " << dst << ", align 8\n";
+            break;
+        }
         std::string v = emitExpr(*a.value);
         std::string addr = emitAddr(*a.target);
         body_ << "  store " << t->llvmName << " " << v << ", ptr " << addr << alignSuffix(t) << "\n";
@@ -263,9 +303,17 @@ void IrGen::emitStmt(const Stmt& s) {
         terminated_ = true;
         break;
     }
-    case StmtKind::Expr:
-        emitExpr(*static_cast<const ExprStmt&>(s).expr);
+    case StmtKind::Expr: {
+        const Expr& e = *static_cast<const ExprStmt&>(s).expr;
+        if (e.type && e.type->isString() && e.kind != ExprKind::MethodCall && e.kind != ExprKind::Call) {
+            std::string t = tempString(); // e.g. "a" + s; on its own: build it and free it
+            emitStringInto(e, t);
+            body_ << "  call void @vizc_str_release(ptr " << t << ")\n";
+            break;
+        }
+        emitExpr(e);
         break;
+    }
     }
 }
 
@@ -314,11 +362,8 @@ std::string IrGen::emitCast(const std::string& v, const Type* from, const Type* 
 }
 
 std::string IrGen::emitCall(const FuncDecl& fn, const std::string* thisPtr, const std::vector<ExprPtr>& args) {
-    std::vector<std::string> vals;
-    for (size_t i = 0; i < args.size(); ++i) {
-        bool byRef = i < fn.params.size() && fn.params[i].type.isRef;
-        vals.push_back(byRef ? emitAddr(*args[i]) : emitExpr(*args[i]));
-    }
+    std::vector<std::string> vals, temps;
+    for (size_t i = 0; i < args.size(); ++i) vals.push_back(callArg(fn.params[i], *args[i], temps));
     std::string call = "call " + retExt(fn.ret.type) + fn.ret.type->llvmName + " " + fn.irName + "(";
     bool first = true;
     if (thisPtr) {
@@ -332,12 +377,26 @@ std::string IrGen::emitCall(const FuncDecl& fn, const std::string* thisPtr, cons
         call += (byRef ? std::string("ptr") : args[i]->type->llvmName + ext(args[i]->type)) + " noundef " + vals[i];
     }
     call += ")";
+    std::string t;
     if (fn.ret.type->isVoid()) {
         body_ << "  " << call << "\n";
-        return "";
+    } else {
+        t = tmp();
+        body_ << "  " << t << " = " << call << "\n";
     }
-    std::string t = tmp();
-    body_ << "  " << t << " = " << call << "\n";
+    for (auto& tmpStr : temps) body_ << "  call void @vizc_str_release(ptr " << tmpStr << ")\n";
+    return t;
+}
+
+// An argument's operand. A string temporary passed to a string& parameter is built in a temporary
+// slot that the caller releases after the call.
+std::string IrGen::callArg(const Param& p, const Expr& arg, std::vector<std::string>& temps) {
+    if (!p.type.isRef) return emitExpr(arg);
+    bool lvalue = arg.kind == ExprKind::VarRef || arg.kind == ExprKind::Member || arg.kind == ExprKind::This;
+    if (lvalue) return emitAddr(arg);
+    std::string t = tempString();
+    emitStringInto(arg, t);
+    temps.push_back(t);
     return t;
 }
 
@@ -345,6 +404,7 @@ std::string IrGen::emitExpr(const Expr& e) {
     switch (e.kind) {
     case ExprKind::IntLit: return std::to_string(static_cast<const IntLitExpr&>(e).value);
     case ExprKind::FloatLit: return llvmDouble(static_cast<const FloatLitExpr&>(e).value);
+    case ExprKind::StringLit: break; // strings are built in place by emitStringInto
 
     case ExprKind::VarRef:
     case ExprKind::This:
@@ -428,7 +488,7 @@ std::string IrGen::bytePtr(const std::string& base, int offset) {
 void IrGen::releaseScopes(size_t downTo) {
     for (size_t i = owned_.size(); i-- > downTo;)
         for (auto it = owned_[i].rbegin(); it != owned_[i].rend(); ++it)
-            body_ << "  call void @vizc_fn_release(ptr " << *it << ")\n";
+            body_ << "  call void @" << it->second << "(ptr " << it->first << ")\n";
 }
 
 // Builds a function value at `dst` (which holds nothing that needs releasing).
@@ -462,9 +522,8 @@ void IrGen::emitLambdaInto(const LambdaExpr& l, const std::string& dst) {
 // the action at bytes 24..31 is called with them as its first argument.
 std::string IrGen::emitFnCall(const MethodCallExpr& c) {
     const FuncDecl& sig = *c.fn;
-    std::vector<std::string> vals; // arguments first, so they see (and can't invalidate) the value we call
-    for (size_t i = 0; i < c.args.size(); ++i)
-        vals.push_back(sig.params[i].type.isRef ? emitAddr(*c.args[i]) : emitExpr(*c.args[i]));
+    std::vector<std::string> vals, temps; // arguments first, so they see (and can't invalidate) the value we call
+    for (size_t i = 0; i < c.args.size(); ++i) vals.push_back(callArg(sig.params[i], *c.args[i], temps));
     std::string fnv = emitAddr(*c.object);
     std::string markerPtr = bytePtr(fnv, 15);
     std::string marker = tmp(), isInline = tmp(), heap = tmp(), env = tmp();
@@ -480,13 +539,62 @@ std::string IrGen::emitFnCall(const MethodCallExpr& c) {
         call += std::string(", ") + (sig.params[i].type.isRef ? "ptr" : c.args[i]->type->llvmName + ext(c.args[i]->type)) +
                 " noundef " + vals[i];
     call += ")";
+    std::string t;
     if (sig.ret.type->isVoid()) {
         body_ << "  " << call << "\n";
-        return "";
+    } else {
+        t = tmp();
+        body_ << "  " << t << " = " << call << "\n";
     }
-    std::string t = tmp();
-    body_ << "  " << t << " = " << call << "\n";
+    for (auto& tmpStr : temps) body_ << "  call void @vizc_str_release(ptr " << tmpStr << ")\n";
     return t;
+}
+
+// ---------------------------------------------------------------------- strings
+
+std::string IrGen::tempString() {
+    std::string t = "%.s" + std::to_string(++tmpCounter_);
+    allocas_ << "  " << t << " = alloca %vizc.str, align 8\n";
+    return t;
+}
+
+// Builds the string value of `e` at `dst`, which holds nothing that needs releasing.
+// "a" + s + "b" builds "a" at dst and appends s and "b" to it, with no other temporaries.
+void IrGen::emitStringInto(const Expr& e, const std::string& dst) {
+    switch (e.kind) {
+    case ExprKind::StringLit: {
+        auto& s = static_cast<const StringLitExpr&>(e);
+        body_ << "  call void @vizc_str_set(ptr " << dst << ", ptr " << s.irName << ", i64 " << s.value.size() + 1 << ")\n";
+        return;
+    }
+    case ExprKind::Binary: {
+        auto& b = static_cast<const BinaryExpr&>(e);
+        emitStringInto(*b.lhs, dst);
+        appendString(dst, *b.rhs);
+        return;
+    }
+    default: { // a variable, field or reference: copy it
+        std::string src = emitAddr(e);
+        body_ << "  call void @vizc_str_copy(ptr " << dst << ", ptr " << src << ")\n";
+        return;
+    }
+    }
+}
+
+void IrGen::appendString(const std::string& dst, const Expr& e) {
+    if (e.kind == ExprKind::StringLit) {
+        auto& s = static_cast<const StringLitExpr&>(e);
+        body_ << "  call void @vizc_str_append(ptr " << dst << ", ptr " << s.irName << ", i64 " << s.value.size() + 1
+              << ")\n";
+    } else if (e.kind == ExprKind::Binary) { // s + ("b" + t): build the right side, append it, free it
+        std::string t = tempString();
+        emitStringInto(e, t);
+        body_ << "  call void @vizc_str_append_str(ptr " << dst << ", ptr " << t << ")\n";
+        body_ << "  call void @vizc_str_release(ptr " << t << ")\n";
+    } else {
+        std::string src = emitAddr(e);
+        body_ << "  call void @vizc_str_append_str(ptr " << dst << ", ptr " << src << ")\n";
+    }
 }
 
 } // namespace viz

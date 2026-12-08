@@ -13,6 +13,7 @@
     <File Path="tests/run/empty_fn.vc" />
     <File Path="tests/run/empty.vc" />
     <File Path="tests/run/numbers.vc" />
+    <File Path="tests/run/strings.vc" />
     <File Path="tests/run_tests.ps1" />
   </Folder>
   <Folder Name="/runtime/">

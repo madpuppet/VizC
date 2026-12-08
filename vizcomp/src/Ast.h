@@ -35,7 +35,7 @@ struct VarSymbol {
 
 // ---------------------------------------------------------------- expressions
 
-enum class ExprKind { IntLit, FloatLit, VarRef, This, Member, Unary, Binary, Call, MethodCall, Cast, Lambda };
+enum class ExprKind { IntLit, FloatLit, StringLit, VarRef, This, Member, Unary, Binary, Call, MethodCall, Cast, Lambda };
 
 struct Expr {
     ExprKind kind;
@@ -55,6 +55,12 @@ struct IntLitExpr : Expr {
 struct FloatLitExpr : Expr {
     double value;
     FloatLitExpr(SourceLoc l, double v) : Expr(ExprKind::FloatLit, l), value(v) {}
+};
+
+struct StringLitExpr : Expr {
+    std::string value; // bytes, without the 0 terminator
+    std::string irName; // set by Sema: "@.str.N", the constant holding value + "\0"
+    StringLitExpr(SourceLoc l, std::string v) : Expr(ExprKind::StringLit, l), value(std::move(v)) {}
 };
 
 struct VarRefExpr : Expr {
@@ -258,6 +264,8 @@ struct Module {
     std::vector<std::unique_ptr<GlobalVarDecl>> globals;
     std::vector<std::unique_ptr<FuncDecl>> funcs;
     std::vector<LambdaExpr*> lambdas; // filled in by Sema; owned by the expressions
+    std::vector<StringLitExpr*> strings; // filled in by Sema
+    bool usesStrings = false;
 };
 
 inline LambdaExpr::LambdaExpr(SourceLoc l) : Expr(ExprKind::Lambda, l) {}

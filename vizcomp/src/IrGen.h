@@ -35,6 +35,10 @@ private:
     std::string emitFnCall(const MethodCallExpr& c);
     std::string bytePtr(const std::string& base, int offset);
     void releaseScopes(size_t downTo);
+    void emitStringInto(const Expr& e, const std::string& dst);
+    void appendString(const std::string& dst, const Expr& e);
+    std::string tempString();
+    std::string callArg(const Param& p, const Expr& arg, std::vector<std::string>& temps);
     std::string tmp();
     std::string alignSuffix(const Type* t) const;
 
@@ -44,7 +48,8 @@ private:
     std::ostringstream body_;
     int tmpCounter_ = 0;
     // Function values owned by each open block, released (heap captures freed) when it ends.
-    std::vector<std::vector<std::string>> owned_;
+    // Values owned by each open block (function values and strings) with the runtime function that releases them.
+    std::vector<std::vector<std::pair<std::string, const char*>>> owned_;
     bool terminated_ = false;
 };
 

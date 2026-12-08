@@ -13,6 +13,8 @@ const char* tokName(Tok t) {
     case Tok::Ident: return "identifier";
     case Tok::IntLit: return "integer literal";
     case Tok::FloatLit: return "floating literal";
+    case Tok::StringLit: return "string literal";
+    case Tok::KwString: return "'string'";
     case Tok::KwNumeric: return "a numeric type";
     case Tok::KwVoid: return "'void'";
     case Tok::KwStruct: return "'struct'";
@@ -111,6 +113,7 @@ Token Lexer::next() {
         (c == '.' && std::isdigit(static_cast<unsigned char>(peek(1)))))
         return lexNumber();
     if (std::isalpha(static_cast<unsigned char>(c)) || c == '_') return lexIdentOrKeyword();
+    if (c == '"') return lexString();
 
     advance();
     t.text = std::string(1, c);
@@ -233,13 +236,62 @@ Token Lexer::lexNumber() {
     return t;
 }
 
+// "text" with escapes \n \t \r \0 \\ \" \' and \xHH.
+Token Lexer::lexString() {
+    Token t;
+    t.loc = loc_;
+    t.kind = Tok::StringLit;
+    size_t start = pos_;
+    advance(); // opening quote
+    for (;;) {
+        char c = peek();
+        if (c == '\0' || c == '\n') {
+            diag_.error(t.loc, "unterminated string literal");
+            break;
+        }
+        advance();
+        if (c == '"') break;
+        if (c != '\\') {
+            t.strValue += c;
+            continue;
+        }
+        SourceLoc escLoc = loc_;
+        char e = peek();
+        if (e == '\0' || e == '\n') continue; // reported as unterminated next time round
+        advance();
+        switch (e) {
+        case 'n': t.strValue += '\n'; break;
+        case 't': t.strValue += '\t'; break;
+        case 'r': t.strValue += '\r'; break;
+        case '0': t.strValue += '\0'; break;
+        case '\\': t.strValue += '\\'; break;
+        case '"': t.strValue += '"'; break;
+        case '\'': t.strValue += '\''; break;
+        case 'x': {
+            int v = 0, digits = 0;
+            while (digits < 2 && std::isxdigit(static_cast<unsigned char>(peek()))) {
+                char h = advance();
+                v = v * 16 + (std::isdigit(static_cast<unsigned char>(h)) ? h - '0' : (std::tolower(h) - 'a' + 10));
+                ++digits;
+            }
+            if (!digits) diag_.error(escLoc, "\\x needs one or two hex digits");
+            t.strValue += static_cast<char>(v);
+            break;
+        }
+        default: diag_.error(escLoc, std::string("unknown escape '\\") + e + "' in string literal");
+        }
+    }
+    t.text = src_.substr(start, pos_ - start);
+    return t;
+}
+
 Token Lexer::lexIdentOrKeyword() {
     static const std::unordered_map<std::string, Tok> keywords = {
         {"i8", Tok::KwNumeric},    {"u8", Tok::KwNumeric},    {"i16", Tok::KwNumeric},   {"u16", Tok::KwNumeric},
         {"i32", Tok::KwNumeric},   {"u32", Tok::KwNumeric},   {"i64", Tok::KwNumeric},   {"u64", Tok::KwNumeric},
         {"f32", Tok::KwNumeric},   {"f64", Tok::KwNumeric},
         {"void", Tok::KwVoid},     {"struct", Tok::KwStruct}, {"return", Tok::KwReturn},
-        {"extern", Tok::KwExtern}, {"this", Tok::KwThis},     {"function", Tok::KwFunction}, {"cast", Tok::KwCast},
+        {"extern", Tok::KwExtern}, {"this", Tok::KwThis},     {"function", Tok::KwFunction}, {"string", Tok::KwString}, {"cast", Tok::KwCast},
     };
     Token t;
     t.loc = loc_;

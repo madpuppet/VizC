@@ -1,0 +1,2 @@
+// expect: unknown escape '\q' in string literal
+i32 f() { string s = "a\q"; return 0; };

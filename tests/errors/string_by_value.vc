@@ -1,0 +1,2 @@
+// expect: string is not supported as a parameter type yet (pass it by reference: string &name)
+void f(string s) { };

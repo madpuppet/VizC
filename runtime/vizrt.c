@@ -189,6 +189,79 @@ void printF32(float v) { printF64((double)v); }
 
 void exitProcess(i32 code) { ExitProcess((u32)code); }
 
+/* ----------------------------------------------------------------------- strings */
+/*
+ * A VIZC string is 16 bytes: bytes 0..7 hold the size including the 0 terminator (so the buffer can be
+ * passed as a C string), bytes 8..15 point to a heap buffer of that size. The empty string is size 0 with
+ * no buffer. Every string owns its buffer: copies duplicate it and vizcomp releases it at scope exit.
+ */
+
+typedef struct vizc_str {
+    u64 size;
+    char* data;
+} vizc_str;
+
+static i32 rt_live_blocks; /* heap blocks (strings and lambda captures) not yet freed */
+
+static void* rt_alloc(u64 size) {
+    void* p = HeapAlloc(GetProcessHeap(), 0, (usize)size);
+    if (!p) {
+        rt_write("vizc: out of memory\n", 20);
+        ExitProcess(3);
+    }
+    ++rt_live_blocks;
+    return p;
+}
+
+static void rt_free(void* p) {
+    if (!p) return;
+    HeapFree(GetProcessHeap(), 0, p);
+    --rt_live_blocks;
+}
+
+/* dst = the bytes (size includes the terminator), where dst holds nothing. */
+void vizc_str_set(vizc_str* dst, const char* bytes, u64 size) {
+    dst->size = 0;
+    dst->data = 0;
+    if (size <= 1) return; /* "" is the empty string */
+    dst->data = (char*)rt_alloc(size);
+    memcpy(dst->data, bytes, (usize)(size - 1));
+    dst->data[size - 1] = 0;
+    dst->size = size;
+}
+
+void vizc_str_copy(vizc_str* dst, const vizc_str* src) { vizc_str_set(dst, src->data, src->size); }
+
+/* Appends bytes (size includes the terminator) to dst. */
+void vizc_str_append(vizc_str* dst, const char* bytes, u64 size) {
+    if (size <= 1) return;
+    if (dst->size == 0) {
+        vizc_str_set(dst, bytes, size);
+        return;
+    }
+    u64 total = dst->size + size - 1;
+    char* buf = (char*)rt_alloc(total);
+    memcpy(buf, dst->data, (usize)(dst->size - 1));
+    memcpy(buf + dst->size - 1, bytes, (usize)(size - 1));
+    buf[total - 1] = 0;
+    rt_free(dst->data);
+    dst->data = buf;
+    dst->size = total;
+}
+
+void vizc_str_append_str(vizc_str* dst, const vizc_str* src) { vizc_str_append(dst, src->data, src->size); }
+
+/* Frees the buffer and leaves the empty string. */
+void vizc_str_release(vizc_str* s) {
+    rt_free(s->data);
+    s->data = 0;
+    s->size = 0;
+}
+
+void printString(const vizc_str* s) {
+    if (s->size > 1) rt_write(s->data, (usize)(s->size - 1));
+}
+
 /* --------------------------------------------------------------- function values */
 /*
  * A value of a VIZC function type ("function i32 Callback(i32);") is 32 bytes:
@@ -207,20 +280,10 @@ typedef struct vizc_fn {
 
 #define VIZC_FN_INLINE 0xff
 
-static i32 rt_live_blocks; /* heap capture blocks not yet freed */
-
-/* Number of heap capture blocks currently allocated; 0 once every function value is released. */
+/* Number of heap blocks (strings and lambda captures) currently allocated; 0 once all are released. */
 i32 heapAllocations(void) { return rt_live_blocks; }
 
-void* vizc_fn_alloc(u64 size) {
-    void* p = HeapAlloc(GetProcessHeap(), 0, (usize)size);
-    if (!p) {
-        rt_write("vizc: out of memory for lambda captures\n", 40);
-        ExitProcess(3);
-    }
-    ++rt_live_blocks;
-    return p;
-}
+void* vizc_fn_alloc(u64 size) { return rt_alloc(size); }
 
 /* Generated destroy functions will run the captured values' destructors; there are none yet. */
 void vizc_fn_destroy(void* captures) { (void)captures; }
@@ -246,8 +309,7 @@ void vizc_fn_release(vizc_fn* f) {
     void* captures = fn_on_heap(f) ? fn_heap_block(f) : (void*)f->data;
     if (f->destroy && captures) f->destroy(captures);
     if (fn_on_heap(f) && captures) {
-        HeapFree(GetProcessHeap(), 0, captures);
-        --rt_live_blocks;
+        rt_free(captures);
     }
     fn_set_empty(f);
 }

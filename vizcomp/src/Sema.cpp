@@ -84,6 +84,14 @@ bool Sema::resolveType(TypeRef& t, const char* context, bool allowVoid, bool all
             return false;
         }
     }
+    if (t.type->isString()) {
+        module_->usesStrings = true;
+        if (!allowStruct && !t.isRef) {
+            diag_.error(t.loc, std::string("string is not supported as ") + context +
+                                   " yet (pass it by reference: string &name)");
+            return false;
+        }
+    }
     if (t.type->isFunction() && !allowStruct) {
         diag_.error(t.loc, "function type '" + t.name + "' is not supported as " + context +
                                " yet (pass it by reference: " + t.name + " &name)");
@@ -153,6 +161,8 @@ void Sema::collect(Module& m) {
             if (f.type.isRef) diag_.error(f.loc, "struct fields can't be references");
             if (f.type.type && f.type.type->isFunction())
                 diag_.error(f.loc, "struct fields can't hold function values yet; use a local variable");
+            if (f.type.type && f.type.type->isString())
+                diag_.error(f.loc, "struct fields can't hold strings yet; use a local variable");
             for (size_t j = 0; j < i; ++j)
                 if (s->fields[j].name == f.name) diag_.error(f.loc, "duplicate field '" + f.name + "'");
         }
@@ -203,7 +213,12 @@ void Sema::collect(Module& m) {
     struct RuntimeFn {
         const char* name;
         const Type* ret;
-        std::vector<std::pair<const Type*, const char*>> params;
+        struct P {
+            const Type* type;
+            const char* name;
+            bool isRef = false;
+        };
+        std::vector<P> params;
     };
     const RuntimeFn runtimeFns[] = {
         {"printI8", Type::voidTy(), {{Type::i8(), "value"}}},
@@ -220,6 +235,7 @@ void Sema::collect(Module& m) {
         {"printNewline", Type::voidTy(), {}},
         {"exitProcess", Type::voidTy(), {{Type::i32(), "code"}}},
         {"heapAllocations", Type::i32(), {}},
+        {"printString", Type::voidTy(), {{Type::string(), "msg", true}}},
     };
     for (const RuntimeFn& r : runtimeFns) {
         if (irNames_.count(r.name) || structs_.count(r.name) || funcTypes_.count(r.name)) continue;
@@ -230,10 +246,10 @@ void Sema::collect(Module& m) {
         fn->name = r.name;
         fn->irName = std::string("@") + r.name;
         fn->ret = TypeRef{r.ret->name, {}, r.ret};
-        for (auto& [t, n] : r.params) {
+        for (auto& rp : r.params) {
             Param p;
-            p.type = TypeRef{t->name, {}, t};
-            p.name = n;
+            p.type = TypeRef{rp.type->name, {}, rp.type, rp.isRef};
+            p.name = rp.name;
             fn->params.push_back(std::move(p));
         }
         fn->isExtern = true;
@@ -246,6 +262,8 @@ void Sema::collect(Module& m) {
         resolveType(g->type, "a variable type", false, true);
         if (g->type.type && g->type.type->isFunction())
             diag_.error(g->loc, "global variables can't hold function values yet; use a local variable");
+        if (g->type.type && g->type.type->isString())
+            diag_.error(g->loc, "global variables can't hold strings yet; use a local variable");
         g->sym.name = g->name;
         g->sym.type = g->type.type;
         g->sym.isRef = g->type.isRef;
@@ -512,6 +530,10 @@ bool Sema::requireValue(Expr& e, const char* what) {
                                "; call it with ()");
         return false;
     }
+    if (e.type->isString()) {
+        diag_.error(e.loc, std::string("a string cannot be used as ") + what);
+        return false;
+    }
     return true;
 }
 
@@ -525,7 +547,8 @@ bool Sema::coerce(ExprPtr& e, const Type* to, const std::string& context) {
         diag_.error(e->loc, "a void call has no value to use in " + context);
         return false;
     }
-    if (e->type->isStruct() || to->isStruct() || e->type->isFunction() || to->isFunction()) {
+    if (e->type->isStruct() || to->isStruct() || e->type->isFunction() || to->isFunction() || e->type->isString() ||
+        to->isString()) {
         diag_.error(e->loc, "cannot convert " + e->type->name + " to " + to->name + " in " + context);
         return false;
     }
@@ -611,6 +634,10 @@ void Sema::checkArgs(std::vector<ExprPtr>& args, FuncDecl& fn, SourceLoc loc) {
         checkExpr(args[i]);
         if (i >= fn.params.size() || !fn.params[i].type.type) continue;
         std::string what = "argument " + std::to_string(i + 1) + " of '" + display + "'";
+        // A string temporary ("a" + s) can be passed to a string& parameter; it's freed after the call.
+        if (fn.params[i].type.isRef && fn.params[i].type.type->isString() && args[i]->type &&
+            args[i]->type->isString() && !isLValue(*args[i]))
+            continue;
         if (fn.params[i].type.isRef) bindReference(args[i], fn.params[i].type.type, what);
         else coerce(args[i], fn.params[i].type.type, what);
     }
@@ -629,6 +656,15 @@ void Sema::checkExpr(ExprPtr& e) {
     case ExprKind::FloatLit:
         e->type = Type::f64();
         break;
+
+    case ExprKind::StringLit: {
+        auto& s = static_cast<StringLitExpr&>(*e);
+        s.type = Type::string();
+        s.irName = "@.str." + std::to_string(module_->strings.size());
+        module_->strings.push_back(&s);
+        module_->usesStrings = true;
+        break;
+    }
 
     case ExprKind::VarRef: {
         auto& v = static_cast<VarRefExpr&>(*e);
@@ -707,6 +743,22 @@ void Sema::checkExpr(ExprPtr& e) {
         auto& b = static_cast<BinaryExpr&>(*e);
         checkExpr(b.lhs);
         checkExpr(b.rhs);
+        // Strings: '+' concatenates, and both sides must be strings (literals are strings too).
+        bool strL = b.lhs->type && b.lhs->type->isString(), strR = b.rhs->type && b.rhs->type->isString();
+        if (strL || strR) {
+            if (b.op != Tok::Plus) {
+                diag_.error(b.loc, std::string("operator '") + opSpelling(b.op) + "' doesn't work on strings; only '+' joins them");
+                break;
+            }
+            if (!b.lhs->type || !b.rhs->type) break;
+            if (!strL || !strR) {
+                const Type* other = strL ? b.rhs->type : b.lhs->type;
+                diag_.error(b.loc, "'+' can only join a string to another string, not to " + other->name);
+                break;
+            }
+            b.type = Type::string();
+            break;
+        }
         std::string what = std::string("an operand of '") + opSpelling(b.op) + "'";
         bool lok = requireValue(*b.lhs, what.c_str());
         bool rok = requireValue(*b.rhs, what.c_str());
@@ -909,6 +961,10 @@ void Sema::checkLambda(LambdaExpr& l, const Type* fnType) {
         if (!v->type) continue;
         if (v->type->isFunction()) {
             diag_.error(c.loc, "function values can't be captured yet ('" + c.name + "' is a " + v->type->name + ")");
+            continue;
+        }
+        if (v->type->isString()) {
+            diag_.error(c.loc, "strings can't be captured yet ('" + c.name + "' is a string)");
             continue;
         }
         unsigned a = typeAlign(v->type);

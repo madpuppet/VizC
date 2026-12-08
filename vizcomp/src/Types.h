@@ -7,7 +7,7 @@ namespace viz {
 struct StructDecl;
 struct FuncTypeDecl;
 
-enum class TypeKind { Void, I8, U8, I16, U16, I32, U32, I64, U64, F32, F64, Struct, Function };
+enum class TypeKind { Void, I8, U8, I16, U16, I32, U32, I64, U64, F32, F64, String, Struct, Function };
 
 // Built-in types are singletons; struct and function types are owned by their declarations,
 // so types compare by pointer.
@@ -27,6 +27,7 @@ struct Type {
     bool isNumeric() const { return isInteger() || isFloat(); }
     bool isStruct() const { return kind == TypeKind::Struct; }
     bool isFunction() const { return kind == TypeKind::Function; }
+    bool isString() const { return kind == TypeKind::String; }
 
     static const Type* voidTy();
     static const Type* i8();
@@ -39,6 +40,8 @@ struct Type {
     static const Type* u64();
     static const Type* f32();
     static const Type* f64();
+    // 16 bytes: bytes 0..7 the size including the 0 terminator, 8..15 a pointer to the heap buffer.
+    static const Type* string();
     // The built-in numeric type spelled `name` ("u16", "f32", ...), or null.
     static const Type* numeric(const std::string& name);
 };

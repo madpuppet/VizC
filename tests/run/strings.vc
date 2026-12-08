@@ -1,0 +1,84 @@
+// Strings: literals, concatenation, copies and freeing. Must print exactly strings.expected.
+
+function void Greeter(string &who);
+
+void greet(string &who)
+{
+    string line = "hello " + who + "\n";
+    printString(line);
+};                                        // line is freed here
+
+i32 countAfterReturn()
+{
+    string a = "temporary";
+    string b = a + a;
+    return heapAllocations();             // a and b are still alive here: base + 2
+};
+
+void demo()
+{
+    string msg = "hello\n";
+    printString(msg);                     // hello
+
+    string name = "James";
+    string line = "hello " + name + "\n";
+    printString(line);                    // hello James
+
+    // string + literal, literal + string, string + string
+    string a = name + "!";
+    string b = "<" + name;
+    string c = a + b;
+    printString(c); printNewline();       // James!<James
+
+    // Escapes
+    printString("tab:\t| quote:\" backslash:\\ hex:\x41\n");
+
+    // Temporaries can be passed straight to a string& parameter, and are freed after the call.
+    printString("passed " + name + " directly\n");
+    greet(name);
+    greet("world");
+
+    // A copy owns its own buffer.
+    string copy = name;
+    copy = copy + " Smith";
+    printString(copy); printNewline();    // James Smith
+    printString(name); printNewline();    // James
+
+    // += appends.
+    string built;                         // the empty string
+    built += "a";
+    built += "b" + name;
+    built += built;
+    printString(built); printNewline();   // abJamesabJames
+
+    // References and lambdas that take string&.
+    string &r := built;
+    r = "replaced";
+    printString(built); printNewline();   // replaced
+    Greeter g = [] (string &who) { printString("hi " + who + "\n"); };
+    g(name);                              // hi James
+
+    // Empty strings.
+    string empty = "";
+    string joined = empty + "" + empty;
+    printString(joined);
+    printString("[" + joined + "]\n");    // []
+
+    // Every buffer is freed: 8 live strings in main with buffers (msg name line a b c copy built).
+    i32 base = heapAllocations();
+    printI32(base); printNewline();       // 8
+    printI32(countAfterReturn() - base); printNewline();   // 2
+    printI32(heapAllocations() - base); printNewline();    // 0
+    {
+        string scoped = "x" + name;
+        printI32(heapAllocations() - base); printNewline(); // 1
+    };
+    printI32(heapAllocations() - base); printNewline();    // 0
+};
+
+i32 main()
+{
+    demo();
+    printI32(heapAllocations()); printNewline();   // 0: every string demo made has been freed
+    return 0;
+};

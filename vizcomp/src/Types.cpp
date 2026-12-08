@@ -25,6 +25,11 @@ VIZ_NUMERIC(f32, F32, "f32", "float", 32, 4, true)
 VIZ_NUMERIC(f64, F64, "f64", "double", 64, 8, true)
 #undef VIZ_NUMERIC
 
+const Type* Type::string() {
+    static const Type t{TypeKind::String, "string", "%vizc.str", 128, 8, false};
+    return &t;
+}
+
 static const Type* const kNumeric[] = {Type::i8(),  Type::u8(),  Type::i16(), Type::u16(), Type::i32(),
                                        Type::u32(), Type::i64(), Type::u64(), Type::f32(), Type::f64()};
 
@@ -66,6 +71,7 @@ unsigned typeAlign(const Type* t) {
         return a;
     }
     case TypeKind::Function: return 8;
+    case TypeKind::String: return 8;
     default: return t->align ? t->align : 1;
     }
 }
@@ -83,6 +89,7 @@ unsigned typeSize(const Type* t) {
         return (off + a - 1) / a * a;
     }
     case TypeKind::Function: return 32;
+    case TypeKind::String: return 16;
     default: return t->bits / 8;
     }
 }

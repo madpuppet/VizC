@@ -4,7 +4,7 @@
 namespace viz {
 
 static bool isBuiltinTypeTok(Tok k) {
-    return k == Tok::KwNumeric || k == Tok::KwVoid;
+    return k == Tok::KwNumeric || k == Tok::KwVoid || k == Tok::KwString;
 }
 
 const Token& Parser::peek(size_t ahead) const {
@@ -82,6 +82,7 @@ TypeRef Parser::parseType() {
     t.name = tok.text;
     switch (tok.kind) {
     case Tok::KwNumeric: t.type = Type::numeric(tok.text); break;
+    case Tok::KwString: t.type = Type::string(); break;
     case Tok::KwVoid: t.type = Type::voidTy(); break;
     case Tok::Ident: break; // struct name, resolved by Sema
     default: fail(tok.loc, "expected a type, found '" + tok.text + "'");
@@ -459,6 +460,9 @@ ExprPtr Parser::parsePrimary() {
     case Tok::KwThis:
         advance();
         return std::make_unique<ThisExpr>(t.loc);
+    case Tok::StringLit:
+        advance();
+        return std::make_unique<StringLitExpr>(t.loc, t.strValue);
     case Tok::LBracket:
         return parseLambda();
     case Tok::KwCast: { // cast<T>(value): the only way to convert a value to another type
