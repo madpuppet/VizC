@@ -1,0 +1,4 @@
+// expect: 'inner' is a field of 'Outer', not a method
+struct Inner { i32 x; };
+struct Outer { Inner inner; };
+i32 f() { Outer o; return o.inner(1); };

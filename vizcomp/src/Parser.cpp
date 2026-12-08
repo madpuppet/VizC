@@ -138,15 +138,8 @@ std::unique_ptr<StructDecl> Parser::parseStruct() {
     while (!check(Tok::RBrace) && !check(Tok::Eof)) {
         if (match(Tok::Semi)) continue;
         TypeRef type = parseType();
-        // A nameless method, "i32 (i32 x) { ... };", is called on the object itself: obj(x).
-        if (check(Tok::LParen)) {
-            if (s->findMethod("")) fail(peek().loc, "struct '" + s->name + "' already has a nameless method");
-            SourceLoc loc = type.loc;
-            auto fn = parseFunctionRest(std::move(type), "", loc, false);
-            fn->owner = s.get();
-            s->methods.push_back(std::move(fn));
-            continue;
-        }
+        if (check(Tok::LParen))
+            fail(peek().loc, "struct methods must have a name, e.g. 'i32 total(...)' (nameless methods are not supported)");
         const Token& member = expect(Tok::Ident, "for struct member name");
         if (check(Tok::LParen)) {
             auto fn = parseFunctionRest(std::move(type), member.text, member.loc, false);
@@ -403,7 +396,7 @@ ExprPtr Parser::parsePostfix() {
     ExprPtr e = parsePrimary();
     while (check(Tok::Dot) || check(Tok::LParen)) {
         if (check(Tok::LParen)) {
-            // expr(args): calls the nameless method of a struct value, e.g. this(1) or s.inner(2)(3)
+            // expr(args): calls a function value; Sema reports anything else that isn't callable
             SourceLoc loc = peek().loc;
             auto call = std::make_unique<MethodCallExpr>(loc, std::move(e), "");
             call->args = parseArgs();

@@ -106,8 +106,7 @@ struct Counter
         return param1 + param2;
     };
 
-    // A nameless method is called on the object itself: counter(10)
-    i32 (i32 test)
+    i32 total(i32 test)
     {
         return count + steps + test;
     };
@@ -119,7 +118,7 @@ i32 add(i32 a, i32 b) { return a + b; };
 i32 main()
 {
     Counter counter;
-    printI32(counter(10));     // 21
+    printI32(counter.total(10)); // 21
     Counter &ref := counter;   // a reference; ':=' binds or re-points it, '=' copies into it
     return 0;
 };
@@ -156,8 +155,6 @@ i32 useIt()
   reference of exactly its type (no conversions). Parameters can be references (`void bump(Counter &c)`), which
   is also how to pass a struct to a function; arguments bind to them automatically. A global reference must refer
   to a global. Fields and return values can't be references yet.
-* **Nameless methods:** a struct can have one method without a name, `i32 (i32 x) { ... };`. It is called
-  on the object as if the object were a function: `counter(10)`, `s.inner(1)`, or `this(1)` inside a method.
 * **Function types and lambdas:** `function i32 Callback(i32);` declares a function type (parameter names are
   optional). A lambda, `[captures] RET (params) { body }`, can be stored in a variable of that type and called
   like a function: `myCall(5)`. Details:
@@ -180,7 +177,7 @@ i32 useIt()
     (`i32 callTwice(Callback &cb, i32 v)`). They can't be globals, fields, by-value parameters, return values
     or captures yet.
 * **Linking:** globals and functions keep their names. A method `S.m(args)` is the C-callable function
-  `S_m(S* this, args)`, a nameless method is `S_call(S* this, args)`, and struct layout matches the
+  `S_m(S* this, args)`, and struct layout matches the
   equivalent C struct.
 
 Not there yet: control flow (`if`, loops, comparisons), pointers, arrays, strings, struct parameters by value and

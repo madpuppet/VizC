@@ -1,0 +1,2 @@
+// expect: struct methods must have a name, e.g. 'i32 total(...)' (nameless methods are not supported)
+struct Counter { i32 count; i32 () { return count; }; };

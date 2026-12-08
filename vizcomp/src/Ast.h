@@ -95,11 +95,11 @@ struct CallExpr : Expr {
     CallExpr(SourceLoc l, std::string c) : Expr(ExprKind::Call, l), callee(std::move(c)) {}
 };
 
-// obj.method(args), or obj(args) with method "": the nameless method of a struct, or
-// calling a function value (a variable of a function type such as "Callback").
+// obj.method(args), or obj(args) with method "": calling a function value (a variable of a
+// function type such as "Callback").
 struct MethodCallExpr : Expr {
     ExprPtr object;
-    std::string method; // "" calls the struct's nameless method / the function value
+    std::string method; // "" calls the function value itself
     std::vector<ExprPtr> args;
     FuncDecl* fn = nullptr;
     MethodCallExpr(SourceLoc l, ExprPtr o, std::string m)
@@ -201,7 +201,7 @@ struct FuncDecl {
     bool isRuntime = false;          // declared automatically: a vizrt function
     StructDecl* owner = nullptr;     // set for methods
     bool isLambda = false;           // takes the capture block as its first parameter, %env
-    std::string irName;              // "@name", "@Struct_method", or "@Struct_call" for a nameless method
+    std::string irName;              // "@name" or "@Struct_method"
 };
 
 struct FieldDecl {

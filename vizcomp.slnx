@@ -7,8 +7,7 @@
     <File Path="tests/run/structs.vc" />
     <File Path="tests/run/win32.vc" />
     <File Path="tests/run/hello.vc" />
-    <File Path="tests/run/nameless.vc" />
-    <File Path="tests/run/nameless_calls.vc" />
+    <File Path="tests/run/counter_refs.vc" />
     <File Path="tests/run/refs.vc" />
     <File Path="tests/run/lambdas.vc" />
     <File Path="tests/run/empty_fn.vc" />

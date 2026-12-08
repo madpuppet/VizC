@@ -61,7 +61,7 @@ private:
     int lambdaCount_ = 0;
 };
 
-// "add", "Vec2.dot", or "Counter()" for a nameless method; used in messages.
+// "add" or "Vec2.dot"; used in messages.
 std::string displayName(const FuncDecl& fn);
 
 // Constant folding used for global initialisers and default field values.

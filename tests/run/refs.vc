@@ -6,7 +6,7 @@ struct Counter
 {
     i32 count = 5;
 
-    i32 () { return count; };
+    i32 get() { return count; };
     void add(i32 v) { count = count + v; };
 };
 
@@ -47,14 +47,14 @@ i32 main()
     Counter &ra := a;
     bumpCounter(ra);
     bumpCounter(a);
-    printI32(a()); printNewline();       // 7
+    printI32(a.get()); printNewline();       // 7
 
     Pair p;
     Counter &right := p.right;           // a reference to a field
     right.add(10);
     swapCounts(p.left, right);
     printI32(p.left.count); printNewline();   // 15
-    printI32(p.right()); printNewline();      // 5
+    printI32(p.right.get()); printNewline();      // 5
 
     Counter copy = ra;                   // copying through a reference copies the object
     copy.add(100);

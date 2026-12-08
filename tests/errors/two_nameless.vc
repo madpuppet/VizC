@@ -1,2 +1,0 @@
-// expect: already has a nameless method
-struct S { i32 (i32 a) { return a; }; i32 (f64 b) { return 1; }; };

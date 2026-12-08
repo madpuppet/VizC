@@ -24,7 +24,7 @@ static const char* opSpelling(Tok op) {
 std::string displayName(const FuncDecl& fn) {
     if (fn.isLambda) return "lambda";
     if (!fn.owner) return fn.name;
-    return fn.name.empty() ? fn.owner->name + "()" : fn.owner->name + "." + fn.name;
+    return fn.owner->name + "." + fn.name;
 }
 
 // ------------------------------------------------------------------ top level
@@ -130,7 +130,7 @@ void Sema::collect(Module& m) {
                 diag_.error(meth->loc, "method '" + meth->name + "' has the same name as a field");
             if (s->findMethod(meth->name) != meth.get())
                 diag_.error(meth->loc, "duplicate method '" + meth->name + "' (overloading is not supported)");
-            meth->irName = "@" + s->name + "_" + (meth->name.empty() ? "call" : meth->name);
+            meth->irName = "@" + s->name + "_" + meth->name;
             claimIrName(meth->irName.substr(1), meth->loc,
                         "method '" + displayName(*meth) + "' (C name '" + meth->irName.substr(1) + "')");
             declareFunction(*meth);
@@ -697,8 +697,8 @@ void Sema::checkExpr(ExprPtr& e) {
 
     case ExprKind::Call: {
         auto& c = static_cast<CallExpr&>(*e);
-        // name(args) where name is a struct variable or field calls its nameless method.
-        auto callNameless = [&](ExprPtr object) {
+        // name(args) where name is a variable: only function values can be called this way.
+        auto callValue = [&](ExprPtr object) {
             auto mc = std::make_unique<MethodCallExpr>(c.loc, std::move(object), "");
             mc->args = std::move(c.args);
             e = std::move(mc);
@@ -707,11 +707,11 @@ void Sema::checkExpr(ExprPtr& e) {
         StructDecl* owner = curFn_ ? curFn_->owner : nullptr;
         if (lookupVar(c.callee)) {
             auto ref = std::make_unique<VarRefExpr>(c.loc, c.callee);
-            callNameless(std::move(ref));
+            callValue(std::move(ref));
             break;
         }
         if (owner && owner->findField(c.callee) >= 0) {
-            callNameless(std::make_unique<MemberExpr>(c.loc, std::make_unique<ThisExpr>(c.loc), c.callee));
+            callValue(std::make_unique<MemberExpr>(c.loc, std::make_unique<ThisExpr>(c.loc), c.callee));
             break;
         }
         // Inside a method, a bare method name means this.method(...).
@@ -728,7 +728,7 @@ void Sema::checkExpr(ExprPtr& e) {
             break;
         }
         if (globals_.count(c.callee)) {
-            callNameless(std::make_unique<VarRefExpr>(c.loc, c.callee));
+            callValue(std::make_unique<VarRefExpr>(c.loc, c.callee));
             break;
         }
         auto it = funcs_.find(c.callee);
@@ -777,25 +777,16 @@ void Sema::checkExpr(ExprPtr& e) {
             break;
         }
         StructDecl* sd = c.object->type->structDecl;
-        c.fn = sd->findMethod(c.method);
-        if (!c.fn && !c.method.empty() && sd->findField(c.method) >= 0) {
-            // obj.field(args): the field is a struct, so call its nameless method.
-            SourceLoc loc = c.loc;
-            c.object = std::make_unique<MemberExpr>(loc, std::move(c.object), c.method);
-            c.method.clear();
-            checkExpr(c.object);
-            if (!c.object->type) break;
-            if (!c.object->type->isStruct()) {
-                diag_.error(loc, "'" + static_cast<MemberExpr&>(*c.object).member + "' is a field of type " +
-                                     c.object->type->name + ", not something that can be called");
-                break;
-            }
-            sd = c.object->type->structDecl;
-            c.fn = sd->findMethod("");
+        if (c.method.empty()) {
+            diag_.error(c.loc, "a struct value of type '" + sd->name + "' can't be called like a function; "
+                               "call one of its methods, e.g. obj.method()");
+            for (auto& a : c.args) checkExpr(a);
+            break;
         }
+        c.fn = sd->findMethod(c.method);
         if (!c.fn) {
-            if (c.method.empty())
-                diag_.error(c.loc, "struct '" + sd->name + "' has no nameless method, so it can't be called like a function");
+            if (sd->findField(c.method) >= 0)
+                diag_.error(c.loc, "'" + c.method + "' is a field of '" + sd->name + "', not a method");
             else
                 diag_.error(c.loc, "struct '" + sd->name + "' has no method '" + c.method + "'");
             for (auto& a : c.args) checkExpr(a);

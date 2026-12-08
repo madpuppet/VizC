@@ -1,12 +1,11 @@
-// Nameless methods and default field values. Must print exactly nameless.expected.
+// Default field values and references to structs and i32s. Must print exactly counter_refs.expected.
 
 struct Counter
 {
     i32 count = 5;
     u8 steps = 6;
 
-    // A nameless method is called on the object itself: counter(10).
-    i32 ()
+    i32 total()
     {
         return count + steps;
     };
@@ -24,9 +23,9 @@ i32 main()
     counter2.add(10);
 
     Counter &counterCopy := counter1;
-    printI32(counterCopy()); printNewline();         // 5 + 6 = 11
+    printI32(counterCopy.total()); printNewline();   // 5 + 6 = 11
     counterCopy = counter2;                          // = copies counter2 into counter1
-    printI32(counterCopy()); printNewline();         // 5 + 6 + 10 = 21
+    printI32(counterCopy.total()); printNewline();   // 5 + 6 + 10 = 21
 
     i32 integral = 7;
     i32 &integralRef := integral;
