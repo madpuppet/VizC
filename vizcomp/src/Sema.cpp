@@ -102,6 +102,49 @@ void Sema::collect(Module& m) {
         declareFunction(*fn);
     }
 
+    // main is the program's entry point, called by the C runtime or, with --nocrt, by vizcomp's own.
+    for (auto& fn : m.funcs) {
+        if (fn->name != "main" || fn->isExtern) continue;
+        if (!fn->params.empty() || (fn->ret.type && fn->ret.type != Type::i32()))
+            diag_.error(fn->loc, "main must be declared as 'i32 main()'");
+    }
+
+    // The VIZC runtime (vizrt) functions are available without 'extern',
+    // unless the program declares something with the same name.
+    struct RuntimeFn {
+        const char* name;
+        const Type* ret;
+        std::vector<std::pair<const Type*, const char*>> params;
+    };
+    const RuntimeFn runtimeFns[] = {
+        {"printI32", Type::voidTy(), {{Type::i32(), "value"}}},
+        {"printU8", Type::voidTy(), {{Type::u8(), "value"}}},
+        {"printF64", Type::voidTy(), {{Type::f64(), "value"}}},
+        {"printChar", Type::voidTy(), {{Type::i32(), "c"}}},
+        {"printNewline", Type::voidTy(), {}},
+        {"exitProcess", Type::voidTy(), {{Type::i32(), "code"}}},
+    };
+    for (const RuntimeFn& r : runtimeFns) {
+        if (irNames_.count(r.name) || structs_.count(r.name)) continue;
+        bool isGlobal = false;
+        for (auto& g : m.globals) isGlobal |= g->name == r.name;
+        if (isGlobal) continue;
+        auto fn = std::make_unique<FuncDecl>();
+        fn->name = r.name;
+        fn->irName = std::string("@") + r.name;
+        fn->ret = TypeRef{r.ret->name, {}, r.ret};
+        for (auto& [t, n] : r.params) {
+            Param p;
+            p.type = TypeRef{t->name, {}, t};
+            p.name = n;
+            fn->params.push_back(std::move(p));
+        }
+        fn->isExtern = true;
+        fn->isRuntime = true;
+        funcs_[fn->name] = fn.get();
+        m.funcs.push_back(std::move(fn));
+    }
+
     for (auto& g : m.globals) {
         resolveType(g->type, "a variable type", false, true);
         g->sym.name = g->name;

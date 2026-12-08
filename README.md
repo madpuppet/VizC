@@ -13,18 +13,54 @@ Open `vizcomp.slnx` in Visual Studio 2026 and build `x64 | Debug` or `Release`.
 The compiler lands in `bin\x64\<Configuration>\vizcomp.exe`.
 It has no dependencies beyond the C++20 standard library, and doesn't need the LLVM SDK.
 
-To turn the `.ll` output into a program you need **clang** on your `PATH`
-(Visual Studio Installer → "C++ Clang Compiler for Windows", or LLVM from llvm.org).
+To build programs vizcomp uses **clang**: install "C++ Clang Compiler for Windows" in the
+Visual Studio Installer (vizcomp finds it automatically) or put LLVM's clang on your `PATH`.
 
 ## Usage
 
+Build a program in one step. vizcomp compiles each `.vc` file to a `.ll` beside the exe,
+then runs clang to compile and link them with the VIZC runtime (`runtime/vizrt.c`):
+
 ```
-vizcomp source.vc [-o source.ll] [--target <triple>] [--tokens]
-clang source.ll main.c -o app.exe
+vizcomp hello.vc -o build\hello.exe                 # links with the C runtime
+vizcomp hello.vc -o build\hello.exe --nocrt         # no C runtime: needs only kernel32.dll
+vizcomp a.vc b.vc helpers.c mylib.lib -o build\app.exe
 ```
 
+Or just produce LLVM IR from one file: `vizcomp source.vc [-o source.ll]`.
+
+| Option | Meaning |
+| --- | --- |
+| `--nocrt` | Build without the C runtime (Windows only). The exe imports only kernel32. |
+| `-O0`…`-O3` | Optimisation level passed to clang (default `-O2`). |
+| `--target <triple>` | LLVM target triple (default on Windows `x86_64-pc-windows-msvc`). |
+| `--clang <path>` | clang to use. Default: `VIZC_CLANG`, then `PATH`, then Visual Studio's clang (found with vswhere). |
+| `--runtime <file>` | `vizrt.c` to use. Default: `VIZC_RUNTIME`, else `runtime\vizrt.c` next to or above `vizcomp.exe`. |
+| `-l<lib>`, `-L<dir>` | Passed to the linker. |
+| `-v` | Print the clang command line. |
+
 Errors are printed as `file(line,col): error: message`, so Visual Studio's Error List can jump to them.
-On Windows the target triple defaults to `x86_64-pc-windows-msvc`.
+
+### Without the C runtime (`--nocrt`)
+
+* vizcomp adds a `mainCRTStartup` entry point that calls `i32 main()` and passes its result to `ExitProcess`.
+* clang links with `-nostdlib /NODEFAULTLIB` and only `kernel32.lib`.
+* `runtime/vizrt.c` supplies output (via `WriteFile`) and the helpers LLVM-generated code expects:
+  `memcpy`, `memmove`, `memset`, `memcmp`, `__chkstk` and `_fltused`.
+* Calling C library functions with `extern` still works in normal builds; in a `--nocrt` build you must
+  link whatever library provides them.
+
+### Runtime functions
+
+These are available in every VIZC program without an `extern` declaration:
+
+| Function | Does |
+| --- | --- |
+| `printI32(i32)`, `printU8(u8)` | Print an integer in decimal |
+| `printF64(f64)` | Print a float, up to 6 decimal places (`10239.0`, `0.333333`, `1.5e+20`) |
+| `printChar(i32)` | Print one character code |
+| `printNewline()` | Print `\n` |
+| `exitProcess(i32)` | Exit immediately with a code |
 
 ## The language so far
 
@@ -73,8 +109,9 @@ tests\run_tests.ps1                       # Windows, uses bin\x64\Debug\vizcomp.
 tests/run_tests.sh path/to/vizcomp         # Linux/macOS
 ```
 
-`tests/*.vc` are compiled, linked with `tests/main.c` and run; `tests/errors/*.vc` must each fail with
-the message on their first `// expect:` line.
+`tests/*.vc` are compiled, linked with `tests/main.c` and run. Each `tests/run/*.vc` is built as its own
+program, with and without the C runtime, and must print its `.expected` file and exit with code 7.
+`tests/errors/*.vc` must each fail with the message on their first `// expect:` line.
 
 ## Layout
 
@@ -85,4 +122,5 @@ the message on their first `// expect:` line.
 | `src/Sema.*` | Name and type resolution, implicit conversions, constant folding |
 | `src/IrGen.*` | Syntax tree → LLVM IR text |
 | `src/Types.*` | Built-in and struct types |
-| `src/main.cpp` | Command line |
+| `src/main.cpp` | Command line, and the clang driver for building exes |
+| `runtime/vizrt.c` | The VIZC runtime: output, exit, and the no-CRT helpers |

@@ -1,0 +1,40 @@
+// Runs with or without the C runtime (vizcomp --nocrt) and must print exactly hello.expected.
+// printI32, printU8, printF64, printChar and printNewline come from the VIZC runtime: no 'extern' needed.
+
+struct Counter
+{
+    i32 count;
+    u8 steps;
+
+    void bump(i32 by)
+    {
+        count = count + by;
+        steps = steps + 1;
+    };
+};
+
+Counter gCounter;
+
+void printLabelled(i32 label, i32 value)
+{
+    printChar(label);
+    printChar(61);          // '='
+    printI32(value);
+    printNewline();
+}
+
+i32 main()
+{
+    gCounter.bump(40);
+    gCounter.bump(2);
+    printLabelled(99, gCounter.count);   // c=42
+    printU8(gCounter.steps); printNewline();
+    printI32(-2147483647 - 1); printNewline();
+    printU8(255); printNewline();
+    printF64(10239.0); printNewline();
+    printF64(-0.125); printNewline();
+    printF64(1.0 / 3.0); printNewline();
+    printF64(1.5e20); printNewline();
+    printI32(0xF0 | 0x0F ^ 0xFF & 0x3C); printNewline();
+    return 7;               // the exit code
+}

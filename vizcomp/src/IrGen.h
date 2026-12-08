@@ -13,13 +13,16 @@ namespace viz {
 class IrGen {
 public:
     IrGen(Diagnostics& diag) : diag_(diag) {}
-    std::string generate(const Module& m, const std::string& sourceName, const std::string& triple);
+    // With noCrt, a module that defines main also gets a mainCRTStartup entry point
+    // that calls main and passes its result to ExitProcess, so no C runtime is needed.
+    std::string generate(const Module& m, const std::string& sourceName, const std::string& triple, bool noCrt);
 
 private:
     void emitStructType(const StructDecl& s);
     void emitGlobal(const GlobalVarDecl& g);
     void emitFunction(const FuncDecl& fn);
     void emitDeclaration(const FuncDecl& fn);
+    void emitEntryPoint();
     std::string signature(const FuncDecl& fn, bool withNames);
 
     void emitStmt(const Stmt& s);

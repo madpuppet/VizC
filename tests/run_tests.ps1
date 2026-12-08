@@ -1,7 +1,9 @@
 # Usage: tests\run_tests.ps1 [-VizComp <path>]
-# Compiles the .vc tests to LLVM IR, links them with main.c using clang and runs the result,
-# then checks every tests\errors\*.vc file fails with the message on its "// expect:" line.
-# Needs clang on PATH (Visual Studio Installer: "C++ Clang Compiler for Windows", or LLVM from llvm.org).
+# 1. Builds tests\*.vc with tests\main.c into one program (vizcomp drives clang) and runs it.
+# 2. Builds each tests\run\*.vc twice, with the C runtime and with --nocrt, and checks the
+#    output and exit code of both.
+# 3. Checks every tests\errors\*.vc fails with the message on its "// expect:" line.
+# vizcomp finds Visual Studio's clang itself ("C++ Clang Compiler for Windows" component).
 param([string]$VizComp = "$PSScriptRoot\..\bin\x64\Debug\vizcomp.exe")
 
 $ErrorActionPreference = "Continue"
@@ -9,16 +11,28 @@ $out = Join-Path ([System.IO.Path]::GetTempPath()) ("vizc_tests_" + [guid]::NewG
 New-Item -ItemType Directory -Path $out | Out-Null
 $fail = $false
 
-foreach ($f in Get-ChildItem "$PSScriptRoot\*.vc") {
-    & $VizComp $f.FullName -o "$out\$($f.BaseName).ll"
-    if ($LASTEXITCODE -ne 0) { Write-Host "FAIL compile $($f.BaseName)"; $fail = $true }
-}
-$lls = Get-ChildItem "$out\*.ll" | ForEach-Object { $_.FullName }
-& clang -Wno-override-module @lls "$PSScriptRoot\main.c" -o "$out\app.exe"
-if ($LASTEXITCODE -ne 0) { Write-Host "FAIL link"; $fail = $true }
+$vcs = Get-ChildItem "$PSScriptRoot\*.vc" | ForEach-Object { $_.FullName }
+& $VizComp @vcs "$PSScriptRoot\main.c" -o "$out\app.exe"
+if ($LASTEXITCODE -ne 0) { Write-Host "FAIL build tests"; $fail = $true }
 else {
     & "$out\app.exe"
     if ($LASTEXITCODE -ne 0) { $fail = $true }
+}
+
+foreach ($f in Get-ChildItem "$PSScriptRoot\run\*.vc") {
+    $expected = (Get-Content "$PSScriptRoot\run\$($f.BaseName).expected" -Raw) -replace "`r`n", "`n"
+    foreach ($mode in @("crt", "nocrt")) {
+        $exe = "$out\$mode\$($f.BaseName).exe"
+        $flags = @(); if ($mode -eq "nocrt") { $flags = @("--nocrt") }
+        & $VizComp $f.FullName -o $exe @flags
+        if ($LASTEXITCODE -ne 0) { Write-Host "FAIL build run\$($f.BaseName) ($mode)"; $fail = $true; continue }
+        $actual = (& $exe | Out-String) -replace "`r`n", "`n"
+        $code = $LASTEXITCODE
+        $size = (Get-Item $exe).Length
+        if ($actual -ne $expected) { Write-Host "FAIL run\$($f.BaseName) ($mode): output differs`n$actual"; $fail = $true }
+        elseif ($code -ne 7) { Write-Host "FAIL run\$($f.BaseName) ($mode): exit code $code, expected 7"; $fail = $true }
+        else { Write-Host "ok   run\$($f.BaseName) ($mode, $size bytes)" }
+    }
 }
 
 foreach ($f in Get-ChildItem "$PSScriptRoot\errors\*.vc") {

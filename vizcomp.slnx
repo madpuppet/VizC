@@ -7,7 +7,11 @@
     <File Path="tests/structs.vc" />
     <File Path="tests/externs.vc" />
     <File Path="tests/main.c" />
+    <File Path="tests/run/hello.vc" />
     <File Path="tests/run_tests.ps1" />
+  </Folder>
+  <Folder Name="/runtime/">
+    <File Path="runtime/vizrt.c" />
   </Folder>
   <Project Path="vizcomp/vizcomp.vcxproj" Id="957fb63e-3838-4705-97c4-f3ba58fecebc" />
 </Solution>

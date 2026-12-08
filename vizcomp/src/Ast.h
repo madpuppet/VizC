@@ -165,6 +165,7 @@ struct FuncDecl {
     std::vector<Param> params;
     std::unique_ptr<BlockStmt> body; // null for extern declarations
     bool isExtern = false;
+    bool isRuntime = false;          // declared automatically: a vizrt function
     StructDecl* owner = nullptr;     // set for methods
     std::string irName;              // "@name", or "@Struct_method" for methods
 };
