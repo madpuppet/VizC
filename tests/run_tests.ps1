@@ -7,6 +7,23 @@
 param([string]$VizComp = "$PSScriptRoot\..\bin\x64\Debug\vizcomp.exe")
 
 $ErrorActionPreference = "Continue"
+
+# Runs a program and returns its exit code and combined stdout/stderr as plain text.
+# (Piping a native command's stderr through 2>&1 makes Windows PowerShell wrap each line in an
+# error record and re-wrap the text to the console width, which breaks message matching.)
+function Invoke-Captured([string]$exe, [string[]]$arguments) {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $exe
+    $psi.Arguments = ($arguments | ForEach-Object { '"' + $_ + '"' }) -join ' '
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $p = [System.Diagnostics.Process]::Start($psi)
+    $stderr = $p.StandardError.ReadToEndAsync()
+    $stdout = $p.StandardOutput.ReadToEnd()
+    $p.WaitForExit()
+    [pscustomobject]@{ ExitCode = $p.ExitCode; Output = $stdout + $stderr.Result }
+}
 $out = Join-Path ([System.IO.Path]::GetTempPath()) ("vizc_tests_" + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $out | Out-Null
 $fail = $false
@@ -15,7 +32,7 @@ $vcs = Get-ChildItem "$PSScriptRoot\*.vc" | ForEach-Object { $_.FullName }
 & $VizComp @vcs "$PSScriptRoot\main.c" -o "$out\app.exe"
 if ($LASTEXITCODE -ne 0) { Write-Host "FAIL build tests"; $fail = $true }
 else {
-    & "$out\app.exe"
+    & "$out\app.exe" | Write-Host   # keeps its output in order with the rest
     if ($LASTEXITCODE -ne 0) { $fail = $true }
 }
 
@@ -36,10 +53,11 @@ foreach ($f in Get-ChildItem "$PSScriptRoot\run\*.vc") {
 }
 
 foreach ($f in Get-ChildItem "$PSScriptRoot\errors\*.vc") {
-    $expect = (Get-Content $f.FullName -TotalCount 1) -replace '^// expect: ', ''
-    $msg = (& $VizComp $f.FullName -o "$out\err.ll" 2>&1 | Out-String)
-    if ($LASTEXITCODE -eq 0) { Write-Host "FAIL $($f.BaseName): compiled but should have failed"; $fail = $true }
-    elseif (-not $msg.Contains($expect)) { Write-Host "FAIL $($f.BaseName): expected '$expect', got:`n$msg"; $fail = $true }
+    $expect = ((Get-Content $f.FullName -TotalCount 1) -replace '^// expect: ', '') -replace '\s+', ' '
+    $r = Invoke-Captured $VizComp @($f.FullName, "-o", "$out\err.ll")
+    $msg = $r.Output -replace '\s+', ' '
+    if ($r.ExitCode -eq 0) { Write-Host "FAIL $($f.BaseName): compiled but should have failed"; $fail = $true }
+    elseif (-not $msg.Contains($expect)) { Write-Host "FAIL $($f.BaseName): expected '$expect', got:`n$($r.Output)"; $fail = $true }
     else { Write-Host "ok   errors\$($f.BaseName)" }
 }
 
