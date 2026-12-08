@@ -1,0 +1,2 @@
+// expect: cannot implicitly convert f64 to i32 in argument 1 of '.append()'
+i32 f() { array<i32> a; f64 d = 1.0; a.append(d); return 0; };

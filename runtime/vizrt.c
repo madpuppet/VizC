@@ -306,6 +306,65 @@ void vizc_arr_release(vizc_arr* a) {
     a->capacity = 0;
 }
 
+static void arr_fail(const char* what, usize len, i64 value) {
+    rt_write(what, len);
+    print_i64(value);
+    rt_write("\n", 1);
+    ExitProcess(3);
+}
+
+/* Moves the elements to a new buffer of exactly `capacity` elements (none if 0), keeping
+   min(size, capacity) of them, and frees the old buffer. */
+static void arr_realloc(vizc_arr* a, i32 capacity, u64 elemSize) {
+    void* buf = 0;
+    if (a->size > capacity) a->size = capacity;
+    if (capacity > 0) {
+        buf = rt_alloc((u64)capacity * elemSize);
+        if (a->size > 0) memcpy(buf, a->data, (usize)((u64)a->size * elemSize));
+    }
+    rt_free(a->data);
+    a->data = buf;
+    a->capacity = capacity;
+}
+
+/* a.setcapacity(n): a buffer of exactly n elements; a size above n is cut to n. */
+void vizc_arr_setcapacity(vizc_arr* a, i32 n, u64 elemSize) {
+    if (n < 0) arr_fail("vizc: array capacity can't be negative: ", 40, n);
+    arr_realloc(a, n, elemSize);
+}
+
+/* a.setsize(n): grows the capacity to exactly n if needed; new elements are zeroed. */
+void vizc_arr_setsize(vizc_arr* a, i32 n, u64 elemSize) {
+    if (n < 0) arr_fail("vizc: array size can't be negative: ", 36, n);
+    if (n > a->capacity) arr_realloc(a, n, elemSize);
+    if (n > a->size) memset((u8*)a->data + (u64)a->size * elemSize, 0, (usize)((u64)(n - a->size) * elemSize));
+    a->size = n;
+}
+
+/* a.insert(index, v) and a.append(v): makes room at index (0..size), doubling a full array's capacity
+   (to at least 4), shifts the elements from index up by one, and returns the slot for the value. */
+void* vizc_arr_insert_slot(vizc_arr* a, i32 index, u64 elemSize) {
+    if (index < 0 || index > a->size) {
+        rt_write("vizc: insert index ", 19);
+        print_i64(index);
+        rt_write(" is out of range (0 to ", 23);
+        print_i64(a->size);
+        rt_write(")\n", 2);
+        ExitProcess(3);
+    }
+    if (a->size == a->capacity) {
+        i32 grown = a->capacity * 2;
+        arr_realloc(a, grown < 4 ? 4 : grown, elemSize);
+    }
+    u8* slot = (u8*)a->data + (u64)index * elemSize;
+    if (index < a->size) memmove(slot + elemSize, slot, (usize)((u64)(a->size - index) * elemSize));
+    ++a->size;
+    return slot;
+}
+
+/* a.clear(): size 0, capacity and buffer kept. */
+void vizc_arr_clear(vizc_arr* a) { a->size = 0; }
+
 /* An index outside 0..size-1: report it and exit with code 3. */
 void vizc_bounds_fail(i64 index, i64 size) {
     rt_write("vizc: array index ", 18);

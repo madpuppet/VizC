@@ -1026,6 +1026,49 @@ void Sema::checkExpr(ExprPtr& e) {
             for (auto& a : c.args) checkExpr(a);
             break;
         }
+        if (c.object->type->isArray() || c.object->type->isDynArray()) {
+            // Dynamic arrays have built-in methods; their counts and indexes are i32 like .size.
+            using AM = MethodCallExpr::ArrayMethod;
+            static const struct { const char* name; AM m; int args; } methods[] = {
+                {"setsize", AM::SetSize, 1}, {"setcapacity", AM::SetCapacity, 1}, {"insert", AM::Insert, 2},
+                {"append", AM::Append, 1},   {"clear", AM::Clear, 0},             {"free", AM::Free, 0},
+            };
+            const Type* at = c.object->type;
+            int nargs = -1;
+            for (auto& m : methods)
+                if (c.method == m.name) {
+                    c.arrayMethod = m.m;
+                    nargs = m.args;
+                }
+            for (auto& a : c.args) checkExpr(a);
+            if (c.arrayMethod == AM::None) {
+                diag_.error(c.loc, c.method.empty() ? "an array can't be called like a function"
+                                                    : "arrays have no method '" + c.method +
+                                                          "'; dynamic arrays have setsize, setcapacity, insert, append, "
+                                                          "clear and free");
+                break;
+            }
+            if (at->isArray()) {
+                diag_.error(c.loc, "'." + c.method + "()' only works on dynamic arrays (array<T>), and this is a " + at->name);
+                break;
+            }
+            if (!isLValue(*c.object)) {
+                diag_.error(c.loc, "array methods can only be called on variables, fields or references");
+                break;
+            }
+            if (static_cast<int>(c.args.size()) != nargs) {
+                diag_.error(c.loc, "'." + c.method + "()' expects " + std::to_string(nargs) + " argument(s), got " +
+                                       std::to_string(c.args.size()));
+                break;
+            }
+            for (size_t i = 0; i < c.args.size(); ++i) {
+                bool isValue = (c.arrayMethod == AM::Insert && i == 1) || c.arrayMethod == AM::Append;
+                std::string what = "argument " + std::to_string(i + 1) + " of '." + c.method + "()'";
+                if (c.args[i]->type) coerce(c.args[i], isValue ? at->elem : Type::i32(), what);
+            }
+            c.type = Type::voidTy();
+            break;
+        }
         if (c.object->type->isFunction()) {
             // cb(args): call a function value through its action pointer.
             if (!c.method.empty()) {

@@ -201,6 +201,19 @@ i32 useIt()
   * `a[i]` reads and writes elements, with any integer index. Every index is checked: a constant index into
     a static array at compile time, anything else when it runs, which reports the index and size and exits
     with code 3.
+  * Dynamic arrays have methods (counts and indexes are `i32`):
+
+    | Method | Does |
+    | --- | --- |
+    | `a.append(v)` | Adds `v` at the end. A full array first doubles its capacity, to at least 4. |
+    | `a.insert(i, v)` | Inserts `v` at index `i` (0 to `.size`), shifting the elements from `i` up by one. Grows like `append`. |
+    | `a.setsize(n)` | Sets the size to `n`. New elements are zeroed; past the capacity, the capacity grows to exactly `n`. |
+    | `a.setcapacity(n)` | Moves the elements to a new buffer of exactly `n` elements and frees the old one. If the size is above `n`, it's cut to `n`. |
+    | `a.clear()` | Sets the size to 0 and keeps the capacity and buffer. |
+    | `a.free()` | Sets size and capacity to 0 and frees the buffer. |
+
+    `a.append(a[0])` is safe: the value is read before the buffer can move. An `insert` index outside 0 to
+    `.size`, or a negative `setsize`/`setcapacity`, reports it and exits with code 3.
   * Copies are independent: `b = a;` copies a static array's elements and duplicates a dynamic array's
     buffer. Assigning a list replaces the contents. Dynamic arrays free their buffer when their block ends
     or their function returns, like strings, and `heapAllocations()` counts their buffers.
@@ -243,7 +256,7 @@ i32 useIt()
   `S_m(S* this, args)`, and struct layout matches the
   equivalent C struct.
 
-Not there yet: loops, pointers, growing dynamic arrays (push/resize), struct and array parameters by value and
+Not there yet: loops, pointers, struct and array parameters by value and
 return values, real destroy functions for captured values, and the reflection and visualisation features themselves.
 
 ## Tests

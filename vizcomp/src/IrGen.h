@@ -33,6 +33,7 @@ private:
     std::string emitCall(const FuncDecl& fn, const std::string* thisPtr, const std::vector<ExprPtr>& args);
     void emitLambdaInto(const LambdaExpr& l, const std::string& dst);
     std::string emitFnCall(const MethodCallExpr& c);
+    void emitArrayMethod(const MethodCallExpr& c);
     std::string bytePtr(const std::string& base, int offset);
     void releaseScopes(size_t downTo);
     void emitStringInto(const Expr& e, const std::string& dst);

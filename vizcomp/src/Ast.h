@@ -142,6 +142,8 @@ struct MethodCallExpr : Expr {
     std::string method; // "" calls the function value itself
     std::vector<ExprPtr> args;
     FuncDecl* fn = nullptr;
+    // A dynamic array's built-in method: setsize, setcapacity, insert, append, clear, free.
+    enum class ArrayMethod { None, SetSize, SetCapacity, Insert, Append, Clear, Free } arrayMethod = ArrayMethod::None;
     MethodCallExpr(SourceLoc l, ExprPtr o, std::string m)
         : Expr(ExprKind::MethodCall, l), object(std::move(o)), method(std::move(m)) {}
 };

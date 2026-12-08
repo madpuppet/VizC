@@ -1,0 +1,2 @@
+// expect: '.insert()' expects 2 argument(s), got 1
+i32 f() { array<i32> a; a.insert(3); return 0; };

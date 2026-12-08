@@ -1,0 +1,2 @@
+// expect: '.append()' only works on dynamic arrays (array<T>), and this is a array<i32,2>
+i32 f() { array<i32,2> a = { 1, 2 }; a.append(3); return 0; };

@@ -86,7 +86,11 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
                 "declare void @vizc_arr_init(ptr, i32, i64)\n"
                 "declare void @vizc_arr_copy(ptr, ptr, i64)\n"
                 "declare void @vizc_arr_release(ptr)\n"
-                "declare void @vizc_bounds_fail(i64, i64) noreturn\n\n";
+                "declare void @vizc_bounds_fail(i64, i64) noreturn\n"
+                "declare void @vizc_arr_setsize(ptr, i32, i64)\n"
+                "declare void @vizc_arr_setcapacity(ptr, i32, i64)\n"
+                "declare ptr @vizc_arr_insert_slot(ptr, i32, i64)\n"
+                "declare void @vizc_arr_clear(ptr)\n\n";
     }
 
     // Strings and their literals. A literal's constant holds its bytes and the 0 terminator.
@@ -654,6 +658,10 @@ std::string IrGen::emitExpr(const Expr& e) {
     case ExprKind::MethodCall: {
         auto& c = static_cast<const MethodCallExpr&>(e);
         if (c.object->type->isFunction()) return emitFnCall(c);
+        if (c.arrayMethod != MethodCallExpr::ArrayMethod::None) {
+            emitArrayMethod(c);
+            return "";
+        }
         std::string self = emitAddr(*c.object);
         return emitCall(*c.fn, &self, c.args);
     }
@@ -762,6 +770,46 @@ std::string IrGen::tempSlot(const Type* t) {
     std::string s = "%.a" + std::to_string(++tmpCounter_);
     allocas_ << "  " << s << " = alloca " << t->llvmName << ", align " << typeAlign(t) << "\n";
     return s;
+}
+
+// a.setsize(n), a.setcapacity(n), a.insert(i, v), a.append(v), a.clear(), a.free()
+void IrGen::emitArrayMethod(const MethodCallExpr& c) {
+    using AM = MethodCallExpr::ArrayMethod;
+    const Type* et = c.object->type->elem;
+    std::string es = std::to_string(typeSize(et));
+    switch (c.arrayMethod) {
+    case AM::SetSize:
+    case AM::SetCapacity: {
+        std::string n = emitExpr(*c.args[0]);
+        std::string arr = emitAddr(*c.object);
+        body_ << "  call void @vizc_arr_" << (c.arrayMethod == AM::SetSize ? "setsize" : "setcapacity") << "(ptr " << arr
+              << ", i32 " << n << ", i64 " << es << ")\n";
+        return;
+    }
+    case AM::Insert:
+    case AM::Append: {
+        // The value is computed first, so it may read the array (a.append(a[0])) before the buffer moves.
+        std::string index = c.arrayMethod == AM::Insert ? emitExpr(*c.args[0]) : "";
+        std::string v = emitExpr(*c.args.back());
+        std::string arr = emitAddr(*c.object);
+        if (c.arrayMethod == AM::Append) {
+            index = tmp();
+            body_ << "  " << index << " = load i32, ptr " << arr << ", align 8\n"; // append = insert at .size
+        }
+        std::string slot = tmp();
+        body_ << "  " << slot << " = call ptr @vizc_arr_insert_slot(ptr " << arr << ", i32 " << index << ", i64 " << es
+              << ")\n";
+        body_ << "  store " << et->llvmName << " " << v << ", ptr " << slot << alignSuffix(et) << "\n";
+        return;
+    }
+    case AM::Clear:
+    case AM::Free: {
+        std::string arr = emitAddr(*c.object);
+        body_ << "  call void @vizc_arr_" << (c.arrayMethod == AM::Clear ? "clear" : "release") << "(ptr " << arr << ")\n";
+        return;
+    }
+    case AM::None: return;
+    }
 }
 
 // Fails (reporting the index and size, then exiting) unless 0 <= idx < count, comparing as unsigned i64.

@@ -1,0 +1,98 @@
+// Dynamic array methods: setsize, setcapacity, insert, append, clear, free. Must print exactly array_methods.expected.
+
+struct Pair { i32 a; i32 b = 9; };
+
+void show(array<i32> &v)
+{
+    printString("[");
+    if (v.size > 0) { printI32(v[0]); };
+    if (v.size > 1) { printString(","); printI32(v[1]); };
+    if (v.size > 2) { printString(","); printI32(v[2]); };
+    if (v.size > 3) { printString(","); printI32(v[3]); };
+    if (v.size > 4) { printString(","); printI32(v[4]); };
+    if (v.size > 5) { printString(",..."); };
+    printString("] size ");
+    printI32(v.size);
+    printString(" capacity ");
+    printI32(v.capacity);
+    printNewline();
+};
+
+void demo()
+{
+    // append doubles a full array's capacity, to at least 4
+    array<i32> v;
+    v.append(1);
+    show(v);                    // [1] size 1 capacity 4
+    v.append(2);
+    v.append(3);
+    v.append(4);
+    show(v);                    // [1,2,3,4] size 4 capacity 4
+    v.append(5);
+    show(v);                    // [1,2,3,4,5] size 5 capacity 8
+
+    // insert shifts everything from the index up by one
+    v.insert(0, 0);
+    v.insert(3, 99);
+    show(v);                    // [0,1,2,99,3,...] size 7 capacity 8
+    v.insert(v.size, 100);      // inserting at .size appends
+    printI32(v[7]); printNewline();   // 100
+    v.insert(2, 7);             // full: doubles to 16
+    show(v);                    // [0,1,7,2,99,...] size 9 capacity 16
+
+    // setsize: shrinking keeps the capacity; growing zeroes the new elements, and past the capacity
+    // grows it to exactly the new size
+    v.setsize(3);
+    show(v);                    // [0,1,7] size 3 capacity 16
+    v.setsize(5);
+    show(v);                    // [0,1,7,0,0] size 5 capacity 16
+    v.setsize(20);
+    printI32(v.capacity); printI32(v[19]); printNewline();   // 200
+
+    // setcapacity: a new buffer of exactly n; a size above n is cut to n
+    v.setcapacity(4);
+    show(v);                    // [0,1,7,0] size 4 capacity 4
+    v.setcapacity(10);
+    show(v);                    // [0,1,7,0] size 4 capacity 10
+
+    // clear keeps the capacity; free releases the buffer
+    v.clear();
+    show(v);                    // [] size 0 capacity 10
+    printI32(heapAllocations()); printNewline();   // 1
+    v.free();
+    show(v);                    // [] size 0 capacity 0
+    printI32(heapAllocations()); printNewline();   // 0
+    v.append(42);
+    show(v);                    // [42] size 1 capacity 4
+
+    // An array built from a list starts with capacity = size, so the first append doubles it
+    array<i32> listed = { 1, 2, 3 };
+    listed.append(4);
+    listed.append(5);
+    show(listed);               // [1,2,3,4,5] size 5 capacity 6
+
+    // Appending a value read from the same array, structs, and calls through a reference
+    listed.append(listed[0]);
+    printI32(listed[5]); printNewline();   // 1
+    array<Pair> pairs;
+    Pair p;
+    p.a = 3;
+    pairs.append(p);
+    pairs.setsize(2);           // the new element is zeroed, not set to field defaults
+    printI32(pairs[0].a + pairs[0].b + pairs[1].b); printNewline();   // 12
+    array<i32> &ref := listed;
+    ref.clear();
+    printI32(listed.size); printNewline();   // 0
+
+    array<f64> floats;
+    floats.append(1.5);
+    floats.insert(0, 0.25);
+    printF64(floats[0] + floats[1]); printNewline();   // 1.75
+};
+
+i32 main()
+{
+    demo();
+    printI32(heapAllocations()); printNewline();   // 0
+    return 0;
+};
