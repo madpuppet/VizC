@@ -82,6 +82,7 @@ These are available in every VIZC program without an `extern` declaration:
 | --- | --- |
 | `printI8`, `printU8`, `printI16`, `printU16`, `printI32`, `printU32`, `printI64`, `printU64` | Print an integer of that type in decimal |
 | `printF32(f32)`, `printF64(f64)` | Print a float, up to 6 decimal places (`10239.0`, `0.333333`, `1.5e+20`) |
+| `printBool(bool)` | Print `true` or `false` |
 | `printString(string &msg)` | Print a string (also takes a temporary: `printString("hi " + name);`) |
 | `printChar(i32)` | Print one character code |
 | `printNewline()` | Print `\n` |
@@ -150,14 +151,23 @@ i32 useIt()
 
 * **Semicolons:** every statement and declaration ends with `;`, including structs, methods and
   functions (`};`). Blocks inside a function body (`{ ... }`) don't need one.
-* **Types:** `i8 u8 i16 u16 i32 u32 i64 u64` (signed and unsigned integers) and `f32 f64` (IEEE floats).
+* **Types:** `i8 u8 i16 u16 i32 u32 i64 u64` (signed and unsigned integers), `f32 f64` (IEEE floats) and
+  `bool` (`true` or `false`, 1 byte).
   Integer arithmetic wraps in the type's own width. `/` and `%` are signed or unsigned to match the type.
-* **Operators:** `+ - * / %` and, for integers, `|` `&` `^`. Precedence follows C (`|` lowest, then `^`, `&`, `+ -`, `* / %`).
+* **Operators:** `+ - * / %` and, for integers, `|` `&` `^`. Comparisons `== != < > <= >=` give a `bool`;
+  both sides must have the same type, and `<` etc. are signed, unsigned or floating to match it (bools only
+  compare with `==` and `!=`). `&&` `||` and `!` work on bools, and `&&` `||` only evaluate their right side
+  when it decides the result. Precedence follows C: `||` lowest, then `&&`, `|`, `^`, `&`, `== !=`,
+  `< > <= >=`, `+ -`, `* / %`, then unary `-` and `!`.
   Compound assignment `+= -= *= /=` works on variables, fields and references: `x += v` is `x = x + v`, so
   `v` must have `x`'s type (`u8 b; b += cast<u8>(myInt);`).
+* **if:** `if (a > 0) { ... } elif (a == 0) { ... } else { ... };` The `elif` and `else` parts are optional,
+  and the whole statement ends with `;`. A condition must be a `bool`, so write `if (x != 0)`, not `if (x)`.
+  A function that returns from every branch, including an `else`, needs no `return` after the `if`.
 * **Conversions:** there are no implicit conversions. Every conversion is written `cast<T>(value)`, e.g.
   `cast<u8>(x)`, `cast<f64>(n)`, `cast<i32>(u)`; even `u8 → i32` and `f32 → f64` need one. Casts to a smaller
-  integer wrap, and float to integer truncates. Assignments, initialisers, arguments and return values must
+  integer wrap, and float to integer truncates. `bool` converts to and from integers: `cast<i32>(true)` is 1 and
+  `cast<bool>(n)` is `n != 0`. Assignments, initialisers, arguments and return values must
   have exactly the target's type, and both sides of an operator must have the same type. The old C-style
   `(u8)x` is an error.
 * **Literals:** the one exception. A literal adapts to the type it's used with if its value fits, so
@@ -212,7 +222,7 @@ i32 useIt()
   `S_m(S* this, args)`, and struct layout matches the
   equivalent C struct.
 
-Not there yet: control flow (`if`, loops, comparisons), pointers, arrays, strings, struct parameters by value and
+Not there yet: loops, pointers, arrays, struct parameters by value and
 return values, real destroy functions for captured values, and the reflection and visualisation features themselves.
 
 ## Tests

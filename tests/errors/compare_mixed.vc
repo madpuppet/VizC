@@ -1,0 +1,2 @@
+// expect: operator '<' needs both sides to be the same type, not i32 and u32
+i32 f(i32 a, u32 b) { if (a < b) { return 1; }; return 0; };

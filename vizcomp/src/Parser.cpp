@@ -4,7 +4,7 @@
 namespace viz {
 
 static bool isBuiltinTypeTok(Tok k) {
-    return k == Tok::KwNumeric || k == Tok::KwVoid || k == Tok::KwString;
+    return k == Tok::KwNumeric || k == Tok::KwVoid || k == Tok::KwString || k == Tok::KwBool;
 }
 
 const Token& Parser::peek(size_t ahead) const {
@@ -83,6 +83,7 @@ TypeRef Parser::parseType() {
     switch (tok.kind) {
     case Tok::KwNumeric: t.type = Type::numeric(tok.text); break;
     case Tok::KwString: t.type = Type::string(); break;
+    case Tok::KwBool: t.type = Type::boolean(); break;
     case Tok::KwVoid: t.type = Type::voidTy(); break;
     case Tok::Ident: break; // struct name, resolved by Sema
     default: fail(tok.loc, "expected a type, found '" + tok.text + "'");
@@ -271,6 +272,9 @@ StmtPtr Parser::parseStmt() {
     if (isBuiltinTypeTok(t.kind) || (t.kind == Tok::Ident && peek(1).kind == Tok::Ident) || structRef)
         return parseVarDecl();
     if (t.kind == Tok::LBrace) return parseBlock();
+    if (t.kind == Tok::KwIf) return parseIf();
+    if (t.kind == Tok::KwElif || t.kind == Tok::KwElse)
+        fail(t.loc, "'" + t.text + "' without an 'if' (did a ';' end the if statement early?)");
     if (t.kind == Tok::Semi) {
         advance();
         return std::make_unique<BlockStmt>(t.loc); // empty statement
@@ -333,8 +337,62 @@ ExprPtr Parser::cloneLValue(const Expr& e) {
     }
 }
 
-// Precedence, lowest first (matches C):  |   ^   &   + -   * / %   unary   postfix
-ExprPtr Parser::parseExpr() { return parseOr(); }
+// if (cond) { ... } elif (cond) { ... } else { ... };
+StmtPtr Parser::parseIf() {
+    const Token& kw = expect(Tok::KwIf, "");
+    auto s = std::make_unique<IfStmt>(kw.loc);
+    do {
+        IfStmt::Branch b;
+        expect(Tok::LParen, "after 'if'/'elif', as in if (x > 0)");
+        b.cond = parseExpr();
+        expect(Tok::RParen, "to close the condition");
+        b.body = parseBlock();
+        s->branches.push_back(std::move(b));
+    } while (match(Tok::KwElif));
+    if (match(Tok::KwElse)) s->elseBody = parseBlock();
+    expect(Tok::Semi, "after if statement (it ends with '};')");
+    return s;
+}
+
+// Precedence, lowest first (matches C):
+//   ||   &&   |   ^   &   == !=   < > <= >=   + -   * / %   unary (- !)   postfix
+ExprPtr Parser::parseExpr() { return parseLogicalOr(); }
+
+ExprPtr Parser::parseLogicalOr() {
+    ExprPtr e = parseLogicalAnd();
+    while (check(Tok::OrOr)) {
+        const Token& op = advance();
+        e = std::make_unique<BinaryExpr>(op.loc, op.kind, std::move(e), parseLogicalAnd());
+    }
+    return e;
+}
+
+ExprPtr Parser::parseLogicalAnd() {
+    ExprPtr e = parseOr();
+    while (check(Tok::AndAnd)) {
+        const Token& op = advance();
+        e = std::make_unique<BinaryExpr>(op.loc, op.kind, std::move(e), parseOr());
+    }
+    return e;
+}
+
+ExprPtr Parser::parseEquality() {
+    ExprPtr e = parseRelational();
+    while (check(Tok::EqEq) || check(Tok::NotEq)) {
+        const Token& op = advance();
+        e = std::make_unique<BinaryExpr>(op.loc, op.kind, std::move(e), parseRelational());
+    }
+    return e;
+}
+
+ExprPtr Parser::parseRelational() {
+    ExprPtr e = parseAdditive();
+    while (check(Tok::Less) || check(Tok::Greater) || check(Tok::LessEq) || check(Tok::GreaterEq)) {
+        const Token& op = advance();
+        e = std::make_unique<BinaryExpr>(op.loc, op.kind, std::move(e), parseAdditive());
+    }
+    return e;
+}
 
 ExprPtr Parser::parseOr() {
     ExprPtr e = parseXor();
@@ -355,10 +413,10 @@ ExprPtr Parser::parseXor() {
 }
 
 ExprPtr Parser::parseAnd() {
-    ExprPtr e = parseAdditive();
+    ExprPtr e = parseEquality();
     while (check(Tok::Amp)) {
         const Token& op = advance();
-        e = std::make_unique<BinaryExpr>(op.loc, op.kind, std::move(e), parseAdditive());
+        e = std::make_unique<BinaryExpr>(op.loc, op.kind, std::move(e), parseEquality());
     }
     return e;
 }
@@ -402,6 +460,10 @@ ExprPtr Parser::parseUnary() {
     if (t.kind == Tok::Plus) {
         advance();
         return parseUnary();
+    }
+    if (t.kind == Tok::Bang) {
+        advance();
+        return std::make_unique<UnaryExpr>(t.loc, Tok::Bang, parseUnary());
     }
     // The old C-style cast, (u8)x, is gone: every conversion is written cast<u8>(x).
     if (t.kind == Tok::LParen && isBuiltinTypeTok(peek(1).kind) && peek(2).kind == Tok::RParen)
@@ -460,6 +522,10 @@ ExprPtr Parser::parsePrimary() {
     case Tok::KwThis:
         advance();
         return std::make_unique<ThisExpr>(t.loc);
+    case Tok::KwTrue:
+    case Tok::KwFalse:
+        advance();
+        return std::make_unique<BoolLitExpr>(t.loc, t.kind == Tok::KwTrue);
     case Tok::StringLit:
         advance();
         return std::make_unique<StringLitExpr>(t.loc, t.strValue);

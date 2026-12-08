@@ -1,0 +1,2 @@
+// expect: 'elif' without an 'if' (did a ';' end the if statement early?)
+i32 f(i32 x) { if (x > 0) { return 1; }; elif (x < 0) { return 2; }; return 0; };

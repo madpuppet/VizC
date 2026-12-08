@@ -25,6 +25,19 @@ const char* tokName(Tok t) {
     case Tok::KwCast: return "'cast'";
     case Tok::Less: return "'<'";
     case Tok::Greater: return "'>'";
+    case Tok::LessEq: return "'<='";
+    case Tok::GreaterEq: return "'>='";
+    case Tok::EqEq: return "'=='";
+    case Tok::NotEq: return "'!='";
+    case Tok::AndAnd: return "'&&'";
+    case Tok::OrOr: return "'||'";
+    case Tok::Bang: return "'!'";
+    case Tok::KwIf: return "'if'";
+    case Tok::KwElif: return "'elif'";
+    case Tok::KwElse: return "'else'";
+    case Tok::KwTrue: return "'true'";
+    case Tok::KwFalse: return "'false'";
+    case Tok::KwBool: return "'bool'";
     case Tok::LParen: return "'('";
     case Tok::RParen: return "')'";
     case Tok::LBrace: return "'{'";
@@ -117,6 +130,19 @@ Token Lexer::next() {
 
     advance();
     t.text = std::string(1, c);
+    // Two-character operators: == != <= >= && ||
+    static const struct { char a, b; Tok kind; } twoChar[] = {
+        {'=', '=', Tok::EqEq}, {'!', '=', Tok::NotEq}, {'<', '=', Tok::LessEq},
+        {'>', '=', Tok::GreaterEq}, {'&', '&', Tok::AndAnd}, {'|', '|', Tok::OrOr},
+    };
+    for (auto& op : twoChar) {
+        if (c == op.a && peek() == op.b) {
+            advance();
+            t.kind = op.kind;
+            t.text += op.b;
+            return t;
+        }
+    }
     switch (c) {
     case '(': t.kind = Tok::LParen; break;
     case ')': t.kind = Tok::RParen; break;
@@ -130,6 +156,7 @@ Token Lexer::next() {
     case '=': t.kind = Tok::Assign; break;
     case '<': t.kind = Tok::Less; break;
     case '>': t.kind = Tok::Greater; break;
+    case '!': t.kind = Tok::Bang; break;
     case ':':
         if (peek() == '=') {
             advance();
@@ -291,7 +318,9 @@ Token Lexer::lexIdentOrKeyword() {
         {"i32", Tok::KwNumeric},   {"u32", Tok::KwNumeric},   {"i64", Tok::KwNumeric},   {"u64", Tok::KwNumeric},
         {"f32", Tok::KwNumeric},   {"f64", Tok::KwNumeric},
         {"void", Tok::KwVoid},     {"struct", Tok::KwStruct}, {"return", Tok::KwReturn},
-        {"extern", Tok::KwExtern}, {"this", Tok::KwThis},     {"function", Tok::KwFunction}, {"string", Tok::KwString}, {"cast", Tok::KwCast},
+        {"extern", Tok::KwExtern}, {"this", Tok::KwThis},     {"function", Tok::KwFunction}, {"string", Tok::KwString},
+        {"if", Tok::KwIf},         {"elif", Tok::KwElif},     {"else", Tok::KwElse},     {"true", Tok::KwTrue},
+        {"false", Tok::KwFalse},   {"bool", Tok::KwBool}, {"cast", Tok::KwCast},
     };
     Token t;
     t.loc = loc_;

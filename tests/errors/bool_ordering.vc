@@ -1,0 +1,2 @@
+// expect: operator '<' can't compare bools; use == or !=
+i32 f() { bool a = true; if (a < false) { return 1; }; return 0; };

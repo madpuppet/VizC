@@ -47,6 +47,11 @@ private:
     std::ostringstream allocas_; // hoisted into the entry block
     std::ostringstream body_;
     int tmpCounter_ = 0;
+    int labelCounter_ = 0;
+    std::string curBlock_; // label of the basic block being emitted (for phi)
+    std::string newLabel(const char* prefix);
+    void startBlock(const std::string& label);
+    std::string emitLogical(const BinaryExpr& b);
     // Function values owned by each open block, released (heap captures freed) when it ends.
     // Values owned by each open block (function values and strings) with the runtime function that releases them.
     std::vector<std::vector<std::pair<std::string, const char*>>> owned_;

@@ -40,6 +40,7 @@ static std::string defaultValue(const Type* t) {
 
 // i8/i16 values are extended to 32 bits at calls, as the C ABI expects (needed on non-Windows targets).
 static std::string ext(const Type* t) {
+    if (t->isBool()) return " zeroext";
     if (!t->isInteger() || t->bits >= 32) return "";
     return t->isSigned ? " signext" : " zeroext";
 }
@@ -47,6 +48,14 @@ static std::string ext(const Type* t) {
 static std::string retExt(const Type* t) {
     std::string e = ext(t);
     return e.empty() ? e : e.substr(1) + " "; // return attributes go before the type
+}
+
+std::string IrGen::newLabel(const char* prefix) { return std::string(prefix) + "." + std::to_string(++labelCounter_); }
+
+void IrGen::startBlock(const std::string& label) {
+    body_ << label << ":\n";
+    curBlock_ = label;
+    terminated_ = false;
 }
 
 std::string IrGen::tmp() { return "%.t" + std::to_string(++tmpCounter_); }
@@ -189,6 +198,8 @@ void IrGen::emitFunction(const FuncDecl& fn) {
     allocas_.str("");
     body_.str("");
     tmpCounter_ = 0;
+    labelCounter_ = 0;
+    curBlock_ = "entry";
     terminated_ = false;
     owned_.clear();
 
@@ -303,6 +314,38 @@ void IrGen::emitStmt(const Stmt& s) {
         terminated_ = true;
         break;
     }
+    case StmtKind::If: {
+        // Each condition branches to its body or to the next test; bodies that finish fall through to the end.
+        auto& is = static_cast<const IfStmt&>(s);
+        std::string end = newLabel("if.end");
+        bool reachesEnd = false;
+        for (size_t i = 0; i < is.branches.size(); ++i) {
+            auto& br = is.branches[i];
+            bool lastTest = i + 1 == is.branches.size();
+            std::string cond = emitExpr(*br.cond);
+            std::string then = newLabel("if.then");
+            std::string next = !lastTest ? newLabel("if.elif") : is.elseBody ? newLabel("if.else") : end;
+            if (next == end) reachesEnd = true;
+            body_ << "  br i1 " << cond << ", label %" << then << ", label %" << next << "\n";
+            startBlock(then);
+            emitStmt(*br.body);
+            if (!terminated_) {
+                body_ << "  br label %" << end << "\n";
+                reachesEnd = true;
+            }
+            if (next != end) startBlock(next);
+        }
+        if (is.elseBody) {
+            emitStmt(*is.elseBody);
+            if (!terminated_) {
+                body_ << "  br label %" << end << "\n";
+                reachesEnd = true;
+            }
+        }
+        if (reachesEnd) startBlock(end);
+        else terminated_ = true; // every branch returned
+        break;
+    }
     case StmtKind::Expr: {
         const Expr& e = *static_cast<const ExprStmt&>(s).expr;
         if (e.type && e.type->isString() && e.kind != ExprKind::MethodCall && e.kind != ExprKind::Call) {
@@ -349,6 +392,16 @@ std::string IrGen::emitAddr(const Expr& e) {
 
 std::string IrGen::emitCast(const std::string& v, const Type* from, const Type* to) {
     if (from == to) return v;
+    if (to->isBool()) { // non-zero is true
+        std::string t = tmp();
+        body_ << "  " << t << " = icmp ne " << from->llvmName << " " << v << ", 0\n";
+        return t;
+    }
+    if (from->isBool()) { // true is 1
+        std::string t = tmp();
+        body_ << "  " << t << " = zext i1 " << v << " to " << to->llvmName << "\n";
+        return t;
+    }
     const char* op = nullptr;
     if (from->isInteger() && to->isInteger() && from->bits == to->bits) return v; // i32 <-> u32: same bits
     if (from->isInteger() && to->isInteger()) op = from->bits < to->bits ? (from->isSigned ? "sext" : "zext") : "trunc";
@@ -405,6 +458,7 @@ std::string IrGen::emitExpr(const Expr& e) {
     case ExprKind::IntLit: return std::to_string(static_cast<const IntLitExpr&>(e).value);
     case ExprKind::FloatLit: return llvmDouble(static_cast<const FloatLitExpr&>(e).value);
     case ExprKind::StringLit: break; // strings are built in place by emitStringInto
+    case ExprKind::BoolLit: return static_cast<const BoolLitExpr&>(e).value ? "true" : "false";
 
     case ExprKind::VarRef:
     case ExprKind::This:
@@ -419,15 +473,46 @@ std::string IrGen::emitExpr(const Expr& e) {
         auto& u = static_cast<const UnaryExpr&>(e);
         std::string v = emitExpr(*u.operand);
         std::string t = tmp();
-        if (e.type->isFloat()) body_ << "  " << t << " = fneg " << e.type->llvmName << " " << v << "\n";
+        if (u.op == Tok::Bang) body_ << "  " << t << " = xor i1 " << v << ", true\n";
+        else if (e.type->isFloat()) body_ << "  " << t << " = fneg " << e.type->llvmName << " " << v << "\n";
         else body_ << "  " << t << " = sub " << e.type->llvmName << " 0, " << v << "\n";
         return t;
     }
 
     case ExprKind::Binary: {
         auto& b = static_cast<const BinaryExpr&>(e);
+        if (b.op == Tok::AndAnd || b.op == Tok::OrOr) return emitLogical(b);
         std::string l = emitExpr(*b.lhs);
         std::string r = emitExpr(*b.rhs);
+        const Type* opTy = b.lhs->type;
+        const char* cmp = nullptr;
+        if (opTy->isFloat()) { // ordered comparisons, except != which is true for nan
+            switch (b.op) {
+            case Tok::EqEq: cmp = "fcmp oeq"; break;
+            case Tok::NotEq: cmp = "fcmp une"; break;
+            case Tok::Less: cmp = "fcmp olt"; break;
+            case Tok::Greater: cmp = "fcmp ogt"; break;
+            case Tok::LessEq: cmp = "fcmp ole"; break;
+            case Tok::GreaterEq: cmp = "fcmp oge"; break;
+            default: break;
+            }
+        } else {
+            bool s = opTy->isSigned;
+            switch (b.op) {
+            case Tok::EqEq: cmp = "icmp eq"; break;
+            case Tok::NotEq: cmp = "icmp ne"; break;
+            case Tok::Less: cmp = s ? "icmp slt" : "icmp ult"; break;
+            case Tok::Greater: cmp = s ? "icmp sgt" : "icmp ugt"; break;
+            case Tok::LessEq: cmp = s ? "icmp sle" : "icmp ule"; break;
+            case Tok::GreaterEq: cmp = s ? "icmp sge" : "icmp uge"; break;
+            default: break;
+            }
+        }
+        if (cmp) {
+            std::string t = tmp();
+            body_ << "  " << t << " = " << cmp << " " << opTy->llvmName << " " << l << ", " << r << "\n";
+            return t;
+        }
         const Type* ty = b.type;
         bool f = ty->isFloat();
         const char* op = "add";
@@ -547,6 +632,26 @@ std::string IrGen::emitFnCall(const MethodCallExpr& c) {
         body_ << "  " << t << " = " << call << "\n";
     }
     for (auto& tmpStr : temps) body_ << "  call void @vizc_str_release(ptr " << tmpStr << ")\n";
+    return t;
+}
+
+// a && b, a || b: the right side is only evaluated when it decides the result.
+std::string IrGen::emitLogical(const BinaryExpr& b) {
+    bool isAnd = b.op == Tok::AndAnd;
+    std::string l = emitExpr(*b.lhs);
+    std::string lBlock = curBlock_;
+    std::string rhs = newLabel(isAnd ? "and.rhs" : "or.rhs");
+    std::string end = newLabel(isAnd ? "and.end" : "or.end");
+    if (isAnd) body_ << "  br i1 " << l << ", label %" << rhs << ", label %" << end << "\n";
+    else body_ << "  br i1 " << l << ", label %" << end << ", label %" << rhs << "\n";
+    startBlock(rhs);
+    std::string r = emitExpr(*b.rhs);
+    std::string rBlock = curBlock_;
+    body_ << "  br label %" << end << "\n";
+    startBlock(end);
+    std::string t = tmp();
+    body_ << "  " << t << " = phi i1 [ " << (isAnd ? "false" : "true") << ", %" << lBlock << " ], [ " << r << ", %"
+          << rBlock << " ]\n";
     return t;
 }
 

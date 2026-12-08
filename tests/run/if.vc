@@ -1,0 +1,96 @@
+// if / elif / else, bool, comparisons and && || !. Must print exactly if.expected.
+
+bool gReady = true;
+bool gFolded = 3 > 2 && !(1 == 2);       // constant conditions fold
+
+i32 sign(i32 x)
+{
+    if (x < 0) { return -1; } elif (x == 0) { return 0; } else { return 1; };
+};
+
+
+void describe(i32 score)
+{
+    if (score >= 90)
+    {
+        printString("A\n");
+    }
+    elif (score >= 75)
+    {
+        printString("B\n");
+    }
+    elif (score >= 50)
+    {
+        printString("C\n");
+    }
+    else
+    {
+        printString("fail\n");
+    };
+};
+
+i32 calls;
+bool touch(bool v) { calls += 1; return v; };
+
+i32 main()
+{
+    printI32(sign(-5)); printNewline();         // -1
+    printI32(sign(0)); printNewline();          // 0
+    printI32(sign(7)); printNewline();          // 1
+
+    describe(95);                               // A
+    describe(80);                               // B
+    describe(50);                               // C
+    describe(10);                               // fail
+
+    // if without elif or else
+    i32 n = 3;
+    if (n == 3) { printString("three\n"); };   // three
+    if (n != 3) { printString("not three\n"); };
+
+    // bool variables, true/false and printBool
+    bool big = n > 2;
+    printBool(big); printNewline();             // true
+    printBool(!big); printNewline();            // false
+    printBool(gReady && gFolded); printNewline();   // true
+
+    // Signed, unsigned and float comparisons
+    i32 minusOne = -1;
+    u32 maxU = 4294967295;
+    printBool(minusOne < 0); printNewline();    // true
+    printBool(maxU > 0); printNewline();        // true (unsigned)
+    f64 half = 0.5;
+    printBool(half <= 0.5 && half >= 0.5); printNewline();   // true
+    printBool(cast<u32>(minusOne) == maxU); printNewline();  // true
+
+    // && and || only evaluate the right side when it's needed
+    bool r1 = touch(false) && touch(true);
+    bool r2 = touch(true) || touch(false);
+    bool r3 = touch(true) && touch(false);
+    printBool(r1); printBool(r2); printBool(r3); printNewline();   // falsetruefalse
+    printI32(calls); printNewline();            // 4
+
+    // bool <-> integer casts
+    printI32(cast<i32>(true) + cast<i32>(big)); printNewline();   // 2
+    printBool(cast<bool>(n)); printNewline();   // true
+    printBool(cast<bool>(0)); printNewline();   // false
+
+    // Nested ifs, compound conditions, and strings freed in branches
+    i32 i = 0;
+    i32 total = 0;
+    {
+        string label = "outer";
+        if (n > 1 && (n < 10 || n == 100))
+        {
+            string inner = label + " inner\n";
+            if (!(n == 4)) { printString(inner); total += 10; };   // outer inner
+        }
+        else
+        {
+            total += 1000;
+        };
+    };
+    printI32(total); printNewline();            // 10
+    printI32(heapAllocations()); printNewline();   // 0
+    return i;
+};

@@ -1,0 +1,2 @@
+// expect: operator '+' needs numbers, not bools
+i32 f() { bool a = true; bool b = a + a; return 0; };

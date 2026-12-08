@@ -1,0 +1,2 @@
+// expect: cannot implicitly convert bool to i32
+i32 f() { bool a = true; i32 n = a; return n; };

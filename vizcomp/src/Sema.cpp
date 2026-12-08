@@ -5,16 +5,25 @@
 
 namespace viz {
 
+static bool isComparison(Tok op) {
+    return op == Tok::EqEq || op == Tok::NotEq || op == Tok::Less || op == Tok::Greater || op == Tok::LessEq ||
+           op == Tok::GreaterEq;
+}
+static bool isLogical(Tok op) { return op == Tok::AndAnd || op == Tok::OrOr; }
+
 // A literal, or arithmetic on nothing but literals (e.g. 0xF0 | 0x0F, or -1). These adapt to the type
 // they're used with, if the value fits; every other conversion must be written cast<T>(value).
 static bool isLiteral(const Expr& e) {
     switch (e.kind) {
     case ExprKind::IntLit:
     case ExprKind::FloatLit: return true;
-    case ExprKind::Unary: return isLiteral(*static_cast<const UnaryExpr&>(e).operand);
+    case ExprKind::Unary: {
+        auto& u = static_cast<const UnaryExpr&>(e);
+        return u.op == Tok::Minus && isLiteral(*u.operand);
+    }
     case ExprKind::Binary: {
         auto& b = static_cast<const BinaryExpr&>(e);
-        return isLiteral(*b.lhs) && isLiteral(*b.rhs);
+        return !isComparison(b.op) && !isLogical(b.op) && isLiteral(*b.lhs) && isLiteral(*b.rhs);
     }
     case ExprKind::Cast: { // only the conversions Sema inserted while adapting literals
         auto& c = static_cast<const CastExpr&>(e);
@@ -48,6 +57,14 @@ static const char* opSpelling(Tok op) {
     case Tok::Pipe: return "|";
     case Tok::Amp: return "&";
     case Tok::Caret: return "^";
+    case Tok::EqEq: return "==";
+    case Tok::NotEq: return "!=";
+    case Tok::Less: return "<";
+    case Tok::Greater: return ">";
+    case Tok::LessEq: return "<=";
+    case Tok::GreaterEq: return ">=";
+    case Tok::AndAnd: return "&&";
+    case Tok::OrOr: return "||";
     default: return "?";
     }
 }
@@ -236,6 +253,7 @@ void Sema::collect(Module& m) {
         {"exitProcess", Type::voidTy(), {{Type::i32(), "code"}}},
         {"heapAllocations", Type::i32(), {}},
         {"printString", Type::voidTy(), {{Type::string(), "msg", true}}},
+        {"printBool", Type::voidTy(), {{Type::boolean(), "value"}}},
     };
     for (const RuntimeFn& r : runtimeFns) {
         if (irNames_.count(r.name) || structs_.count(r.name) || funcTypes_.count(r.name)) continue;
@@ -493,6 +511,27 @@ void Sema::checkStmt(Stmt& s) {
         afterReturn_ = true;
         break;
     }
+    case StmtKind::If: {
+        auto& is = static_cast<IfStmt&>(s);
+        // The if statement returns on every path only if every branch returns and there is an else.
+        bool before = afterReturn_, all = is.elseBody != nullptr;
+        for (auto& br : is.branches) {
+            checkExpr(br.cond);
+            if (br.cond->type && !br.cond->type->isBool())
+                diag_.error(br.cond->loc, "a condition must be a bool, not " + br.cond->type->name +
+                                              "; compare it, e.g. (x != 0)");
+            afterReturn_ = false;
+            checkBlock(*br.body, true);
+            all = all && afterReturn_;
+        }
+        if (is.elseBody) {
+            afterReturn_ = false;
+            checkBlock(*is.elseBody, true);
+            all = all && afterReturn_;
+        }
+        afterReturn_ = before || all;
+        break;
+    }
     case StmtKind::Expr: {
         auto& e = static_cast<ExprStmt&>(s);
         checkExpr(e.expr);
@@ -657,6 +696,10 @@ void Sema::checkExpr(ExprPtr& e) {
         e->type = Type::f64();
         break;
 
+    case ExprKind::BoolLit:
+        e->type = Type::boolean();
+        break;
+
     case ExprKind::StringLit: {
         auto& s = static_cast<StringLitExpr&>(*e);
         s.type = Type::string();
@@ -734,7 +777,20 @@ void Sema::checkExpr(ExprPtr& e) {
     case ExprKind::Unary: {
         auto& u = static_cast<UnaryExpr&>(*e);
         checkExpr(u.operand);
+        if (u.op == Tok::Bang) { // !b: logical not
+            if (!u.operand->type) break;
+            if (!u.operand->type->isBool()) {
+                diag_.error(u.loc, "'!' needs a bool, not " + u.operand->type->name + "; compare it, e.g. (x == 0)");
+                break;
+            }
+            u.type = Type::boolean();
+            break;
+        }
         if (!requireValue(*u.operand, "an operand of unary '-'")) break;
+        if (u.operand->type->isBool()) {
+            diag_.error(u.loc, "unary '-' needs a number, not a bool; use '!' for logical not");
+            break;
+        }
         u.type = u.operand->type;
         break;
     }
@@ -757,6 +813,19 @@ void Sema::checkExpr(ExprPtr& e) {
                 break;
             }
             b.type = Type::string();
+            break;
+        }
+        // && and || join two bools (and only evaluate the right side when it's needed).
+        if (isLogical(b.op)) {
+            bool ok = true;
+            for (auto* side : {&b.lhs, &b.rhs}) {
+                if ((*side)->type && !(*side)->type->isBool()) {
+                    diag_.error((*side)->loc, std::string("'") + opSpelling(b.op) + "' needs bools, not " +
+                                                  (*side)->type->name + "; compare it, e.g. (x != 0)");
+                    ok = false;
+                }
+            }
+            if (ok && b.lhs->type && b.rhs->type) b.type = Type::boolean();
             break;
         }
         std::string what = std::string("an operand of '") + opSpelling(b.op) + "'";
@@ -783,6 +852,21 @@ void Sema::checkExpr(ExprPtr& e) {
 
         std::string ctx = std::string("operator '") + opSpelling(b.op) + "'";
         if (!coerce(b.lhs, common, ctx) || !coerce(b.rhs, common, ctx)) break;
+        if (isComparison(b.op)) {
+            // == and != compare numbers or bools; < > <= >= compare numbers. Signed, unsigned or float
+            // comparison follows the operands' type. The result is a bool.
+            if (common->isBool() && b.op != Tok::EqEq && b.op != Tok::NotEq) {
+                diag_.error(b.loc, std::string("operator '") + opSpelling(b.op) + "' can't compare bools; use == or !=");
+                break;
+            }
+            b.type = Type::boolean();
+            break;
+        }
+        if (common->isBool()) {
+            diag_.error(b.loc, std::string("operator '") + opSpelling(b.op) + "' needs numbers, not bools" +
+                                   (b.op == Tok::Amp || b.op == Tok::Pipe ? "; use && or ||" : ""));
+            break;
+        }
         if ((b.op == Tok::Pipe || b.op == Tok::Amp || b.op == Tok::Caret) && !common->isInteger()) {
             diag_.error(b.loc, std::string("operator '") + opSpelling(b.op) + "' needs integer operands, not " +
                                    common->name);
@@ -797,6 +881,16 @@ void Sema::checkExpr(ExprPtr& e) {
         checkExpr(c.operand);
         if (!c.target.type && !resolveType(c.target, "a cast type", false, true)) break;
         if (!requireValue(*c.operand, "the operand of a cast")) break;
+        // bool converts to and from integers: true is 1, and a non-zero integer is true.
+        if (c.target.type->isBool() || c.operand->type->isBool()) {
+            const Type* other = c.target.type->isBool() ? c.operand->type : c.target.type;
+            if (!other->isInteger() && !other->isBool()) {
+                diag_.error(c.loc, "cannot cast between bool and " + other->name + "; bools convert to and from integers");
+                break;
+            }
+            c.type = c.target.type;
+            break;
+        }
         if (!c.target.type->isNumeric()) {
             diag_.error(c.loc, "cannot cast to " + c.target.name);
             break;
@@ -1040,9 +1134,13 @@ bool evalConstant(const Expr& e, ConstValue& out, Diagnostics* diag) {
     case ExprKind::FloatLit:
         out = {true, 0, static_cast<const FloatLitExpr&>(e).value};
         return true;
+    case ExprKind::BoolLit:
+        out = {false, static_cast<const BoolLitExpr&>(e).value ? 1 : 0, 0.0};
+        return true;
     case ExprKind::Unary: {
         if (!evalConstant(*static_cast<const UnaryExpr&>(e).operand, out, diag)) return false;
-        if (out.isFloat) out.f = -out.f;
+        if (static_cast<const UnaryExpr&>(e).op == Tok::Bang) out.i = !out.i;
+        else if (out.isFloat) out.f = -out.f;
         else {
             out.i = static_cast<int64_t>(0ull - static_cast<uint64_t>(out.i));
             wrapTo(out, e.type);
@@ -1054,6 +1152,10 @@ bool evalConstant(const Expr& e, ConstValue& out, Diagnostics* diag) {
         ConstValue v;
         if (!evalConstant(*c.operand, v, diag)) return false;
         const Type* t = c.type;
+        if (t->isBool()) {
+            out = {false, v.i != 0 ? 1 : 0, 0.0};
+            return true;
+        }
         if (t->isFloat()) {
             bool fromU64 = c.operand->type && c.operand->type->kind == TypeKind::U64;
             double d = v.isFloat ? v.f
@@ -1081,6 +1183,31 @@ bool evalConstant(const Expr& e, ConstValue& out, Diagnostics* diag) {
         const auto& b = static_cast<const BinaryExpr&>(e);
         ConstValue l, r;
         if (!evalConstant(*b.lhs, l, diag) || !evalConstant(*b.rhs, r, diag)) return false;
+        if (isLogical(b.op)) {
+            out = {false, b.op == Tok::AndAnd ? (l.i && r.i) : (l.i || r.i), 0.0};
+            return true;
+        }
+        if (isComparison(b.op)) {
+            const Type* t = b.lhs->type;
+            int c;
+            if (l.isFloat) c = l.f < r.f ? -1 : l.f > r.f ? 1 : l.f == r.f ? 0 : 2; // 2: unordered (nan)
+            else if (t && !t->isSigned && !t->isBool()) {
+                uint64_t lu = static_cast<uint64_t>(l.i), ru = static_cast<uint64_t>(r.i);
+                c = lu < ru ? -1 : lu > ru ? 1 : 0;
+            } else c = l.i < r.i ? -1 : l.i > r.i ? 1 : 0;
+            bool v = false;
+            switch (b.op) {
+            case Tok::EqEq: v = c == 0; break;
+            case Tok::NotEq: v = c != 0; break;
+            case Tok::Less: v = c == -1; break;
+            case Tok::Greater: v = c == 1; break;
+            case Tok::LessEq: v = c == -1 || c == 0; break;
+            case Tok::GreaterEq: v = c == 1 || c == 0; break;
+            default: break;
+            }
+            out = {false, v ? 1 : 0, 0.0};
+            return true;
+        }
         if (l.isFloat) {
             out.isFloat = true;
             switch (b.op) {

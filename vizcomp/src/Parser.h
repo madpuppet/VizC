@@ -35,6 +35,11 @@ private:
 
     ExprPtr cloneLValue(const Expr& e);
     ExprPtr parseExpr();
+    ExprPtr parseLogicalOr();
+    ExprPtr parseLogicalAnd();
+    ExprPtr parseEquality();
+    ExprPtr parseRelational();
+    StmtPtr parseIf();
     ExprPtr parseOr();
     ExprPtr parseXor();
     ExprPtr parseAnd();

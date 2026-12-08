@@ -184,6 +184,11 @@ void printF64(double v) {
     }
 }
 
+void printBool(_Bool v) {
+    if (v) rt_write("true", 4);
+    else rt_write("false", 5);
+}
+
 /* An f32 prints like the f64 it widens to, e.g. 0.1 prints as 0.1 (rounded to 6 places). */
 void printF32(float v) { printF64((double)v); }
 

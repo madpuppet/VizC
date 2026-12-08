@@ -25,6 +25,11 @@ VIZ_NUMERIC(f32, F32, "f32", "float", 32, 4, true)
 VIZ_NUMERIC(f64, F64, "f64", "double", 64, 8, true)
 #undef VIZ_NUMERIC
 
+const Type* Type::boolean() {
+    static const Type t{TypeKind::Bool, "bool", "i1", 1, 1, false};
+    return &t;
+}
+
 const Type* Type::string() {
     static const Type t{TypeKind::String, "string", "%vizc.str", 128, 8, false};
     return &t;
@@ -90,6 +95,7 @@ unsigned typeSize(const Type* t) {
     }
     case TypeKind::Function: return 32;
     case TypeKind::String: return 16;
+    case TypeKind::Bool: return 1;
     default: return t->bits / 8;
     }
 }

@@ -35,7 +35,7 @@ struct VarSymbol {
 
 // ---------------------------------------------------------------- expressions
 
-enum class ExprKind { IntLit, FloatLit, StringLit, VarRef, This, Member, Unary, Binary, Call, MethodCall, Cast, Lambda };
+enum class ExprKind { IntLit, FloatLit, StringLit, BoolLit, VarRef, This, Member, Unary, Binary, Call, MethodCall, Cast, Lambda };
 
 struct Expr {
     ExprKind kind;
@@ -55,6 +55,11 @@ struct IntLitExpr : Expr {
 struct FloatLitExpr : Expr {
     double value;
     FloatLitExpr(SourceLoc l, double v) : Expr(ExprKind::FloatLit, l), value(v) {}
+};
+
+struct BoolLitExpr : Expr {
+    bool value;
+    BoolLitExpr(SourceLoc l, bool v) : Expr(ExprKind::BoolLit, l), value(v) {}
 };
 
 struct StringLitExpr : Expr {
@@ -146,7 +151,7 @@ struct LambdaExpr : Expr {
 
 // ----------------------------------------------------------------- statements
 
-enum class StmtKind { VarDecl, Assign, Return, Expr, Block };
+enum class StmtKind { VarDecl, Assign, Return, Expr, Block, If };
 
 struct Stmt {
     StmtKind kind;
@@ -188,6 +193,17 @@ struct ExprStmt : Stmt {
 struct BlockStmt : Stmt {
     std::vector<StmtPtr> stmts;
     explicit BlockStmt(SourceLoc l) : Stmt(StmtKind::Block, l) {}
+};
+
+// if (c1) { } elif (c2) { } else { };   -- elif and else are optional
+struct IfStmt : Stmt {
+    struct Branch {
+        ExprPtr cond;
+        std::unique_ptr<BlockStmt> body;
+    };
+    std::vector<Branch> branches;          // the if, then each elif
+    std::unique_ptr<BlockStmt> elseBody;   // may be null
+    explicit IfStmt(SourceLoc l) : Stmt(StmtKind::If, l) {}
 };
 
 // --------------------------------------------------------------- declarations

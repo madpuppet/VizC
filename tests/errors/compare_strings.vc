@@ -1,0 +1,2 @@
+// expect: operator '==' doesn't work on strings; only '+' joins them
+i32 f() { string a = "x"; if (a == "x") { return 1; }; return 0; };
