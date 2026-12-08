@@ -22,15 +22,17 @@ Windows" in the Visual Studio Installer; vizcomp finds it automatically.
 vizcomp hello.vc                          # builds hello.exe
 vizcomp a.vc b.vc -o build\app.exe        # several source files, one program
 vizcomp app.vc -luser32 -o app.exe        # link another system library
+vizcomp hello.vc --list                   # builds hello.exe and keeps hello.ll beside it
 vizcomp hello.vc -o hello.ll              # only write LLVM IR
 ```
 
-vizcomp compiles each `.vc` file to a `.ll` file next to the exe, then runs clang to compile those
+vizcomp compiles each `.vc` file to LLVM IR (in a temporary folder, or next to the exe with `--list`), then runs clang to compile those
 with the VIZC runtime (`runtime\vizrt.c`) and link them against `kernel32.lib` only.
 
 | Option | Meaning |
 | --- | --- |
 | `-o <file>` | `.exe` to build (default: first source name), or `.ll` for IR only. |
+| `--list` | Keep the LLVM IR: writes `<source>.ll` next to the exe for each `.vc` file. |
 | `-O0`…`-O3` | Optimisation level passed to clang (default `-O2`). |
 | `-l<lib>`, `-L<dir>` | Extra libraries to link; `.lib` and `.obj` files work too. |
 | `--clang <path>` | clang to use. Default: `VIZC_CLANG`, then `PATH`, then Visual Studio's clang (found with vswhere). |

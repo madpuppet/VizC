@@ -1,10 +1,11 @@
 // vizcomp: the VIZC compiler.
 //
 //   vizcomp a.vc [b.vc ...] [-o app.exe]     build a Windows exe
+//   vizcomp a.vc ... --list                  ...and keep each .ll file next to the exe
 //   vizcomp a.vc -o a.ll                     only produce LLVM IR
 //
-// VIZC programs never link the C runtime. Each .vc file becomes a .ll file next to the exe,
-// then clang compiles them with the VIZC runtime (runtime/vizrt.c) and links against
+// VIZC programs never link the C runtime. Each .vc file becomes a .ll file (in a temporary
+// folder unless --list is given), then clang compiles them with the VIZC runtime (runtime/vizrt.c) and links against
 // kernel32 only. The module that defines main also gets the exe's entry point.
 #include "IrGen.h"
 #include "Lexer.h"
@@ -15,6 +16,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <random>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -38,6 +40,7 @@ static void usage() {
         "  -o file.ll          only write LLVM IR, for a single .vc file\n"
         "\n"
         "Options:\n"
+        "  --list              keep the LLVM IR: writes <source>.ll next to the exe for each .vc file\n"
         "  -O0 -O1 -O2 -O3     optimisation level passed to clang (default -O2)\n"
         "  -l<lib>, -L<dir>    extra libraries to link, e.g. -luser32 (.lib and .obj files work too)\n"
         "  --clang <path>      clang to use (default: VIZC_CLANG, PATH, then Visual Studio's)\n"
@@ -177,7 +180,7 @@ static int runCommand(const std::vector<std::string>& args, bool verbose) {
 int main(int argc, char** argv) {
     std::vector<std::string> vcFiles, linkInputs;
     std::string output, clangPath, runtimePath, optLevel = "-O2";
-    bool dumpTokens = false, verbose = false;
+    bool dumpTokens = false, verbose = false, list = false;
 
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
@@ -192,6 +195,7 @@ int main(int argc, char** argv) {
         else if (a == "--clang") clangPath = value("--clang");
         else if (a == "--runtime") runtimePath = value("--runtime");
         else if (a == "--tokens") dumpTokens = true;
+        else if (a == "--list") list = true;
         else if (a == "-v") verbose = true;
         else if (a == "-O0" || a == "-O1" || a == "-O2" || a == "-O3") optLevel = a;
         else if (a.rfind("-l", 0) == 0 || a.rfind("-L", 0) == 0) linkInputs.push_back(a);
@@ -238,6 +242,25 @@ int main(int argc, char** argv) {
         std::error_code ec;
         fs::create_directories(outDir, ec);
     }
+    // With --list the .ll files are kept next to the exe; otherwise they go in a temporary folder.
+    fs::path llDir = outDir;
+    if (!list) {
+        std::error_code ec;
+        llDir = fs::temp_directory_path(ec) / ("vizcomp-" + std::to_string(std::random_device{}()));
+        fs::create_directories(llDir, ec);
+        if (ec) {
+            std::fprintf(stderr, "vizcomp: cannot create a temporary folder: %s\n", ec.message().c_str());
+            return 2;
+        }
+    }
+    struct TempCleanup {
+        fs::path dir;
+        ~TempCleanup() {
+            std::error_code ec;
+            if (!dir.empty()) fs::remove_all(dir, ec);
+        }
+    } cleanup{list ? fs::path() : llDir};
+
     std::vector<std::string> llFiles;
     bool ok = true;
     for (auto& vc : vcFiles) {
@@ -246,7 +269,7 @@ int main(int argc, char** argv) {
             ok = false;
             continue;
         }
-        fs::path ll = outDir / fs::path(vc).filename().replace_extension(".ll");
+        fs::path ll = llDir / fs::path(vc).filename().replace_extension(".ll");
         if (!writeFile(ll.string(), ir)) return 2;
         llFiles.push_back(ll.string());
     }

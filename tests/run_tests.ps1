@@ -1,7 +1,8 @@
 # Usage: tests\run_tests.ps1 [-VizComp <path>]
 # 1. Builds each tests\run\*.vc into its own exe, runs it, and checks that it prints exactly its
 #    .expected file and exits with the code on its "// exit: N" line (default 0).
-# 2. Checks that every tests\errors\*.vc fails with the message on its "// expect:" line.
+# 2. Checks that --list keeps the .ll file next to the exe.
+# 3. Checks that every tests\errors\*.vc fails with the message on its "// expect:" line.
 # vizcomp finds Visual Studio's clang itself ("C++ Clang Compiler for Windows" component).
 param([string]$VizComp = "$PSScriptRoot\..\bin\x64\Debug\vizcomp.exe")
 
@@ -44,6 +45,14 @@ foreach ($f in Get-ChildItem "$PSScriptRoot\run\*.vc") {
     elseif ($run.ExitCode -ne $expectedCode) { Write-Host "FAIL run\$name : exit code $($run.ExitCode), expected $expectedCode"; $fail = $true }
     else { Write-Host "ok   run\$name ($size bytes)" }
 }
+
+# --list keeps the LLVM IR next to the exe; without it no .ll file is left behind.
+$list = Invoke-Captured $VizComp @("$PSScriptRoot\run\hello.vc", "-o", "$out\list\hello.exe", "--list")
+if ($list.ExitCode -ne 0) { Write-Host "FAIL list (build):`n$($list.Err)"; $fail = $true }
+elseif (-not (Test-Path "$out\list\hello.ll")) { Write-Host "FAIL list: hello.ll was not written"; $fail = $true }
+elseif (-not (Select-String -Path "$out\list\hello.ll" -Pattern '^define dso_local i32 @main\(' -Quiet)) { Write-Host "FAIL list: hello.ll has no main"; $fail = $true }
+elseif (Test-Path "$out\hello.ll") { Write-Host "FAIL list: hello.ll was left next to hello.exe without --list"; $fail = $true }
+else { Write-Host "ok   list (hello.ll kept only with --list)" }
 
 foreach ($f in Get-ChildItem "$PSScriptRoot\errors\*.vc") {
     $expect = ((Get-Content $f.FullName -TotalCount 1) -replace '^// expect: ', '') -replace '\s+', ' '
