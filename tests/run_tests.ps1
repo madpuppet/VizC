@@ -32,8 +32,9 @@ $vcs = Get-ChildItem "$PSScriptRoot\*.vc" | ForEach-Object { $_.FullName }
 & $VizComp @vcs "$PSScriptRoot\main.c" -o "$out\app.exe"
 if ($LASTEXITCODE -ne 0) { Write-Host "FAIL build tests"; $fail = $true }
 else {
-    & "$out\app.exe" | Write-Host   # keeps its output in order with the rest
-    if ($LASTEXITCODE -ne 0) { $fail = $true }
+    $appOut = & "$out\app.exe" | Out-String
+    if ($LASTEXITCODE -ne 0) { Write-Host "FAIL main.c checks`n$appOut"; $fail = $true }
+    else { Write-Host "ok   main.c checks (tests\*.vc linked with C)" }
 }
 
 foreach ($f in Get-ChildItem "$PSScriptRoot\run\*.vc") {

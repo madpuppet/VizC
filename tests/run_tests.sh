@@ -12,7 +12,8 @@ OUT=$(mktemp -d)
 fail=0
 
 if "$VIZCOMP" "$HERE"/*.vc "$HERE/main.c" -lm -o "$OUT/app.exe" --runtime "$RUNTIME"; then
-    "$OUT/app.exe" || fail=1
+    if appout=$("$OUT/app.exe"); then echo "ok   main.c checks (tests/*.vc linked with C)"
+    else echo "FAIL main.c checks"; echo "$appout"; fail=1; fi
 else
     echo "FAIL build tests"; fail=1
 fi
