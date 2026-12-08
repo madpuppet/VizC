@@ -1,0 +1,19 @@
+// Calling C library functions.
+extern i32 putchar(i32 c);
+extern f64 sqrt(f64 x);
+extern i32 abs(i32 x);
+
+i32 hypotFloor(f64 a, f64 b)
+{
+    return (i32)sqrt(a * a + b * b);
+}
+
+i32 absDiff(i32 a, i32 b)
+{
+    return abs(a - b);
+}
+
+void printDigit(i32 d)
+{
+    putchar(48 + d);
+}

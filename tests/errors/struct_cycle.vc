@@ -1,0 +1,3 @@
+// expect: contains itself
+struct A { B b; };
+struct B { A a; };

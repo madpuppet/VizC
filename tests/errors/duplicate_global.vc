@@ -1,0 +1,3 @@
+// expect: clashes with an earlier declaration
+i32 x;
+f64 x;

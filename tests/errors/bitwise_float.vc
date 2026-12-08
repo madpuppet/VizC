@@ -1,0 +1,2 @@
+// expect: operator '|' needs integer operands
+f64 f(f64 a, f64 b) { return a | b; }

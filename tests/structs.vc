@@ -1,0 +1,61 @@
+struct Vec2
+{
+    f64 x;
+    f64 y;
+
+    f64 dot(f64 ox, f64 oy)
+    {
+        return x * ox + y * oy;    // bare field names mean this.x / this.y
+    };
+
+    void scale(f64 s)
+    {
+        x = x * s;
+        this.y = this.y * s;       // 'this' can also be written explicitly
+    };
+
+    f64 lengthSquared()
+    {
+        return dot(x, y);          // bare method name calls this.dot(...)
+    };
+};
+
+struct MyStruct
+{
+    i32 myVar;
+    i32 myFunc ( i32 param1,  i32 param2 )
+    {
+        return param1 + param2;
+    };
+
+    i32 addToVar(i32 v)
+    {
+        myVar = myVar + v;
+        return myVar;
+    };
+
+    Vec2 pos;                      // nested struct; fields may follow methods
+};
+
+MyStruct gStruct;                  // struct globals start zeroed
+
+i32 testMyStruct()
+{
+    MyStruct s;
+    s.myVar = 5;
+    i32 r = s.myFunc(10, 20);      // 30
+    s.addToVar(r);                 // myVar = 35
+    s.pos.x = 3.0;
+    s.pos.y = 4.0;
+    s.pos.scale(2.0);              // (6, 8)
+    MyStruct copy = s;             // struct copy
+    copy.myVar = 0;
+    return s.myVar + (i32)s.pos.lengthSquared() + copy.myVar;   // 35 + 100 + 0
+}
+
+i32 useGlobalStruct()
+{
+    gStruct.addToVar(7);
+    gStruct.addToVar(8);
+    return gStruct.myVar;          // 15
+}

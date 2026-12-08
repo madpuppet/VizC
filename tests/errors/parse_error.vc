@@ -1,0 +1,2 @@
+// expect: expected ';' after variable declaration
+i32 f() { i32 x = 1 return x; }

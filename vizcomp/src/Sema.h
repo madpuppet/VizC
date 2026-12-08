@@ -1,0 +1,57 @@
+#pragma once
+#include "Ast.h"
+#include <unordered_map>
+#include <vector>
+
+namespace viz {
+
+// Resolves names and types, inserts implicit conversions and checks the rules.
+// All top-level names (structs, globals, functions, methods) are collected first,
+// so declaration order never matters: there are no headers or forward declarations.
+class Sema {
+public:
+    explicit Sema(Diagnostics& diag) : diag_(diag) {}
+    void run(Module& m);
+
+private:
+    void collect(Module& m);
+    bool resolveType(TypeRef& t, const char* context, bool allowVoid, bool allowStruct);
+    void checkStructCycles(Module& m);
+    void declareFunction(FuncDecl& fn);
+    void checkFunction(FuncDecl& fn);
+    void checkGlobal(GlobalVarDecl& g);
+
+    void checkBlock(BlockStmt& b, bool newScope);
+    void checkStmt(Stmt& s);
+    void checkExpr(ExprPtr& e);
+    bool coerce(ExprPtr& e, const Type* to, const std::string& context);
+    bool requireValue(Expr& e, const char* what);
+    bool isLValue(const Expr& e) const;
+    void checkArgs(std::vector<ExprPtr>& args, FuncDecl& fn, SourceLoc loc);
+
+    VarSymbol* lookupVar(const std::string& name);
+    std::string uniqueLocalName(const std::string& name);
+
+    Diagnostics& diag_;
+    std::unordered_map<std::string, StructDecl*> structs_;
+    std::unordered_map<std::string, VarSymbol*> globals_;
+    std::unordered_map<std::string, FuncDecl*> funcs_;
+    std::unordered_map<std::string, SourceLoc> irNames_; // every top-level IR symbol
+
+    std::vector<std::unordered_map<std::string, VarSymbol*>> scopes_;
+    std::unordered_map<std::string, int> localNameCounts_;
+    FuncDecl* curFn_ = nullptr;
+    bool afterReturn_ = false;
+    bool warnedUnreachable_ = false;
+};
+
+// Constant folding used for global initialisers.
+struct ConstValue {
+    bool isFloat = false;
+    int64_t i = 0;
+    double f = 0.0;
+};
+// Pass diag = nullptr to test silently whether an expression is constant.
+bool evalConstant(const Expr& e, ConstValue& out, Diagnostics* diag);
+
+} // namespace viz

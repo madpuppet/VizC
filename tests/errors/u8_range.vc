@@ -1,0 +1,2 @@
+// expect: integer literal 256 does not fit in u8
+u8 b = 256;

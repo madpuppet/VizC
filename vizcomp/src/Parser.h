@@ -1,0 +1,50 @@
+#pragma once
+#include "Ast.h"
+#include <vector>
+
+namespace viz {
+
+class Parser {
+public:
+    Parser(std::vector<Token> toks, Diagnostics& diag) : toks_(std::move(toks)), diag_(diag) {}
+    Module parseModule();
+
+private:
+    struct ParseError {};
+
+    const Token& peek(size_t ahead = 0) const;
+    const Token& advance();
+    bool check(Tok k) const { return peek().kind == k; }
+    bool match(Tok k);
+    const Token& expect(Tok k, const char* context);
+    [[noreturn]] void fail(SourceLoc loc, const std::string& msg);
+    void syncTopLevel(size_t start);
+
+    bool atTypeStart() const;
+    TypeRef parseType();
+    void parseTopLevel(Module& m);
+    std::unique_ptr<StructDecl> parseStruct();
+    std::unique_ptr<FuncDecl> parseFunctionRest(TypeRef ret, const Token& name, bool isExtern);
+    std::vector<Param> parseParams();
+
+    std::unique_ptr<BlockStmt> parseBlock();
+    StmtPtr parseStmt();
+    std::unique_ptr<VarDeclStmt> parseVarDecl();
+
+    ExprPtr parseExpr();
+    ExprPtr parseOr();
+    ExprPtr parseXor();
+    ExprPtr parseAnd();
+    ExprPtr parseAdditive();
+    ExprPtr parseMultiplicative();
+    ExprPtr parseUnary();
+    ExprPtr parsePostfix();
+    ExprPtr parsePrimary();
+    std::vector<ExprPtr> parseArgs();
+
+    std::vector<Token> toks_;
+    Diagnostics& diag_;
+    size_t pos_ = 0;
+};
+
+} // namespace viz

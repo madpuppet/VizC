@@ -1,0 +1,381 @@
+#include "Parser.h"
+#include <limits>
+
+namespace viz {
+
+static bool isBuiltinTypeTok(Tok k) {
+    return k == Tok::KwU8 || k == Tok::KwI32 || k == Tok::KwF64 || k == Tok::KwVoid;
+}
+
+const Token& Parser::peek(size_t ahead) const {
+    size_t i = pos_ + ahead;
+    return i < toks_.size() ? toks_[i] : toks_.back(); // last token is always Eof
+}
+
+const Token& Parser::advance() {
+    const Token& t = toks_[pos_];
+    if (pos_ + 1 < toks_.size()) ++pos_;
+    return t;
+}
+
+bool Parser::match(Tok k) {
+    if (!check(k)) return false;
+    advance();
+    return true;
+}
+
+void Parser::fail(SourceLoc loc, const std::string& msg) {
+    diag_.error(loc, msg);
+    throw ParseError{};
+}
+
+const Token& Parser::expect(Tok k, const char* context) {
+    if (!check(k)) {
+        const Token& t = peek();
+        std::string got = t.kind == Tok::Eof ? "end of file" : "'" + t.text + "'";
+        fail(t.loc, std::string("expected ") + tokName(k) + " " + context + ", found " + got);
+    }
+    return advance();
+}
+
+// After an error, skip to the end of the top-level declaration that started at token `start`,
+// so one mistake inside a function body doesn't cascade into more errors.
+void Parser::syncTopLevel(size_t start) {
+    int depth = 0;
+    for (size_t i = start; i < pos_; ++i) {
+        if (toks_[i].kind == Tok::LBrace) ++depth;
+        else if (toks_[i].kind == Tok::RBrace) --depth;
+    }
+    while (!check(Tok::Eof)) {
+        Tok k = advance().kind;
+        if (k == Tok::LBrace) ++depth;
+        else if (k == Tok::RBrace && --depth <= 0) {
+            match(Tok::Semi);
+            return;
+        } else if (k == Tok::Semi && depth <= 0) {
+            return;
+        }
+    }
+}
+
+Module Parser::parseModule() {
+    Module m;
+    while (!check(Tok::Eof)) {
+        size_t before = pos_;
+        try {
+            parseTopLevel(m);
+        } catch (ParseError&) {
+            syncTopLevel(before);
+        }
+    }
+    return m;
+}
+
+bool Parser::atTypeStart() const {
+    return isBuiltinTypeTok(peek().kind) || peek().kind == Tok::Ident;
+}
+
+TypeRef Parser::parseType() {
+    TypeRef t;
+    const Token& tok = peek();
+    t.loc = tok.loc;
+    t.name = tok.text;
+    switch (tok.kind) {
+    case Tok::KwU8: t.type = Type::u8(); break;
+    case Tok::KwI32: t.type = Type::i32(); break;
+    case Tok::KwF64: t.type = Type::f64(); break;
+    case Tok::KwVoid: t.type = Type::voidTy(); break;
+    case Tok::Ident: break; // struct name, resolved by Sema
+    default: fail(tok.loc, "expected a type, found '" + tok.text + "'");
+    }
+    advance();
+    return t;
+}
+
+void Parser::parseTopLevel(Module& m) {
+    if (match(Tok::Semi)) return; // stray ';' is harmless
+
+    if (check(Tok::KwStruct)) {
+        m.structs.push_back(parseStruct());
+        return;
+    }
+
+    bool isExtern = match(Tok::KwExtern);
+    if (!atTypeStart()) fail(peek().loc, "expected a declaration, found '" + peek().text + "'");
+    TypeRef type = parseType();
+    const Token& name = expect(Tok::Ident, "after type in declaration");
+
+    if (check(Tok::LParen)) {
+        m.funcs.push_back(parseFunctionRest(std::move(type), name, isExtern));
+        return;
+    }
+    if (isExtern) fail(name.loc, "only functions can be declared 'extern' for now");
+
+    auto g = std::make_unique<GlobalVarDecl>();
+    g->type = std::move(type);
+    g->name = name.text;
+    g->loc = name.loc;
+    if (match(Tok::Assign)) g->init = parseExpr();
+    expect(Tok::Semi, "after global variable declaration");
+    m.globals.push_back(std::move(g));
+}
+
+std::unique_ptr<StructDecl> Parser::parseStruct() {
+    expect(Tok::KwStruct, "");
+    auto s = std::make_unique<StructDecl>();
+    const Token& name = expect(Tok::Ident, "after 'struct' (structs must be named)");
+    s->name = name.text;
+    s->loc = name.loc;
+    expect(Tok::LBrace, "to open struct body");
+    while (!check(Tok::RBrace) && !check(Tok::Eof)) {
+        if (match(Tok::Semi)) continue;
+        TypeRef type = parseType();
+        const Token& member = expect(Tok::Ident, "for struct member name");
+        if (check(Tok::LParen)) {
+            auto fn = parseFunctionRest(std::move(type), member, false);
+            fn->owner = s.get();
+            s->methods.push_back(std::move(fn));
+        } else {
+            FieldDecl f;
+            f.type = std::move(type);
+            f.name = member.text;
+            f.loc = member.loc;
+            s->fields.push_back(std::move(f));
+            expect(Tok::Semi, "after struct field");
+        }
+    }
+    expect(Tok::RBrace, "to close struct body");
+    match(Tok::Semi); // trailing ';' after a struct is optional
+    return s;
+}
+
+std::vector<Param> Parser::parseParams() {
+    std::vector<Param> params;
+    expect(Tok::LParen, "to open parameter list");
+    if (check(Tok::KwVoid) && peek(1).kind == Tok::RParen) advance(); // f(void)
+    if (!check(Tok::RParen)) {
+        do {
+            Param p;
+            p.type = parseType();
+            const Token& n = expect(Tok::Ident, "for parameter name");
+            p.name = n.text;
+            p.loc = n.loc;
+            params.push_back(std::move(p));
+        } while (match(Tok::Comma));
+    }
+    expect(Tok::RParen, "to close parameter list");
+    return params;
+}
+
+std::unique_ptr<FuncDecl> Parser::parseFunctionRest(TypeRef ret, const Token& name, bool isExtern) {
+    auto fn = std::make_unique<FuncDecl>();
+    fn->ret = std::move(ret);
+    fn->name = name.text;
+    fn->loc = name.loc;
+    fn->isExtern = isExtern;
+    fn->params = parseParams();
+    if (isExtern) {
+        expect(Tok::Semi, "after extern function declaration");
+        return fn;
+    }
+    if (check(Tok::Semi))
+        fail(peek().loc, "function '" + fn->name +
+                             "' has no body; VIZC has no forward declarations (use 'extern' for C functions)");
+    fn->body = parseBlock();
+    match(Tok::Semi); // trailing ';' after a function body is optional
+    return fn;
+}
+
+std::unique_ptr<BlockStmt> Parser::parseBlock() {
+    const Token& open = expect(Tok::LBrace, "to open block");
+    auto block = std::make_unique<BlockStmt>(open.loc);
+    while (!check(Tok::RBrace) && !check(Tok::Eof)) block->stmts.push_back(parseStmt());
+    expect(Tok::RBrace, "to close block");
+    return block;
+}
+
+std::unique_ptr<VarDeclStmt> Parser::parseVarDecl() {
+    TypeRef type = parseType();
+    const Token& name = expect(Tok::Ident, "for variable name");
+    auto d = std::make_unique<VarDeclStmt>(name.loc);
+    d->type = std::move(type);
+    d->name = name.text;
+    if (match(Tok::Assign)) d->init = parseExpr();
+    expect(Tok::Semi, "after variable declaration");
+    return d;
+}
+
+StmtPtr Parser::parseStmt() {
+    const Token& t = peek();
+    if (isBuiltinTypeTok(t.kind) || (t.kind == Tok::Ident && peek(1).kind == Tok::Ident)) return parseVarDecl();
+    if (t.kind == Tok::LBrace) return parseBlock();
+    if (t.kind == Tok::Semi) {
+        advance();
+        return std::make_unique<BlockStmt>(t.loc); // empty statement
+    }
+    if (t.kind == Tok::KwReturn) {
+        SourceLoc loc = advance().loc;
+        ExprPtr value;
+        if (!check(Tok::Semi)) value = parseExpr();
+        expect(Tok::Semi, "after return statement");
+        return std::make_unique<ReturnStmt>(loc, std::move(value));
+    }
+
+    ExprPtr e = parseExpr();
+    if (check(Tok::Assign)) {
+        SourceLoc loc = advance().loc;
+        ExprPtr value = parseExpr();
+        expect(Tok::Semi, "after assignment");
+        return std::make_unique<AssignStmt>(loc, std::move(e), std::move(value));
+    }
+    expect(Tok::Semi, "after expression");
+    SourceLoc loc = e->loc;
+    return std::make_unique<ExprStmt>(loc, std::move(e));
+}
+
+// Precedence, lowest first (matches C):  |   ^   &   + -   * / %   unary   postfix
+ExprPtr Parser::parseExpr() { return parseOr(); }
+
+ExprPtr Parser::parseOr() {
+    ExprPtr e = parseXor();
+    while (check(Tok::Pipe)) {
+        const Token& op = advance();
+        e = std::make_unique<BinaryExpr>(op.loc, op.kind, std::move(e), parseXor());
+    }
+    return e;
+}
+
+ExprPtr Parser::parseXor() {
+    ExprPtr e = parseAnd();
+    while (check(Tok::Caret)) {
+        const Token& op = advance();
+        e = std::make_unique<BinaryExpr>(op.loc, op.kind, std::move(e), parseAnd());
+    }
+    return e;
+}
+
+ExprPtr Parser::parseAnd() {
+    ExprPtr e = parseAdditive();
+    while (check(Tok::Amp)) {
+        const Token& op = advance();
+        e = std::make_unique<BinaryExpr>(op.loc, op.kind, std::move(e), parseAdditive());
+    }
+    return e;
+}
+
+ExprPtr Parser::parseAdditive() {
+    ExprPtr e = parseMultiplicative();
+    while (check(Tok::Plus) || check(Tok::Minus)) {
+        const Token& op = advance();
+        e = std::make_unique<BinaryExpr>(op.loc, op.kind, std::move(e), parseMultiplicative());
+    }
+    return e;
+}
+
+ExprPtr Parser::parseMultiplicative() {
+    ExprPtr e = parseUnary();
+    while (check(Tok::Star) || check(Tok::Slash) || check(Tok::Percent)) {
+        const Token& op = advance();
+        e = std::make_unique<BinaryExpr>(op.loc, op.kind, std::move(e), parseUnary());
+    }
+    return e;
+}
+
+ExprPtr Parser::parseUnary() {
+    const Token& t = peek();
+    if (t.kind == Tok::Minus) {
+        advance();
+        // Fold "-literal" so that e.g. -2147483648 is a valid i32 literal.
+        if (check(Tok::IntLit)) {
+            const Token& lit = advance();
+            if (lit.intValue > static_cast<uint64_t>(std::numeric_limits<int64_t>::max()) + 1)
+                fail(lit.loc, "integer literal '" + lit.text + "' is too large");
+            int64_t v = static_cast<int64_t>(0 - lit.intValue);
+            return std::make_unique<IntLitExpr>(t.loc, v);
+        }
+        if (check(Tok::FloatLit)) {
+            const Token& lit = advance();
+            return std::make_unique<FloatLitExpr>(t.loc, -lit.floatValue);
+        }
+        return std::make_unique<UnaryExpr>(t.loc, Tok::Minus, parseUnary());
+    }
+    if (t.kind == Tok::Plus) {
+        advance();
+        return parseUnary();
+    }
+    // C-style cast: (u8)x. Only built-in types can be cast to, so "(name)" stays a parenthesised expression.
+    if (t.kind == Tok::LParen && isBuiltinTypeTok(peek(1).kind) && peek(2).kind == Tok::RParen) {
+        advance();
+        TypeRef target = parseType();
+        expect(Tok::RParen, "to close cast");
+        return std::make_unique<CastExpr>(t.loc, std::move(target), parseUnary(), false);
+    }
+    return parsePostfix();
+}
+
+std::vector<ExprPtr> Parser::parseArgs() {
+    std::vector<ExprPtr> args;
+    expect(Tok::LParen, "to open argument list");
+    if (!check(Tok::RParen)) {
+        do {
+            args.push_back(parseExpr());
+        } while (match(Tok::Comma));
+    }
+    expect(Tok::RParen, "to close argument list");
+    return args;
+}
+
+ExprPtr Parser::parsePostfix() {
+    ExprPtr e = parsePrimary();
+    while (check(Tok::Dot)) {
+        advance();
+        const Token& member = expect(Tok::Ident, "after '.'");
+        if (check(Tok::LParen)) {
+            auto call = std::make_unique<MethodCallExpr>(member.loc, std::move(e), member.text);
+            call->args = parseArgs();
+            e = std::move(call);
+        } else {
+            e = std::make_unique<MemberExpr>(member.loc, std::move(e), member.text);
+        }
+    }
+    return e;
+}
+
+ExprPtr Parser::parsePrimary() {
+    const Token& t = peek();
+    switch (t.kind) {
+    case Tok::IntLit: {
+        advance();
+        if (t.intValue > static_cast<uint64_t>(std::numeric_limits<int64_t>::max()))
+            fail(t.loc, "integer literal '" + t.text + "' is too large");
+        return std::make_unique<IntLitExpr>(t.loc, static_cast<int64_t>(t.intValue));
+    }
+    case Tok::FloatLit:
+        advance();
+        return std::make_unique<FloatLitExpr>(t.loc, t.floatValue);
+    case Tok::KwThis:
+        advance();
+        return std::make_unique<ThisExpr>(t.loc);
+    case Tok::Ident: {
+        advance();
+        if (check(Tok::LParen)) {
+            auto call = std::make_unique<CallExpr>(t.loc, t.text);
+            call->args = parseArgs();
+            return call;
+        }
+        return std::make_unique<VarRefExpr>(t.loc, t.text);
+    }
+    case Tok::LParen: {
+        advance();
+        ExprPtr e = parseExpr();
+        expect(Tok::RParen, "to close parenthesised expression");
+        return e;
+    }
+    default: {
+        std::string got = t.kind == Tok::Eof ? "end of file" : "'" + t.text + "'";
+        fail(t.loc, "expected an expression, found " + got);
+    }
+    }
+}
+
+} // namespace viz

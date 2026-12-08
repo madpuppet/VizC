@@ -1,0 +1,63 @@
+// Globals with initialisers, readable from C as plain externs.
+u8  myByte  = 10;
+i32 myInt   = 2031;
+f64 myFloat = 10239.0;
+u8  maxByte = 255;
+i32 minInt  = -2147483648;
+i32 folded  = (3 + 4) * 2 - 1;   // constant-folded to 13
+f64 promoted = 7;                // integer literal becomes 7.0
+u8  mask    = 0xF0 | 0x0F;       // 255
+i32 bits    = 12 & 10 ^ 1;       // (12 & 10) ^ 1 = 9
+i32 zeroed;                      // no initialiser: 0
+
+// Functions can be used before they are declared: there are no headers.
+i32 sum3(i32 a, i32 b, i32 c)
+{
+    return add(add(a, b), c);
+}
+
+i32 add(i32 a, i32 b)
+{
+    return a + b;
+}
+
+f64 average(i32 a, i32 b)
+{
+    f64 total = a + b;      // i32 widens to f64 implicitly
+    return total / 2.0;
+}
+
+u8 wrapByte(u8 x)
+{
+    return x + 1;           // literal adapts to u8, so 255 + 1 wraps to 0
+}
+
+u8 lowByte(i32 x)
+{
+    return (u8)(x & 0xFF);  // narrowing needs an explicit cast
+}
+
+i32 divide(i32 a, i32 b) { return a / b; }
+i32 modulo(i32 a, i32 b) { return a % b; }
+u8 udivide(u8 a, u8 b) { return a / b; }
+
+i32 toInt(f64 x) { return (i32)x; }
+
+i32 locals()
+{
+    u8 b = 10;
+    i32 i = 2031;
+    f64 f = 10239.0;
+    i32 shadow = 1;
+    {
+        i32 shadow = 100;   // inner scope
+        i = i + shadow;
+    }
+    i = i + shadow;         // 2031 + 100 + 1
+    return i + b + (i32)f;  // 2132 + 10 + 10239
+}
+
+void bumpCounter()
+{
+    zeroed = zeroed + 1;
+}

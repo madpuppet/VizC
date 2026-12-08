@@ -1,0 +1,217 @@
+#include "Lexer.h"
+#include <cctype>
+#include <cerrno>
+#include <cstdlib>
+#include <unordered_map>
+
+namespace viz {
+
+const char* tokName(Tok t) {
+    switch (t) {
+    case Tok::Eof: return "end of file";
+    case Tok::Error: return "invalid token";
+    case Tok::Ident: return "identifier";
+    case Tok::IntLit: return "integer literal";
+    case Tok::FloatLit: return "floating literal";
+    case Tok::KwU8: return "'u8'";
+    case Tok::KwI32: return "'i32'";
+    case Tok::KwF64: return "'f64'";
+    case Tok::KwVoid: return "'void'";
+    case Tok::KwStruct: return "'struct'";
+    case Tok::KwReturn: return "'return'";
+    case Tok::KwExtern: return "'extern'";
+    case Tok::KwThis: return "'this'";
+    case Tok::LParen: return "'('";
+    case Tok::RParen: return "')'";
+    case Tok::LBrace: return "'{'";
+    case Tok::RBrace: return "'}'";
+    case Tok::Semi: return "';'";
+    case Tok::Comma: return "','";
+    case Tok::Dot: return "'.'";
+    case Tok::Assign: return "'='";
+    case Tok::Plus: return "'+'";
+    case Tok::Minus: return "'-'";
+    case Tok::Star: return "'*'";
+    case Tok::Slash: return "'/'";
+    case Tok::Percent: return "'%'";
+    case Tok::Pipe: return "'|'";
+    case Tok::Amp: return "'&'";
+    case Tok::Caret: return "'^'";
+    }
+    return "?";
+}
+
+std::vector<Token> Lexer::tokenize() {
+    std::vector<Token> toks;
+    for (;;) {
+        Token t = next();
+        if (t.kind == Tok::Error) continue; // already reported
+        toks.push_back(t);
+        if (t.kind == Tok::Eof) break;
+    }
+    return toks;
+}
+
+char Lexer::advance() {
+    char c = src_[pos_++];
+    if (c == '\n') {
+        ++loc_.line;
+        loc_.col = 1;
+    } else {
+        ++loc_.col;
+    }
+    return c;
+}
+
+void Lexer::skipWhitespaceAndComments() {
+    for (;;) {
+        char c = peek();
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+            advance();
+        } else if (c == '/' && peek(1) == '/') {
+            while (peek() != '\n' && peek() != '\0') advance();
+        } else if (c == '/' && peek(1) == '*') {
+            SourceLoc start = loc_;
+            advance();
+            advance();
+            while (!(peek() == '*' && peek(1) == '/')) {
+                if (peek() == '\0') {
+                    diag_.error(start, "unterminated /* comment");
+                    return;
+                }
+                advance();
+            }
+            advance();
+            advance();
+        } else {
+            return;
+        }
+    }
+}
+
+Token Lexer::next() {
+    skipWhitespaceAndComments();
+    Token t;
+    t.loc = loc_;
+    char c = peek();
+    if (c == '\0') {
+        t.kind = Tok::Eof;
+        return t;
+    }
+    if (std::isdigit(static_cast<unsigned char>(c)) ||
+        (c == '.' && std::isdigit(static_cast<unsigned char>(peek(1)))))
+        return lexNumber();
+    if (std::isalpha(static_cast<unsigned char>(c)) || c == '_') return lexIdentOrKeyword();
+
+    advance();
+    t.text = std::string(1, c);
+    switch (c) {
+    case '(': t.kind = Tok::LParen; break;
+    case ')': t.kind = Tok::RParen; break;
+    case '{': t.kind = Tok::LBrace; break;
+    case '}': t.kind = Tok::RBrace; break;
+    case ';': t.kind = Tok::Semi; break;
+    case ',': t.kind = Tok::Comma; break;
+    case '.': t.kind = Tok::Dot; break;
+    case '=': t.kind = Tok::Assign; break;
+    case '+': t.kind = Tok::Plus; break;
+    case '-': t.kind = Tok::Minus; break;
+    case '*': t.kind = Tok::Star; break;
+    case '/': t.kind = Tok::Slash; break;
+    case '%': t.kind = Tok::Percent; break;
+    case '|': t.kind = Tok::Pipe; break;
+    case '&': t.kind = Tok::Amp; break;
+    case '^': t.kind = Tok::Caret; break;
+    default:
+        diag_.error(t.loc, std::string("unexpected character '") + c + "'");
+        t.kind = Tok::Error;
+        break;
+    }
+    return t;
+}
+
+Token Lexer::lexNumber() {
+    Token t;
+    t.loc = loc_;
+    size_t start = pos_;
+
+    // Hex integer: 0x1F
+    if (peek() == '0' && (peek(1) == 'x' || peek(1) == 'X')) {
+        advance();
+        advance();
+        while (std::isxdigit(static_cast<unsigned char>(peek())) || peek() == '_') advance();
+        t.text = src_.substr(start, pos_ - start);
+        std::string digits;
+        for (char ch : t.text.substr(2))
+            if (ch != '_') digits += ch;
+        t.kind = Tok::IntLit;
+        if (digits.empty()) {
+            diag_.error(t.loc, "hex literal has no digits");
+            return t;
+        }
+        errno = 0;
+        t.intValue = std::strtoull(digits.c_str(), nullptr, 16);
+        if (errno == ERANGE) diag_.error(t.loc, "integer literal '" + t.text + "' is too large");
+        return t;
+    }
+
+    bool isFloat = false;
+    while (std::isdigit(static_cast<unsigned char>(peek())) || peek() == '_') advance();
+    if (peek() == '.' && std::isdigit(static_cast<unsigned char>(peek(1)))) {
+        isFloat = true;
+        advance();
+        while (std::isdigit(static_cast<unsigned char>(peek())) || peek() == '_') advance();
+    } else if (peek() == '.' && !std::isalpha(static_cast<unsigned char>(peek(1))) && peek(1) != '_') {
+        // "10." is accepted as a float; "s.x" style member access is left for the parser.
+        isFloat = true;
+        advance();
+    }
+    if (peek() == 'e' || peek() == 'E') {
+        char sign = peek(1);
+        if (std::isdigit(static_cast<unsigned char>(sign)) ||
+            ((sign == '+' || sign == '-') && std::isdigit(static_cast<unsigned char>(peek(2))))) {
+            isFloat = true;
+            advance();
+            if (peek() == '+' || peek() == '-') advance();
+            while (std::isdigit(static_cast<unsigned char>(peek()))) advance();
+        }
+    }
+
+    t.text = src_.substr(start, pos_ - start);
+    std::string clean;
+    for (char ch : t.text)
+        if (ch != '_') clean += ch;
+
+    if (isFloat) {
+        t.kind = Tok::FloatLit;
+        t.floatValue = std::strtod(clean.c_str(), nullptr);
+    } else {
+        t.kind = Tok::IntLit;
+        errno = 0;
+        t.intValue = std::strtoull(clean.c_str(), nullptr, 10);
+        if (errno == ERANGE) diag_.error(t.loc, "integer literal '" + t.text + "' is too large");
+    }
+    if (std::isalpha(static_cast<unsigned char>(peek())) || peek() == '_') {
+        diag_.error(loc_, "invalid suffix on numeric literal '" + t.text + "'");
+        while (std::isalnum(static_cast<unsigned char>(peek())) || peek() == '_') advance();
+    }
+    return t;
+}
+
+Token Lexer::lexIdentOrKeyword() {
+    static const std::unordered_map<std::string, Tok> keywords = {
+        {"u8", Tok::KwU8},         {"i32", Tok::KwI32},       {"f64", Tok::KwF64},
+        {"void", Tok::KwVoid},     {"struct", Tok::KwStruct}, {"return", Tok::KwReturn},
+        {"extern", Tok::KwExtern}, {"this", Tok::KwThis},
+    };
+    Token t;
+    t.loc = loc_;
+    size_t start = pos_;
+    while (std::isalnum(static_cast<unsigned char>(peek())) || peek() == '_') advance();
+    t.text = src_.substr(start, pos_ - start);
+    auto it = keywords.find(t.text);
+    t.kind = it != keywords.end() ? it->second : Tok::Ident;
+    return t;
+}
+
+} // namespace viz
