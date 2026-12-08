@@ -1,0 +1,3 @@
+// expect: iterate calls 'Visitor' with (i64 &item, i32 index) or (i64 item, i32 index), but it takes (i32 &, i32)
+function void Visitor(i32 &, i32);
+void f() { array<i64,2> a = { 1, 2 }; Visitor v = [] (i32 &item, i32 index) { }; iterate a v; };

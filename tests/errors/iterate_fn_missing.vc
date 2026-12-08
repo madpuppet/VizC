@@ -1,0 +1,2 @@
+// expect: expected a function value after the array
+void f() { array<i32> a = { 1 }; iterate a; };

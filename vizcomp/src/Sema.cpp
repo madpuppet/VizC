@@ -595,6 +595,41 @@ void Sema::checkStmt(Stmt& s) {
             if (at->isArray() && at->count > 0x7fffffffull)
                 diag_.error(it.array->loc, "array is too big to iterate: its index is an i32");
         }
+        if (it.callback) {
+            // iterate arr fn;  becomes  iterate<.index, .item&> arr { fn(.item, .index); };
+            // fn must take (T item or T &item, i32 index), where T is the element type.
+            it.indexName = ".index";
+            it.itemName = ".item";
+            it.itemIsRef = true;
+            checkExpr(it.callback);
+            const Type* ft = it.callback->type;
+            bool ok = false;
+            if (ft && !ft->isFunction())
+                diag_.error(it.callback->loc, "iterate calls a function value, and this is " + ft->name +
+                                                  "; declare one with 'function void Visit(T &item, i32 index);'");
+            else if (ft && !isLValue(*it.callback))
+                diag_.error(it.callback->loc, "iterate needs a function value stored in a variable or field");
+            else if (ft && at && (at->isArray() || at->isDynArray())) {
+                const FuncDecl& sig = ft->funcDecl->sig;
+                ok = sig.params.size() == 2 && sig.params[0].type.type == elem && sig.params[1].type.type == Type::i32() &&
+                     !sig.params[1].type.isRef;
+                if (!ok) {
+                    std::string got;
+                    for (size_t i = 0; i < sig.params.size(); ++i)
+                        got += (i ? ", " : "") + (sig.params[i].type.type ? sig.params[i].type.type->name : sig.params[i].type.name) +
+                               (sig.params[i].type.isRef ? " &" : "");
+                    diag_.error(it.callback->loc, "iterate calls '" + ft->name + "' with (" + elem->name + " &item, i32 index) "
+                                "or (" + elem->name + " item, i32 index), but it takes (" + got + ")");
+                }
+            }
+            if (ok) {
+                auto call = std::make_unique<MethodCallExpr>(it.callback->loc, std::move(it.callback), "");
+                SourceLoc l = call->loc;
+                call->args.push_back(std::make_unique<VarRefExpr>(l, it.itemName));
+                call->args.push_back(std::make_unique<VarRefExpr>(l, it.indexName));
+                it.body->stmts.push_back(std::make_unique<ExprStmt>(l, std::move(call)));
+            }
+        }
         if (it.indexName == it.itemName)
             diag_.error(it.itemLoc, "the index and the item need different names, both are '" + it.itemName + "'");
         // index and item live in the loop's own scope, together with the body's declarations.

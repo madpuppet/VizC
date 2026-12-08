@@ -226,6 +226,16 @@ i32 useIt()
     and is looked up once. A dynamic array's size is read again before each pass, so clearing it inside
     the loop ends the loop, and appending inside it makes the loop run longer. After the body resizes the
     array, an `item&` from that pass may point at the old buffer, so don't use it again in that pass.
+  * `iterate myArray visit;` calls a function value once for each element, as `visit(item, index)`. Note
+    the order: the item comes first here, while the block form puts the index first.
+    ```
+    function void Visitor(i32 &, i32);
+    Visitor visit = [a] (i32 &item, i32 index) { printI32(item); printString(":"); printI32(index); printNewline(); };
+    iterate myArray visit;
+    ```
+    The function type must take `(T &item, i32 index)`, where `T` is the array's element type, to change
+    the elements, or `(T item, i32 index)` to get copies. Any return value is ignored. The function value
+    can be a variable or a reference (such as a `Visitor &visit` parameter).
   * Copies are independent: `b = a;` copies a static array's elements and duplicates a dynamic array's
     buffer. Assigning a list replaces the contents. Dynamic arrays free their buffer when their block ends
     or their function returns, like strings, and `heapAllocations()` counts their buffers.

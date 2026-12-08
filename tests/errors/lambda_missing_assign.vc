@@ -1,0 +1,3 @@
+// expect: missing '=' before the lambda: write Visitor visitLambda = [...] (...) { ... };
+function void Visitor(i32 &, i32);
+void f() { i32 a = 1; Visitor visitLambda [a] (i32 &item, i32 index) { }; };

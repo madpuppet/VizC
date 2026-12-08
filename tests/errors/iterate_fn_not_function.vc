@@ -1,0 +1,2 @@
+// expect: iterate calls a function value, and this is i32
+void f() { array<i32> a = { 1 }; i32 n = 2; iterate a n; };

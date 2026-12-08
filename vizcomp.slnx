@@ -20,6 +20,7 @@
     <File Path="tests/run/array_methods.vc" />
     <File Path="tests/run/insert_bounds.vc" />
     <File Path="tests/run/iterate.vc" />
+    <File Path="tests/run/iterate_fn.vc" />
     <File Path="tests/run_tests.ps1" />
   </Folder>
   <Folder Name="/runtime/">

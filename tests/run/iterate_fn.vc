@@ -1,0 +1,64 @@
+// iterate myArray fn; calls fn(item, index) for each element. Must print exactly iterate_fn.expected.
+
+function void Visitor(i32 &, i32);
+function void Reader(i32, i32);
+function i32 Counter(f64 &, i32);
+struct Point { i32 x; i32 y; };
+function void PointVisit(Point &p, i32 index);
+
+// a function value passed by reference
+void visitAll(array<i32> &values, Visitor &visit)
+{
+    iterate values visit;
+};
+
+void demo()
+{
+    i32 a = 100;
+    array<i32> myArray = { 4, 5, 6 };
+    Visitor visitLambda = [a] (i32 &item, i32 index)
+    {
+        printString("Visit:"); printI32(item); printString(":"); printI32(index); printNewline();
+        item = item + a;   // item is a reference, so this changes the array
+    };
+    iterate myArray visitLambda;
+    printI32(myArray[0] + myArray[1] + myArray[2]); printNewline();   // 315
+
+    // by value: the item is a copy
+    Reader reader = [] (i32 item, i32 index) { printI32(item * index); printString(" "); };
+    array<i32,3> fixed = { 1, 2, 3 };
+    iterate fixed reader;
+    printNewline();                                                   // 0 2 6
+
+    // a return value is ignored; a heap-held lambda with several captures
+    f64 sum = 0.0;
+    i32 big1 = 1; i32 big2 = 2; i32 big3 = 3; i32 big4 = 4;
+    Counter halve = [big1, big2, big3, big4] (f64 &x, i32 i) { x = x / 2.0; return i + big1 + big2 + big3 + big4; };
+    array<f64> floats = { 3.0, 5.0 };
+    iterate floats halve;
+    printF64(floats[0] + floats[1]); printNewline();                  // 4.0
+
+    // structs, and a reference to an array
+    array<Point> pts = { };
+    pts.setsize(2);
+    PointVisit fill = [] (Point &p, i32 index) { p.x = index + 1; p.y = 10 * (index + 1); };
+    array<Point> &ref := pts;
+    iterate ref fill;
+    printI32(pts[1].x + pts[1].y); printNewline();                    // 22
+
+    // an empty array never calls the function
+    array<i32> empty;
+    iterate empty visitLambda;
+
+    i32 f = 3;
+    Visitor scale = [f] (i32 &item, i32 index) { item = item * f; };
+    visitAll(myArray, scale);
+    printI32(myArray[0]); printNewline();                             // 312
+};
+
+i32 main()
+{
+    demo();
+    printI32(heapAllocations()); printNewline();   // 0
+    return 0;
+};

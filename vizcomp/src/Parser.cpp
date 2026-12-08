@@ -278,6 +278,8 @@ std::unique_ptr<VarDeclStmt> Parser::parseVarDecl() {
     if (check(Tok::Assign) || check(Tok::Bind)) {
         d->initIsBind = advance().kind == Tok::Bind;
         d->init = parseExpr();
+    } else if (check(Tok::LBracket)) {
+        fail(peek().loc, "missing '=' before the lambda: write " + d->type.name + " " + d->name + " = [...] (...) { ... };");
     }
     expect(Tok::Semi, "after variable declaration");
     return d;
@@ -408,10 +410,20 @@ StmtPtr Parser::parseIf() {
     return s;
 }
 
-// iterate<index, item> arr { ... };  or  iterate<index, item&> arr { ... };
+// iterate<index, item> arr { ... };  or  iterate<index, item&> arr { ... };  or  iterate arr fn;
 StmtPtr Parser::parseIterate() {
     const Token& kw = expect(Tok::KwIterate, "");
     auto s = std::make_unique<IterateStmt>(kw.loc);
+    if (!check(Tok::Less)) { // iterate arr fn;
+        s->array = parseExpr();
+        if (check(Tok::Semi) || check(Tok::LBrace))
+            fail(peek().loc, "expected a function value after the array (iterate myArray visit;), or write "
+                             "iterate<index, item> myArray { ... };");
+        s->callback = parseExpr();
+        s->body = std::make_unique<BlockStmt>(s->callback->loc);
+        expect(Tok::Semi, "after iterate statement, as in iterate myArray visit;");
+        return s;
+    }
     expect(Tok::Less, "after 'iterate', as in iterate<index, item> myArray { ... };");
     const Token& idx = expect(Tok::Ident, "for the index name (iterate<index, item>)");
     s->indexName = idx.text;
