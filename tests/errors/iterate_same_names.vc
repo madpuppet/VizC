@@ -1,0 +1,2 @@
+// expect: the index and the item need different names, both are 'x'
+void f() { array<i32,2> a = { 1, 2 }; iterate<x, x> a { }; };

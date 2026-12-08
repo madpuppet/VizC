@@ -581,6 +581,42 @@ void Sema::checkStmt(Stmt& s) {
         afterReturn_ = before || all;
         break;
     }
+    case StmtKind::Iterate: {
+        auto& it = static_cast<IterateStmt&>(s);
+        checkExpr(it.array);
+        const Type* at = it.array->type;
+        const Type* elem = Type::i32();
+        if (at && !at->isArray() && !at->isDynArray())
+            diag_.error(it.array->loc, "iterate needs an array, not " + at->name);
+        else if (at && !isLValue(*it.array))
+            diag_.error(it.array->loc, "iterate needs an array variable, field or element; store this array in a variable first");
+        else if (at) {
+            elem = at->elem;
+            if (at->isArray() && at->count > 0x7fffffffull)
+                diag_.error(it.array->loc, "array is too big to iterate: its index is an i32");
+        }
+        if (it.indexName == it.itemName)
+            diag_.error(it.itemLoc, "the index and the item need different names, both are '" + it.itemName + "'");
+        // index and item live in the loop's own scope, together with the body's declarations.
+        scopes_.emplace_back();
+        it.indexSym.name = it.indexName;
+        it.indexSym.type = Type::i32();
+        it.indexSym.storage = VarSymbol::Storage::Local;
+        it.indexSym.irName = uniqueLocalName(it.indexName);
+        scopes_.back()[it.indexName] = &it.indexSym;
+        it.itemSym.name = it.itemName;
+        it.itemSym.type = elem;
+        it.itemSym.isRef = it.itemIsRef;
+        it.itemSym.storage = VarSymbol::Storage::Local;
+        it.itemSym.irName = uniqueLocalName(it.itemName);
+        if (it.indexName != it.itemName) scopes_.back()[it.itemName] = &it.itemSym;
+        bool before = afterReturn_;
+        afterReturn_ = false;
+        checkBlock(*it.body, false);
+        afterReturn_ = before; // the body may run zero times
+        scopes_.pop_back();
+        break;
+    }
     case StmtKind::Expr: {
         auto& e = static_cast<ExprStmt&>(s);
         checkExpr(e.expr);

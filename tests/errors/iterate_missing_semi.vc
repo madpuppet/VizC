@@ -1,0 +1,2 @@
+// expect: after iterate statement (it ends with '};')
+void f() { array<i32> a = { 1, 2 }; iterate<i, x> a { } };

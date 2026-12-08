@@ -409,6 +409,67 @@ void IrGen::emitStmt(const Stmt& s) {
         else terminated_ = true; // every branch returned
         break;
     }
+    case StmtKind::Iterate: {
+        // A hidden i64 counter drives the loop; each pass copies it into the index variable, so the body
+        // can change its index or item without changing which element comes next. A dynamic array's size
+        // and data pointer are read again on every pass, because the body may resize it.
+        auto& it = static_cast<const IterateStmt&>(s);
+        const Type* at = it.array->type;
+        const Type* et = at->elem;
+        std::string base = emitAddr(*it.array); // the array (or its header) stays put, so this is computed once
+        std::string ctr = "%.iter" + std::to_string(++labelCounter_);
+        allocas_ << "  " << ctr << " = alloca i64, align 8\n";
+        allocas_ << "  " << it.indexSym.irName << " = alloca i32, align 4\n";
+        if (it.itemSym.isRef) allocas_ << "  " << it.itemSym.irName << " = alloca ptr, align 8\n";
+        else allocas_ << "  " << it.itemSym.irName << " = alloca " << et->llvmName << alignSuffix(et) << "\n";
+        std::string cond = newLabel("iter.cond"), bodyL = newLabel("iter.body"), next = newLabel("iter.next"),
+                    end = newLabel("iter.end");
+        body_ << "  store i64 0, ptr " << ctr << ", align 8\n";
+        body_ << "  br label %" << cond << "\n";
+        startBlock(cond);
+        std::string i = tmp(), c = tmp();
+        body_ << "  " << i << " = load i64, ptr " << ctr << ", align 8\n";
+        std::string count;
+        if (at->isArray()) count = std::to_string(at->count);
+        else {
+            std::string size = tmp();
+            count = tmp();
+            body_ << "  " << size << " = load i32, ptr " << base << ", align 8\n";
+            body_ << "  " << count << " = zext i32 " << size << " to i64\n";
+        }
+        body_ << "  " << c << " = icmp ult i64 " << i << ", " << count << "\n";
+        body_ << "  br i1 " << c << ", label %" << bodyL << ", label %" << end << "\n";
+        startBlock(bodyL);
+        std::string i32v = tmp(), p = tmp();
+        body_ << "  " << i32v << " = trunc i64 " << i << " to i32\n";
+        body_ << "  store i32 " << i32v << ", ptr " << it.indexSym.irName << ", align 4\n";
+        if (at->isArray()) {
+            body_ << "  " << p << " = getelementptr inbounds " << at->llvmName << ", ptr " << base << ", i64 0, i64 " << i
+                  << "\n";
+        } else {
+            std::string dataPtr = tmp(), data = tmp();
+            body_ << "  " << dataPtr << " = getelementptr inbounds %vizc.arr, ptr " << base << ", i32 0, i32 2\n";
+            body_ << "  " << data << " = load ptr, ptr " << dataPtr << ", align 8\n";
+            body_ << "  " << p << " = getelementptr inbounds " << et->llvmName << ", ptr " << data << ", i64 " << i << "\n";
+        }
+        if (it.itemSym.isRef) {
+            body_ << "  store ptr " << p << ", ptr " << it.itemSym.irName << ", align 8\n";
+        } else {
+            std::string v = tmp();
+            body_ << "  " << v << " = load " << et->llvmName << ", ptr " << p << alignSuffix(et) << "\n";
+            body_ << "  store " << et->llvmName << " " << v << ", ptr " << it.itemSym.irName << alignSuffix(et) << "\n";
+        }
+        emitStmt(*it.body);
+        if (!terminated_) body_ << "  br label %" << next << "\n";
+        startBlock(next);
+        std::string i2 = tmp(), i3 = tmp();
+        body_ << "  " << i2 << " = load i64, ptr " << ctr << ", align 8\n";
+        body_ << "  " << i3 << " = add i64 " << i2 << ", 1\n";
+        body_ << "  store i64 " << i3 << ", ptr " << ctr << ", align 8\n";
+        body_ << "  br label %" << cond << "\n";
+        startBlock(end);
+        break;
+    }
     case StmtKind::Expr: {
         const Expr& e = *static_cast<const ExprStmt&>(s).expr;
         if (e.type && e.type->isString() && e.kind != ExprKind::MethodCall && e.kind != ExprKind::Call) {

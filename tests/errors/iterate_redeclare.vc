@@ -1,0 +1,2 @@
+// expect: 'item' is already declared in this scope
+void f() { array<i32> a = { 1, 2 }; iterate<i, item> a { i32 item = 4; }; };

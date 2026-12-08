@@ -292,6 +292,7 @@ StmtPtr Parser::parseStmt() {
         return parseVarDecl();
     if (t.kind == Tok::LBrace) return parseBlock();
     if (t.kind == Tok::KwIf) return parseIf();
+    if (t.kind == Tok::KwIterate) return parseIterate();
     if (t.kind == Tok::KwElif || t.kind == Tok::KwElse)
         fail(t.loc, "'" + t.text + "' without an 'if' (did a ';' end the if statement early?)");
     if (t.kind == Tok::Semi) {
@@ -404,6 +405,26 @@ StmtPtr Parser::parseIf() {
     } while (match(Tok::KwElif));
     if (match(Tok::KwElse)) s->elseBody = parseBlock();
     expect(Tok::Semi, "after if statement (it ends with '};')");
+    return s;
+}
+
+// iterate<index, item> arr { ... };  or  iterate<index, item&> arr { ... };
+StmtPtr Parser::parseIterate() {
+    const Token& kw = expect(Tok::KwIterate, "");
+    auto s = std::make_unique<IterateStmt>(kw.loc);
+    expect(Tok::Less, "after 'iterate', as in iterate<index, item> myArray { ... };");
+    const Token& idx = expect(Tok::Ident, "for the index name (iterate<index, item>)");
+    s->indexName = idx.text;
+    s->indexLoc = idx.loc;
+    expect(Tok::Comma, "between the index and item names (iterate<index, item>)");
+    const Token& item = expect(Tok::Ident, "for the item name (iterate<index, item>)");
+    s->itemName = item.text;
+    s->itemLoc = item.loc;
+    s->itemIsRef = match(Tok::Amp);
+    expect(Tok::Greater, "to close iterate<index, item>");
+    s->array = parseExpr();
+    s->body = parseBlock();
+    expect(Tok::Semi, "after iterate statement (it ends with '};')");
     return s;
 }
 

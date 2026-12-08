@@ -40,6 +40,7 @@ private:
     ExprPtr parseEquality();
     ExprPtr parseRelational();
     StmtPtr parseIf();
+    StmtPtr parseIterate();
     ExprPtr parseOr();
     ExprPtr parseXor();
     ExprPtr parseAnd();

@@ -181,7 +181,7 @@ struct LambdaExpr : Expr {
 
 // ----------------------------------------------------------------- statements
 
-enum class StmtKind { VarDecl, Assign, Return, Expr, Block, If };
+enum class StmtKind { VarDecl, Assign, Return, Expr, Block, If, Iterate };
 
 struct Stmt {
     StmtKind kind;
@@ -234,6 +234,19 @@ struct IfStmt : Stmt {
     std::vector<Branch> branches;          // the if, then each elif
     std::unique_ptr<BlockStmt> elseBody;   // may be null
     explicit IfStmt(SourceLoc l) : Stmt(StmtKind::If, l) {}
+};
+
+// iterate<index, item> arr { ... };    item is a copy of each element
+// iterate<index, item&> arr { ... };   item refers to each element
+// The names are the user's own: the first is always the index (i32, 0..size-1), the second the item.
+struct IterateStmt : Stmt {
+    std::string indexName, itemName;
+    SourceLoc indexLoc, itemLoc;
+    bool itemIsRef = false;
+    ExprPtr array; // a static or dynamic array that can be addressed (a variable, field, element or reference)
+    std::unique_ptr<BlockStmt> body;
+    VarSymbol indexSym, itemSym; // set by Sema
+    explicit IterateStmt(SourceLoc l) : Stmt(StmtKind::Iterate, l) {}
 };
 
 // --------------------------------------------------------------- declarations

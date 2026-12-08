@@ -214,6 +214,18 @@ i32 useIt()
 
     `a.append(a[0])` is safe: the value is read before the buffer can move. An `insert` index outside 0 to
     `.size`, or a negative `setsize`/`setcapacity`, reports it and exits with code 3.
+  * `iterate` loops over every element of a static or dynamic array, in order:
+    ```
+    iterate<index, item> myArray  { printI32(index); printString(":"); printI32(item); printNewline(); };
+    iterate<index, item&> myArray { item = item * 2; };   // item& refers to the element itself
+    ```
+    The names are yours to choose. The first is always the index, an `i32` from 0 to `.size - 1`, and
+    the second is the item: a copy of the element, or with `&` a reference to it. Both belong to the loop
+    and end with it. Changing `index`, or a copied `item`, doesn't change the array or which element comes
+    next. The array can be a variable, reference, field or element (`iterate<c, cell> grid[1] { ... };`),
+    and is looked up once. A dynamic array's size is read again before each pass, so clearing it inside
+    the loop ends the loop, and appending inside it makes the loop run longer. After the body resizes the
+    array, an `item&` from that pass may point at the old buffer, so don't use it again in that pass.
   * Copies are independent: `b = a;` copies a static array's elements and duplicates a dynamic array's
     buffer. Assigning a list replaces the contents. Dynamic arrays free their buffer when their block ends
     or their function returns, like strings, and `heapAllocations()` counts their buffers.

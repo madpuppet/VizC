@@ -1,0 +1,2 @@
+// expect: iterate needs an array, not i32
+void f() { i32 n = 3; iterate<i, x> n { }; };

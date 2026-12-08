@@ -1,0 +1,2 @@
+// expect: unknown variable 'x'
+void f() { array<i32> a = { 1, 2 }; iterate<i, x> a { }; i32 y = x; };

@@ -1,0 +1,90 @@
+// iterate<index, item> loops over a static or dynamic array. Must print exactly iterate.expected.
+
+struct Point { i32 x; i32 y; };
+
+struct Bag
+{
+    array<i32,3> values;
+    i32 sum()
+    {
+        i32 total = 0;
+        iterate<i, v> values { total += v; };
+        return total;
+    };
+};
+
+// A loop that returns from inside its body.
+i32 findIndex(array<i32> &list, i32 wanted)
+{
+    iterate<index, item> list
+    {
+        if (item == wanted) { return index; };
+    };
+    return -1;
+};
+
+void demo()
+{
+    // His example, written the spec's way round: the index first, then the item.
+    array<i32> myArray = { 10, 20, 30 };
+    iterate<index, item> myArray
+    {
+        printI32(index); printString(":"); printI32(item); printNewline();
+    };
+
+    // item is a copy: changing it leaves the array alone
+    array<i32,3> fixed = { 1, 2, 3 };
+    iterate<i, x> fixed { x = x * 100; };
+    printI32(fixed[0] + fixed[1] + fixed[2]); printNewline();   // 6
+
+    // item& refers to the element: changing it changes the array
+    iterate<i, x&> fixed { x = x * 100; };
+    printI32(fixed[0] + fixed[1] + fixed[2]); printNewline();   // 600
+    iterate<i, x&> myArray { x += i; };
+    printI32(myArray[2]); printNewline();                       // 32
+
+    // structs, by reference and by copy
+    array<Point> pts = { };
+    pts.setsize(3);
+    iterate<n, p&> pts { p.x = n; p.y = n * n; };
+    iterate<n, p> pts { printI32(p.x); printString(","); printI32(p.y); printString(" "); };
+    printNewline();                                             // 0,0 1,1 2,4
+
+    // arrays of arrays, and an element of one
+    array<array<i32,2>,2> grid = { { 1, 2 }, { 3, 4 } };
+    i32 total = 0;
+    iterate<r, row&> grid { iterate<c, cell> row { total += cell * (r + 1); }; };
+    printI32(total); printNewline();                            // 1+2 + 2*(3+4) = 17
+    iterate<c, cell> grid[1] { printI32(cell); };
+    printNewline();                                             // 34
+
+    // an empty array runs the body zero times
+    array<i32> empty;
+    iterate<i, x> empty { printString("never"); };
+
+    // changing index does not change which element comes next
+    iterate<i, x> fixed { printI32(i); i = 99; };
+    printNewline();                                             // 012
+
+    // clearing the array inside the loop ends it at the next step
+    array<i32> shrinking = { 5, 6, 7 };
+    iterate<i, x> shrinking { printI32(x); shrinking.clear(); };
+    printNewline();                                             // 5
+
+    // owned values declared in the body are released each pass
+    array<i32> counts = { 1, 2 };
+    iterate<i, x> counts { string s = "pass "; s = s + "!"; array<i32> tmp = { x, x }; };
+
+    printI32(findIndex(myArray, 21)); printNewline();           // 1
+    printI32(findIndex(myArray, 5)); printNewline();            // -1
+    Bag b;
+    b.values = { 7, 8, 9 };
+    printI32(b.sum()); printNewline();                          // 24
+};
+
+i32 main()
+{
+    demo();
+    printI32(heapAllocations()); printNewline();   // 0
+    return 0;
+};
