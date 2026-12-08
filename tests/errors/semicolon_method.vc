@@ -1,0 +1,2 @@
+// expect: expected ';' after function body
+struct S { i32 get() { return 1; } };

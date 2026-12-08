@@ -69,34 +69,54 @@ u8  myByte  = 10;          // unsigned 8-bit
 i32 myInt   = 2031;        // signed 32-bit
 f64 myFloat = 10239.0;     // IEEE double
 
-// Structs with fields and methods
-struct MyStruct
+// Structs with fields, default values and methods
+struct Counter
 {
-    i32 myVar;
-    i32 myFunc(i32 param1, i32 param2)
+    i32 count = 5;
+    u8 steps = 6;
+
+    i32 add(i32 param1, i32 param2)
     {
         return param1 + param2;
+    };
+
+    // A nameless method is called on the object itself: counter(10)
+    i32 (i32 test)
+    {
+        return count + steps + test;
     };
 };
 
 // Functions
-i32 add(i32 a, i32 b) { return a + b; }
+i32 add(i32 a, i32 b) { return a + b; };
+
+i32 main()
+{
+    Counter counter;
+    printI32(counter(10));     // 21
+    return 0;
+};
 
 // Windows API functions
 extern i32 MulDiv(i32 number, i32 numerator, i32 denominator);
 ```
 
+* **Semicolons:** every statement and declaration ends with `;`, including structs, methods and
+  functions (`};`). Blocks inside a function body (`{ ... }`) don't need one.
 * **Operators:** `+ - * / %` and, for integers, `|` `&` `^`. Precedence follows C (`|` lowest, then `^`, `&`, `+ -`, `* / %`).
 * **Conversions:** widening is implicit (`u8 → i32 → f64`). Narrowing needs a cast: `(u8)x`.
   Integer literals adapt to the type they're used with and are range-checked, so `u8 b = 256;` is an error
   and `myByte + 1` stays `u8` (and wraps).
 * **Variables:** globals must be initialised with constant expressions. Globals and locals without an
-  initialiser start at zero.
+  initialiser start at zero, or for a struct, at its fields' default values.
 * **Structs:** inside a method, a bare field or method name refers to the current object;
-  `this.field` also works. Structs can nest, be copied (`MyStruct b = a;`) and be globals.
-  The trailing `;` after a method body or struct is optional.
+  `this.field` also works. Structs can nest, be copied (`Counter b = a;`) and be globals.
+  Fields can have constant default values (`i32 count = 5;`).
+* **Nameless methods:** a struct can have one method without a name, `i32 (i32 x) { ... };`. It is called
+  on the object as if the object were a function: `counter(10)`, `s.inner(1)`, or `this(1)` inside a method.
 * **Linking:** globals and functions keep their names. A method `S.m(args)` is the C-callable function
-  `S_m(S* this, args)`, and struct layout matches the equivalent C struct.
+  `S_m(S* this, args)`, a nameless method is `S_call(S* this, args)`, and struct layout matches the
+  equivalent C struct.
 
 Not there yet: control flow (`if`, loops, comparisons), pointers, arrays, strings, struct parameters and
 return values, and the reflection and visualisation features themselves.

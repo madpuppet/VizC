@@ -1,2 +1,2 @@
 // expect: must end with a return statement
-i32 f() { i32 x = 1; }
+i32 f() { i32 x = 1; };

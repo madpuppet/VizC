@@ -1,2 +1,2 @@
 // expect: unknown variable 'y'
-i32 f() { return y; }
+i32 f() { return y; };

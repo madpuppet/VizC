@@ -21,6 +21,11 @@ static const char* opSpelling(Tok op) {
     }
 }
 
+std::string displayName(const FuncDecl& fn) {
+    if (!fn.owner) return fn.name;
+    return fn.name.empty() ? fn.owner->name + "()" : fn.owner->name + "." + fn.name;
+}
+
 // ------------------------------------------------------------------ top level
 
 void Sema::run(Module& m) {
@@ -88,10 +93,25 @@ void Sema::collect(Module& m) {
                 diag_.error(meth->loc, "method '" + meth->name + "' has the same name as a field");
             if (s->findMethod(meth->name) != meth.get())
                 diag_.error(meth->loc, "duplicate method '" + meth->name + "' (overloading is not supported)");
-            meth->irName = "@" + s->name + "_" + meth->name;
+            meth->irName = "@" + s->name + "_" + (meth->name.empty() ? "call" : meth->name);
             claimIrName(meth->irName.substr(1), meth->loc,
-                        "method '" + s->name + "." + meth->name + "' (C name '" + meth->irName.substr(1) + "')");
+                        "method '" + displayName(*meth) + "' (C name '" + meth->irName.substr(1) + "')");
             declareFunction(*meth);
+        }
+    }
+
+    // Default field values must be constants, e.g. "i32 count = 5;".
+    for (auto& s : m.structs) {
+        for (auto& f : s->fields) {
+            if (!f.init || !f.type.type) continue;
+            if (f.type.type->isStruct()) {
+                diag_.error(f.init->loc, "struct fields can't have a default value yet; set the inner struct's own field defaults");
+                continue;
+            }
+            checkExpr(f.init);
+            if (!coerce(f.init, f.type.type, "default value of '" + s->name + "." + f.name + "'")) continue;
+            ConstValue cv;
+            evalConstant(*f.init, cv, &diag_);
         }
     }
 
@@ -390,7 +410,7 @@ bool Sema::coerce(ExprPtr& e, const Type* to, const std::string& context) {
 }
 
 void Sema::checkArgs(std::vector<ExprPtr>& args, FuncDecl& fn, SourceLoc loc) {
-    std::string display = fn.owner ? fn.owner->name + "." + fn.name : fn.name;
+    std::string display = displayName(fn);
     if (args.size() != fn.params.size()) {
         diag_.error(loc, "'" + display + "' expects " + std::to_string(fn.params.size()) + " argument(s), got " +
                              std::to_string(args.size()));
@@ -438,7 +458,7 @@ void Sema::checkExpr(ExprPtr& e) {
             break;
         }
         if (!curFn_) {
-            diag_.error(v.loc, "global initialisers must be constants; '" + v.name + "' is not allowed here");
+            diag_.error(v.loc, "initialisers outside functions must be constants; '" + v.name + "' is not allowed here");
             break;
         }
         diag_.error(v.loc, "unknown variable '" + v.name + "'");
@@ -530,18 +550,39 @@ void Sema::checkExpr(ExprPtr& e) {
 
     case ExprKind::Call: {
         auto& c = static_cast<CallExpr&>(*e);
+        // name(args) where name is a struct variable or field calls its nameless method.
+        auto callNameless = [&](ExprPtr object) {
+            auto mc = std::make_unique<MethodCallExpr>(c.loc, std::move(object), "");
+            mc->args = std::move(c.args);
+            e = std::move(mc);
+            checkExpr(e);
+        };
+        StructDecl* owner = curFn_ ? curFn_->owner : nullptr;
+        if (lookupVar(c.callee)) {
+            auto ref = std::make_unique<VarRefExpr>(c.loc, c.callee);
+            callNameless(std::move(ref));
+            break;
+        }
+        if (owner && owner->findField(c.callee) >= 0) {
+            callNameless(std::make_unique<MemberExpr>(c.loc, std::make_unique<ThisExpr>(c.loc), c.callee));
+            break;
+        }
         // Inside a method, a bare method name means this.method(...).
-        if (curFn_ && curFn_->owner && curFn_->owner->findMethod(c.callee)) {
+        if (owner && owner->findMethod(c.callee)) {
             auto mc = std::make_unique<MethodCallExpr>(c.loc, std::make_unique<ThisExpr>(c.loc), c.callee);
             mc->args = std::move(c.args);
             e = std::move(mc);
             checkExpr(e);
             break;
         }
+        if (globals_.count(c.callee)) {
+            callNameless(std::make_unique<VarRefExpr>(c.loc, c.callee));
+            break;
+        }
         auto it = funcs_.find(c.callee);
         if (it == funcs_.end()) {
             if (!curFn_)
-                diag_.error(c.loc, "global initialisers must be constants; calls are not allowed here");
+                diag_.error(c.loc, "initialisers outside functions must be constants; calls are not allowed here");
             else
                 diag_.error(c.loc, "unknown function '" + c.callee + "'");
             for (auto& a : c.args) checkExpr(a);
@@ -561,8 +602,11 @@ void Sema::checkExpr(ExprPtr& e) {
             break;
         }
         if (!c.object->type->isStruct()) {
-            diag_.error(c.loc, "'." + c.method + "()' called on a value of type " + c.object->type->name +
-                                   ", which is not a struct");
+            if (c.method.empty())
+                diag_.error(c.loc, "a value of type " + c.object->type->name + " can't be called like a function");
+            else
+                diag_.error(c.loc, "'." + c.method + "()' called on a value of type " + c.object->type->name +
+                                       ", which is not a struct");
             break;
         }
         if (!isLValue(*c.object)) {
@@ -571,8 +615,26 @@ void Sema::checkExpr(ExprPtr& e) {
         }
         StructDecl* sd = c.object->type->structDecl;
         c.fn = sd->findMethod(c.method);
+        if (!c.fn && !c.method.empty() && sd->findField(c.method) >= 0) {
+            // obj.field(args): the field is a struct, so call its nameless method.
+            SourceLoc loc = c.loc;
+            c.object = std::make_unique<MemberExpr>(loc, std::move(c.object), c.method);
+            c.method.clear();
+            checkExpr(c.object);
+            if (!c.object->type) break;
+            if (!c.object->type->isStruct()) {
+                diag_.error(loc, "'" + static_cast<MemberExpr&>(*c.object).member + "' is a field of type " +
+                                     c.object->type->name + ", not something that can be called");
+                break;
+            }
+            sd = c.object->type->structDecl;
+            c.fn = sd->findMethod("");
+        }
         if (!c.fn) {
-            diag_.error(c.loc, "struct '" + sd->name + "' has no method '" + c.method + "'");
+            if (c.method.empty())
+                diag_.error(c.loc, "struct '" + sd->name + "' has no nameless method, so it can't be called like a function");
+            else
+                diag_.error(c.loc, "struct '" + sd->name + "' has no method '" + c.method + "'");
             for (auto& a : c.args) checkExpr(a);
             break;
         }
@@ -666,7 +728,7 @@ bool evalConstant(const Expr& e, ConstValue& out, Diagnostics* diag) {
         return true;
     }
     default:
-        if (diag) diag->error(e.loc, "global initialisers must be constant expressions");
+        if (diag) diag->error(e.loc, "initialisers outside functions must be constant expressions");
         return false;
     }
 }

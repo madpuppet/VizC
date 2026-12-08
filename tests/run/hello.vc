@@ -21,7 +21,7 @@ void printLabelled(i32 label, i32 value)
     printChar(61);          // '='
     printI32(value);
     printNewline();
-}
+};
 
 i32 main()
 {
@@ -37,4 +37,4 @@ i32 main()
     printF64(1.5e20); printNewline();
     printI32(0xF0 | 0x0F ^ 0xFF & 0x3C); printNewline();
     return 7;               // the exit code
-}
+};

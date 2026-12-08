@@ -15,10 +15,20 @@ std::string llvmDouble(double d) {
     return buf;
 }
 
-static std::string zeroValue(const Type* t) {
-    if (t->isStruct()) return "zeroinitializer";
-    if (t->isFloat()) return "0.0";
-    return "0";
+// The value a variable of type t starts with when it has no initialiser: zero, or for a
+// struct, each field's default value (e.g. "i32 count = 5;") and zero for the rest.
+static std::string defaultValue(const Type* t) {
+    if (!t->isStruct()) return t->isFloat() ? "0.0" : "0";
+    std::string s = "{ ";
+    const StructDecl* sd = t->structDecl;
+    for (size_t i = 0; i < sd->fields.size(); ++i) {
+        const FieldDecl& f = sd->fields[i];
+        std::string v = defaultValue(f.type.type);
+        ConstValue cv;
+        if (f.init && evalConstant(*f.init, cv, nullptr)) v = cv.isFloat ? llvmDouble(cv.f) : std::to_string(cv.i);
+        s += (i ? ", " : "") + f.type.type->llvmName + " " + v;
+    }
+    return sd->fields.empty() ? "{}" : s + " }";
 }
 
 std::string IrGen::tmp() { return "%.t" + std::to_string(++tmpCounter_); }
@@ -78,7 +88,7 @@ void IrGen::emitStructType(const StructDecl& s) {
 
 void IrGen::emitGlobal(const GlobalVarDecl& g) {
     const Type* t = g.type.type;
-    std::string init = zeroValue(t);
+    std::string init = defaultValue(t);
     if (g.init) {
         ConstValue cv;
         if (evalConstant(*g.init, cv, &diag_)) init = cv.isFloat ? llvmDouble(cv.f) : std::to_string(cv.i);
@@ -140,7 +150,7 @@ void IrGen::emitStmt(const Stmt& s) {
         const Type* t = d.sym.type;
         allocas_ << "  " << d.sym.irName << " = alloca " << t->llvmName << alignSuffix(t) << "\n";
         // Locals without an initialiser start zeroed.
-        std::string v = d.init ? emitExpr(*d.init) : zeroValue(t);
+        std::string v = d.init ? emitExpr(*d.init) : defaultValue(t);
         body_ << "  store " << t->llvmName << " " << v << ", ptr " << d.sym.irName << alignSuffix(t) << "\n";
         break;
     }

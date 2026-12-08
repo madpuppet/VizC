@@ -1,0 +1,54 @@
+// Nameless methods and default field values. Must print exactly nameless.expected.
+
+struct Counter
+{
+    i32 count = 5;
+    u8 steps = 6;
+
+    // A nameless method is called on the object itself: counter(10).
+    i32 (i32 test)
+    {
+        return count + steps + test;
+    };
+
+    void bump()
+    {
+        count = count + 1;
+        steps = steps + 1;
+    };
+
+    i32 twice(i32 test)
+    {
+        return this(test) * 2;           // 'this' can be called too
+    };
+};
+
+struct Scale
+{
+    f64 factor = 1.5;
+    Counter inner;                       // nested struct: gets Counter's defaults
+
+    f64 (f64 x) { return x * factor; };
+
+    i32 innerPlus(i32 v) { return inner(v); };   // a struct field can be called directly
+};
+
+Counter gCounter;                        // globals get the defaults too
+
+i32 main()
+{
+    Counter counter;
+    printI32(counter(10)); printNewline();         // 5 + 6 + 10 = 21
+    counter.bump();
+    printI32(counter(10)); printNewline();         // 6 + 7 + 10 = 23
+    printI32(counter.twice(1)); printNewline();    // (6 + 7 + 1) * 2 = 28
+
+    Scale s;
+    printF64(s(4.0)); printNewline();              // 6.0
+    printI32(s.inner(1)); printNewline();          // 5 + 6 + 1 = 12
+    printI32(s.innerPlus(2)); printNewline();      // 13
+
+    printI32(gCounter(0)); printNewline();         // 11
+    printU8(gCounter.steps); printNewline();       // 6
+    return 0;
+};

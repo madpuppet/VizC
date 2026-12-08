@@ -24,7 +24,7 @@ private:
     TypeRef parseType();
     void parseTopLevel(Module& m);
     std::unique_ptr<StructDecl> parseStruct();
-    std::unique_ptr<FuncDecl> parseFunctionRest(TypeRef ret, const Token& name, bool isExtern);
+    std::unique_ptr<FuncDecl> parseFunctionRest(TypeRef ret, std::string name, SourceLoc loc, bool isExtern);
     std::vector<Param> parseParams();
 
     std::unique_ptr<BlockStmt> parseBlock();

@@ -45,7 +45,10 @@ private:
     bool warnedUnreachable_ = false;
 };
 
-// Constant folding used for global initialisers.
+// "add", "Vec2.dot", or "Counter()" for a nameless method; used in messages.
+std::string displayName(const FuncDecl& fn);
+
+// Constant folding used for global initialisers and default field values.
 struct ConstValue {
     bool isFloat = false;
     int64_t i = 0;

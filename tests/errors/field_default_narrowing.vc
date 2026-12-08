@@ -1,0 +1,2 @@
+// expect: does not fit in u8
+struct S { u8 x = 300; };

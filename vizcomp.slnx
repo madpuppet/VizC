@@ -7,6 +7,7 @@
     <File Path="tests/run/structs.vc" />
     <File Path="tests/run/win32.vc" />
     <File Path="tests/run/hello.vc" />
+    <File Path="tests/run/nameless.vc" />
     <File Path="tests/run_tests.ps1" />
   </Folder>
   <Folder Name="/runtime/">

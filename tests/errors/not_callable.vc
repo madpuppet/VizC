@@ -1,0 +1,3 @@
+// expect: struct 'S' has no nameless method
+struct S { i32 x; };
+i32 f() { S s; return s(1); };

@@ -92,7 +92,7 @@ struct CallExpr : Expr {
 
 struct MethodCallExpr : Expr {
     ExprPtr object;
-    std::string method;
+    std::string method; // "" calls the struct's nameless method: obj(args)
     std::vector<ExprPtr> args;
     FuncDecl* fn = nullptr;
     MethodCallExpr(SourceLoc l, ExprPtr o, std::string m)
@@ -167,13 +167,14 @@ struct FuncDecl {
     bool isExtern = false;
     bool isRuntime = false;          // declared automatically: a vizrt function
     StructDecl* owner = nullptr;     // set for methods
-    std::string irName;              // "@name", or "@Struct_method" for methods
+    std::string irName;              // "@name", "@Struct_method", or "@Struct_call" for a nameless method
 };
 
 struct FieldDecl {
     TypeRef type;
     std::string name;
     SourceLoc loc;
+    ExprPtr init; // optional constant default value
 };
 
 struct StructDecl {

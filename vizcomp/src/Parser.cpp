@@ -106,7 +106,7 @@ void Parser::parseTopLevel(Module& m) {
     const Token& name = expect(Tok::Ident, "after type in declaration");
 
     if (check(Tok::LParen)) {
-        m.funcs.push_back(parseFunctionRest(std::move(type), name, isExtern));
+        m.funcs.push_back(parseFunctionRest(std::move(type), name.text, name.loc, isExtern));
         return;
     }
     if (isExtern) fail(name.loc, "only functions can be declared 'extern' for now");
@@ -130,9 +130,18 @@ std::unique_ptr<StructDecl> Parser::parseStruct() {
     while (!check(Tok::RBrace) && !check(Tok::Eof)) {
         if (match(Tok::Semi)) continue;
         TypeRef type = parseType();
+        // A nameless method, "i32 (i32 x) { ... };", is called on the object itself: obj(x).
+        if (check(Tok::LParen)) {
+            if (s->findMethod("")) fail(peek().loc, "struct '" + s->name + "' already has a nameless method");
+            SourceLoc loc = type.loc;
+            auto fn = parseFunctionRest(std::move(type), "", loc, false);
+            fn->owner = s.get();
+            s->methods.push_back(std::move(fn));
+            continue;
+        }
         const Token& member = expect(Tok::Ident, "for struct member name");
         if (check(Tok::LParen)) {
-            auto fn = parseFunctionRest(std::move(type), member, false);
+            auto fn = parseFunctionRest(std::move(type), member.text, member.loc, false);
             fn->owner = s.get();
             s->methods.push_back(std::move(fn));
         } else {
@@ -140,12 +149,13 @@ std::unique_ptr<StructDecl> Parser::parseStruct() {
             f.type = std::move(type);
             f.name = member.text;
             f.loc = member.loc;
+            if (match(Tok::Assign)) f.init = parseExpr(); // default value, e.g. i32 count = 5;
             s->fields.push_back(std::move(f));
             expect(Tok::Semi, "after struct field");
         }
     }
     expect(Tok::RBrace, "to close struct body");
-    match(Tok::Semi); // trailing ';' after a struct is optional
+    expect(Tok::Semi, "after struct declaration");
     return s;
 }
 
@@ -167,11 +177,11 @@ std::vector<Param> Parser::parseParams() {
     return params;
 }
 
-std::unique_ptr<FuncDecl> Parser::parseFunctionRest(TypeRef ret, const Token& name, bool isExtern) {
+std::unique_ptr<FuncDecl> Parser::parseFunctionRest(TypeRef ret, std::string name, SourceLoc loc, bool isExtern) {
     auto fn = std::make_unique<FuncDecl>();
     fn->ret = std::move(ret);
-    fn->name = name.text;
-    fn->loc = name.loc;
+    fn->name = std::move(name);
+    fn->loc = loc;
     fn->isExtern = isExtern;
     fn->params = parseParams();
     if (isExtern) {
@@ -180,9 +190,9 @@ std::unique_ptr<FuncDecl> Parser::parseFunctionRest(TypeRef ret, const Token& na
     }
     if (check(Tok::Semi))
         fail(peek().loc, "function '" + fn->name +
-                             "' has no body; VIZC has no forward declarations (use 'extern' for C functions)");
+                             "' has no body; VIZC has no forward declarations (use 'extern' for external functions)");
     fn->body = parseBlock();
-    match(Tok::Semi); // trailing ';' after a function body is optional
+    expect(Tok::Semi, "after function body"); // every declaration ends with ';', including functions and methods
     return fn;
 }
 
@@ -327,7 +337,15 @@ std::vector<ExprPtr> Parser::parseArgs() {
 
 ExprPtr Parser::parsePostfix() {
     ExprPtr e = parsePrimary();
-    while (check(Tok::Dot)) {
+    while (check(Tok::Dot) || check(Tok::LParen)) {
+        if (check(Tok::LParen)) {
+            // expr(args): calls the nameless method of a struct value, e.g. this(1) or s.inner(2)(3)
+            SourceLoc loc = peek().loc;
+            auto call = std::make_unique<MethodCallExpr>(loc, std::move(e), "");
+            call->args = parseArgs();
+            e = std::move(call);
+            continue;
+        }
         advance();
         const Token& member = expect(Tok::Ident, "after '.'");
         if (check(Tok::LParen)) {
