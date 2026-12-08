@@ -2,6 +2,7 @@
 //
 //   vizcomp a.vc [b.vc ...] [-o app.exe]     build a Windows exe
 //   vizcomp a.vc ... --list                  ...and keep each .ll file next to the exe
+//   vizcomp a.vc ... --map                   ...and write the linker map, app.map
 //   vizcomp a.vc -o a.ll                     only produce LLVM IR
 //
 // VIZC programs never link the C runtime. Each .vc file becomes a .ll file (in a temporary
@@ -41,6 +42,7 @@ static void usage() {
         "\n"
         "Options:\n"
         "  --list              keep the LLVM IR: writes <source>.ll next to the exe for each .vc file\n"
+        "  --map               write the linker's map file, <exe>.map: sections, symbols, addresses, sizes\n"
         "  -O0 -O1 -O2 -O3     optimisation level passed to clang (default -O2)\n"
         "  -l<lib>, -L<dir>    extra libraries to link, e.g. -luser32 (.lib and .obj files work too)\n"
         "  --clang <path>      clang to use (default: VIZC_CLANG, PATH, then Visual Studio's)\n"
@@ -180,7 +182,7 @@ static int runCommand(const std::vector<std::string>& args, bool verbose) {
 int main(int argc, char** argv) {
     std::vector<std::string> vcFiles, linkInputs;
     std::string output, clangPath, runtimePath, optLevel = "-O2";
-    bool dumpTokens = false, verbose = false, list = false;
+    bool dumpTokens = false, verbose = false, list = false, map = false;
 
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
@@ -196,6 +198,7 @@ int main(int argc, char** argv) {
         else if (a == "--runtime") runtimePath = value("--runtime");
         else if (a == "--tokens") dumpTokens = true;
         else if (a == "--list") list = true;
+        else if (a == "--map") map = true;
         else if (a == "-v") verbose = true;
         else if (a == "-O0" || a == "-O1" || a == "-O2" || a == "-O3") optLevel = a;
         else if (a.rfind("-l", 0) == 0 || a.rfind("-L", 0) == 0) linkInputs.push_back(a);
@@ -242,26 +245,25 @@ int main(int argc, char** argv) {
         std::error_code ec;
         fs::create_directories(outDir, ec);
     }
-    // With --list the .ll files are kept next to the exe; otherwise they go in a temporary folder.
-    fs::path llDir = outDir;
-    if (!list) {
-        std::error_code ec;
-        llDir = fs::temp_directory_path(ec) / ("vizcomp-" + std::to_string(std::random_device{}()));
-        fs::create_directories(llDir, ec);
-        if (ec) {
-            std::fprintf(stderr, "vizcomp: cannot create a temporary folder: %s\n", ec.message().c_str());
-            return 2;
-        }
+    // Intermediate files go in a temporary folder that is removed afterwards.
+    // With --list the .ll files are written next to the exe instead.
+    std::error_code ec;
+    fs::path tempDir = fs::temp_directory_path(ec) / ("vizcomp-" + std::to_string(std::random_device{}()));
+    fs::create_directories(tempDir, ec);
+    if (ec) {
+        std::fprintf(stderr, "vizcomp: cannot create a temporary folder: %s\n", ec.message().c_str());
+        return 2;
     }
     struct TempCleanup {
         fs::path dir;
         ~TempCleanup() {
             std::error_code ec;
-            if (!dir.empty()) fs::remove_all(dir, ec);
+            fs::remove_all(dir, ec);
         }
-    } cleanup{list ? fs::path() : llDir};
+    } cleanup{tempDir};
+    fs::path llDir = list ? outDir : tempDir;
 
-    std::vector<std::string> llFiles;
+    std::vector<fs::path> llFiles;
     bool ok = true;
     for (auto& vc : vcFiles) {
         std::string ir;
@@ -271,7 +273,7 @@ int main(int argc, char** argv) {
         }
         fs::path ll = llDir / fs::path(vc).filename().replace_extension(".ll");
         if (!writeFile(ll.string(), ir)) return 2;
-        llFiles.push_back(ll.string());
+        llFiles.push_back(ll);
     }
     if (!ok) return 1;
 
@@ -288,22 +290,39 @@ int main(int argc, char** argv) {
         return 2;
     }
 
-    // No C runtime: vizcomp's mainCRTStartup is the entry point, the runtime supplies the helpers
-    // LLVM code needs (memcpy, __chkstk, ...), and kernel32 is the only default library.
-    std::vector<std::string> cmd = {clang, optLevel, "-target", kTriple, "-Wno-override-module",
-                                    "-ffreestanding", "-nostdlib", "-Xlinker", "/NODEFAULTLIB",
+    // Compile each .ll, and the runtime, to an object file named after its source, so the
+    // linker (and its map file) shows hello.obj and vizc_runtime.obj rather than temporary names.
+    std::vector<std::string> objects;
+    auto compile = [&](const fs::path& src, const std::string& objName, bool isRuntime) {
+        fs::path obj = tempDir / objName;
+        std::vector<std::string> cmd = {clang, optLevel, "-target", kTriple, "-Wno-override-module"};
+        if (isRuntime) cmd.push_back("-ffreestanding");
+        cmd.insert(cmd.end(), {"-c", src.string(), "-o", obj.string()});
+        objects.push_back(obj.string());
+        return runCommand(cmd, verbose) == 0;
+    };
+    for (auto& ll : llFiles)
+        if (!compile(ll, ll.stem().string() + ".obj", false)) ok = false;
+    if (!compile(runtime, "vizc_runtime.obj", true)) ok = false;
+    if (!ok) {
+        std::fprintf(stderr, "vizcomp: clang failed to compile\n");
+        return 1;
+    }
+
+    // Link. No C runtime: vizcomp's mainCRTStartup is the entry point, the runtime supplies the
+    // helpers LLVM code needs (memcpy, __chkstk, ...), and kernel32 is the only default library.
+    std::vector<std::string> cmd = {clang, "-target", kTriple, "-nostdlib", "-Xlinker", "/NODEFAULTLIB",
                                     "-Xlinker", "/SUBSYSTEM:CONSOLE"};
 #if !defined(_WIN32)
     cmd.push_back("-fuse-ld=lld");
 #endif
-    cmd.insert(cmd.end(), llFiles.begin(), llFiles.end());
-    cmd.push_back(runtime);
+    if (map) cmd.insert(cmd.end(), {"-Xlinker", "/MAP:" + fs::path(output).replace_extension(".map").string()});
+    cmd.insert(cmd.end(), objects.begin(), objects.end());
     cmd.insert(cmd.end(), linkInputs.begin(), linkInputs.end());
     cmd.insert(cmd.end(), {"-lkernel32", "-o", output});
 
-    int rc = runCommand(cmd, verbose);
-    if (rc != 0) {
-        std::fprintf(stderr, "vizcomp: clang failed (exit code %d)\n", rc);
+    if (runCommand(cmd, verbose) != 0) {
+        std::fprintf(stderr, "vizcomp: linking failed\n");
         return 1;
     }
     return 0;

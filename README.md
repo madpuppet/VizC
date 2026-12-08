@@ -23,6 +23,7 @@ vizcomp hello.vc                          # builds hello.exe
 vizcomp a.vc b.vc -o build\app.exe        # several source files, one program
 vizcomp app.vc -luser32 -o app.exe        # link another system library
 vizcomp hello.vc --list                   # builds hello.exe and keeps hello.ll beside it
+vizcomp hello.vc --map                    # builds hello.exe and writes the linker map, hello.map
 vizcomp hello.vc -o hello.ll              # only write LLVM IR
 ```
 
@@ -33,6 +34,7 @@ with the VIZC runtime (`runtime\vizrt.c`) and link them against `kernel32.lib` o
 | --- | --- |
 | `-o <file>` | `.exe` to build (default: first source name), or `.ll` for IR only. |
 | `--list` | Keep the LLVM IR: writes `<source>.ll` next to the exe for each `.vc` file. |
+| `--map` | Write the linker's map file, `<exe>.map`: every section in the exe with its size, and every function and data symbol with its address. The object column shows where each came from: `<source>.obj` for VIZC code, `vizc_runtime.obj` for the runtime, `kernel32` for imports. |
 | `-O0`…`-O3` | Optimisation level passed to clang (default `-O2`). |
 | `-l<lib>`, `-L<dir>` | Extra libraries to link; `.lib` and `.obj` files work too. |
 | `--clang <path>` | clang to use. Default: `VIZC_CLANG`, then `PATH`, then Visual Studio's clang (found with vswhere). |

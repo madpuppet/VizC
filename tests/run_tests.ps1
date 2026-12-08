@@ -1,7 +1,7 @@
 # Usage: tests\run_tests.ps1 [-VizComp <path>]
 # 1. Builds each tests\run\*.vc into its own exe, runs it, and checks that it prints exactly its
 #    .expected file and exits with the code on its "// exit: N" line (default 0).
-# 2. Checks that --list keeps the .ll file next to the exe.
+# 2. Checks that --list keeps the .ll file next to the exe, and --map writes the linker map.
 # 3. Checks that every tests\errors\*.vc fails with the message on its "// expect:" line.
 # vizcomp finds Visual Studio's clang itself ("C++ Clang Compiler for Windows" component).
 param([string]$VizComp = "$PSScriptRoot\..\bin\x64\Debug\vizcomp.exe")
@@ -53,6 +53,16 @@ elseif (-not (Test-Path "$out\list\hello.ll")) { Write-Host "FAIL list: hello.ll
 elseif (-not (Select-String -Path "$out\list\hello.ll" -Pattern '^define dso_local i32 @main\(' -Quiet)) { Write-Host "FAIL list: hello.ll has no main"; $fail = $true }
 elseif (Test-Path "$out\hello.ll") { Write-Host "FAIL list: hello.ll was left next to hello.exe without --list"; $fail = $true }
 else { Write-Host "ok   list (hello.ll kept only with --list)" }
+
+# --map writes the linker's map file next to the exe, listing VIZC and runtime symbols.
+$map = Invoke-Captured $VizComp @("$PSScriptRoot\run\hello.vc", "-o", "$out\map\hello.exe", "--map")
+$mapText = if (Test-Path "$out\map\hello.map") { Get-Content "$out\map\hello.map" -Raw } else { "" }
+if ($map.ExitCode -ne 0) { Write-Host "FAIL map (build):`n$($map.Err)"; $fail = $true }
+elseif (-not $mapText) { Write-Host "FAIL map: hello.map was not written"; $fail = $true }
+elseif ($mapText -notmatch '\bmain\b.*hello\.obj' -or $mapText -notmatch '\bprintI32\b.*vizc_runtime\.obj') {
+    Write-Host "FAIL map: hello.map doesn't list main (hello.obj) and printI32 (vizc_runtime.obj)"; $fail = $true }
+elseif (Test-Path "$out\hello.map") { Write-Host "FAIL map: hello.map was written without --map"; $fail = $true }
+else { Write-Host "ok   map (hello.map lists VIZC and runtime symbols)" }
 
 foreach ($f in Get-ChildItem "$PSScriptRoot\errors\*.vc") {
     $expect = ((Get-Content $f.FullName -TotalCount 1) -replace '^// expect: ', '') -replace '\s+', ' '
