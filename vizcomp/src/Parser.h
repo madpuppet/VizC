@@ -33,6 +33,7 @@ private:
     StmtPtr parseStmt();
     std::unique_ptr<VarDeclStmt> parseVarDecl();
 
+    ExprPtr cloneLValue(const Expr& e);
     ExprPtr parseExpr();
     ExprPtr parseOr();
     ExprPtr parseXor();

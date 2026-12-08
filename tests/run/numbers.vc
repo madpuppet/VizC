@@ -1,0 +1,134 @@
+// All the basic types, their conversions, and compound assignment. Must print exactly numbers.expected.
+
+struct Stats
+{
+    i64 total;
+    u16 count;
+    f32 average;
+
+    void add(i64 v)
+    {
+        total += v;
+        count += 1;
+        average = (f32)total / (f32)count;
+    };
+};
+
+i8  gSmall = -128;
+
+// Small types as parameters and return values.
+i8 negate8(i8 v) { return -v; };
+u16 twice16(u16 v) { return v * 2; };
+
+function i16 Shrink(i16);
+u64 gHuge  = 0xFFFFFFFFFFFFFFFF;
+f32 gThird = 1.0 / 3.0;                 // folded as f64, then rounded to f32
+
+i32 main()
+{
+    i8  a = -100;
+    u8  b = 200;
+    i16 c = -30000;
+    u16 d = 60000;
+    i32 e = -2000000000;
+    u32 f = 4000000000;
+    i64 g = -9000000000000000000;
+    u64 h = 18000000000000000000;
+    f32 x = 1.5;
+    f64 y = 2.25;
+
+    printI8(a); printNewline();               // -100
+    printU8(b); printNewline();               // 200
+    printI16(c); printNewline();              // -30000
+    printU16(d); printNewline();              // 60000
+    printI32(e); printNewline();              // -2000000000
+    printU32(f); printNewline();              // 4000000000
+    printI64(g); printNewline();              // -9000000000000000000
+    printU64(h); printNewline();              // 18000000000000000000
+    printF32(x); printNewline();              // 1.5
+    printF64(y); printNewline();              // 2.25
+    printI8(gSmall); printNewline();          // -128
+    printU64(gHuge); printNewline();          // 18446744073709551615
+    printF32(gThird); printNewline();         // 0.333333
+
+    // Implicit widening: same signedness to a larger type, unsigned to a larger signed type,
+    // small integers to floats that hold them exactly, and f32 to f64.
+    i16 ab = a;                               // i8 -> i16
+    i32 bd = d;                               // u16 -> i32
+    u64 fh = f;                               // u32 -> u64
+    i64 ef = f;                               // u32 -> i64
+    f32 cx = c;                               // i16 -> f32
+    f64 ey = e;                               // i32 -> f64
+    f64 xy = x;                               // f32 -> f64
+    printI16(ab); printNewline();             // -100
+    printI32(bd); printNewline();             // 60000
+    printU64(fh); printNewline();             // 4000000000
+    printI64(ef); printNewline();             // 4000000000
+    printF32(cx); printNewline();             // -30000.0
+    printF64(ey); printNewline();             // -2000000000.0
+    printF64(xy); printNewline();             // 1.5
+
+    // Mixed operands use the smallest type that holds both.
+    printI16(a + b); printNewline();          // i8 + u8 -> i16: 100
+    printI64(e + f); printNewline();          // i32 + u32 -> i64: 2000000000
+    printF64(x + e); printNewline();          // f32 + i32 -> f64: -1999999998.5
+    printF32(x * 2); printNewline();          // literal adapts: f32 3.0
+
+    // Signed and unsigned division and remainder.
+    i32 sneg = -7;
+    u32 big = 4294967289;                     // the same bits as -7
+    printI32(sneg / 2); printNewline();       // -3
+    printU32(big / 2); printNewline();        // 2147483644
+    printI32(sneg % 4); printNewline();       // -3
+    printU32(big % 4); printNewline();        // 1
+
+    // Explicit casts narrow, wrap and convert.
+    printU8((u8)d); printNewline();           // 60000 & 0xFF = 96
+    printI8((i8)b); printNewline();           // 200 -> -56
+    printU32((u32)e); printNewline();         // 2294967296
+    printI32((i32)y); printNewline();         // 2
+    printF32((f32)y); printNewline();         // 2.25
+    printU64((u64)(i64)-1); printNewline();   // 18446744073709551615
+
+    // Wrap-around in a type's own width.
+    u8 wrap = 250;
+    wrap += 10;
+    printU8(wrap); printNewline();            // 4
+    i8 wrap2 = 127;
+    wrap2 += 1;
+    printI8(wrap2); printNewline();           // -128
+
+    // Compound assignment: += -= *= /= on variables, fields, references and through methods.
+    i32 n = 10;
+    n += 5;
+    n -= 3;
+    n *= 4;
+    n /= 6;
+    printI32(n); printNewline();              // 8
+    f64 m = 1.0;
+    m += x;                                   // f32 widens to f64
+    m *= 4;
+    m /= 2;
+    m -= 1;
+    printF64(m); printNewline();              // 4.0
+    i32 &nr := n;
+    nr += 100;
+    printI32(n); printNewline();              // 108
+    Stats s;
+    s.add(10);
+    s.add(15);
+    s.total -= 5;
+    s.count *= 10;
+    printI64(s.total); printNewline();        // 20
+    printU16(s.count); printNewline();        // 20
+    printF32(s.average); printNewline();      // 12.5
+    Stats &sr := s;
+    sr.total /= 4;
+    printI64(s.total); printNewline();        // 5
+
+    printI8(negate8(-5)); printNewline();     // 5
+    printU16(twice16(30000)); printNewline(); // 60000
+    Shrink half = [] (i16 v) { return v / 2; };
+    printI16(half(-300)); printNewline();     // -150
+    return 0;
+};

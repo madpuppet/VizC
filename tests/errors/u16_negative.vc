@@ -1,0 +1,2 @@
+// expect: integer literal -1 does not fit in u16 (range 0 to 65535)
+u16 g = -1;

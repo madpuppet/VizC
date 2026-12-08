@@ -7,6 +7,20 @@ namespace viz {
 
 static bool isLiteral(const Expr& e) { return e.kind == ExprKind::IntLit || e.kind == ExprKind::FloatLit; }
 
+// True if the integer constant v (of type `from`; a u64 above INT64_MAX is held as a negative int64) fits in `to`.
+static bool constFits(int64_t v, const Type* from, const Type* to) {
+    if (v < 0 && from && from->kind == TypeKind::U64) return to->kind == TypeKind::U64;
+    if (v < 0) return v >= intMin(to);
+    return static_cast<uint64_t>(v) <= intMax(to);
+}
+
+static std::string constText(int64_t v, const Type* from) {
+    if (v < 0 && from && from->kind == TypeKind::U64) return std::to_string(static_cast<uint64_t>(v));
+    return std::to_string(v);
+}
+
+static std::string rangeText(const Type* t) { return std::to_string(intMin(t)) + " to " + std::to_string(intMax(t)); }
+
 static const char* opSpelling(Tok op) {
     switch (op) {
     case Tok::Plus: return "+";
@@ -175,8 +189,15 @@ void Sema::collect(Module& m) {
         std::vector<std::pair<const Type*, const char*>> params;
     };
     const RuntimeFn runtimeFns[] = {
-        {"printI32", Type::voidTy(), {{Type::i32(), "value"}}},
+        {"printI8", Type::voidTy(), {{Type::i8(), "value"}}},
         {"printU8", Type::voidTy(), {{Type::u8(), "value"}}},
+        {"printI16", Type::voidTy(), {{Type::i16(), "value"}}},
+        {"printU16", Type::voidTy(), {{Type::u16(), "value"}}},
+        {"printI32", Type::voidTy(), {{Type::i32(), "value"}}},
+        {"printU32", Type::voidTy(), {{Type::u32(), "value"}}},
+        {"printI64", Type::voidTy(), {{Type::i64(), "value"}}},
+        {"printU64", Type::voidTy(), {{Type::u64(), "value"}}},
+        {"printF32", Type::voidTy(), {{Type::f32(), "value"}}},
         {"printF64", Type::voidTy(), {{Type::f64(), "value"}}},
         {"printChar", Type::voidTy(), {{Type::i32(), "c"}}},
         {"printNewline", Type::voidTy(), {}},
@@ -419,7 +440,7 @@ void Sema::checkStmt(Stmt& s) {
             diag_.error(a.loc, "cannot assign to 'this'");
             break;
         }
-        coerce(a.value, a.target->type, "assignment");
+        coerce(a.value, a.target->type, a.compound.empty() ? std::string("assignment") : "'" + a.compound + "'");
         break;
     }
     case StmtKind::Return: {
@@ -495,18 +516,26 @@ bool Sema::coerce(ExprPtr& e, const Type* to, const std::string& context) {
     if (e->kind == ExprKind::IntLit) {
         auto& lit = static_cast<IntLitExpr&>(*e);
         if (to->isFloat()) {
-            auto f = std::make_unique<FloatLitExpr>(lit.loc, static_cast<double>(lit.value));
+            double d = lit.isU64Bits ? static_cast<double>(static_cast<uint64_t>(lit.value))
+                                     : static_cast<double>(lit.value);
+            if (to->kind == TypeKind::F32) d = static_cast<double>(static_cast<float>(d));
+            auto f = std::make_unique<FloatLitExpr>(lit.loc, d);
             f->type = to;
             e = std::move(f);
             return true;
         }
-        int64_t lo = to->kind == TypeKind::U8 ? 0 : std::numeric_limits<int32_t>::min();
-        int64_t hi = to->kind == TypeKind::U8 ? 255 : std::numeric_limits<int32_t>::max();
-        if (lit.value < lo || lit.value > hi) {
-            diag_.error(lit.loc, "integer literal " + std::to_string(lit.value) + " does not fit in " + to->name +
-                                     " (range " + std::to_string(lo) + " to " + std::to_string(hi) + ")");
+        if (!constFits(lit.value, lit.type, to)) {
+            diag_.error(lit.loc, "integer literal " + constText(lit.value, lit.type) + " does not fit in " + to->name +
+                                     " (range " + rangeText(to) + ")");
             return false;
         }
+        lit.type = to;
+        return true;
+    }
+    if (e->kind == ExprKind::FloatLit && to->kind == TypeKind::F32) {
+        // Float literals adapt to f32, rounded to the nearest f32 (like 1.5f in C).
+        auto& lit = static_cast<FloatLitExpr&>(*e);
+        lit.value = static_cast<double>(static_cast<float>(lit.value));
         lit.type = to;
         return true;
     }
@@ -518,8 +547,9 @@ bool Sema::coerce(ExprPtr& e, const Type* to, const std::string& context) {
     // A constant integer expression may narrow if its value fits, e.g. u8 m = 0xF0 | 0x0F;
     ConstValue cv;
     bool narrowConstant = e->type->isInteger() && to->isInteger() && evalConstant(*e, cv, nullptr) &&
-                          cv.i >= (to->kind == TypeKind::U8 ? 0 : std::numeric_limits<int32_t>::min()) &&
-                          cv.i <= (to->kind == TypeKind::U8 ? 255 : std::numeric_limits<int32_t>::max());
+                          constFits(cv.i, e->type, to);
+    // ...and a constant float expression may round to f32, like a float literal: f32 third = 1.0 / 3.0;
+    narrowConstant = narrowConstant || (e->type->isFloat() && to->kind == TypeKind::F32 && evalConstant(*e, cv, nullptr));
     if (narrowConstant || isWidening(e->type, to)) {
         SourceLoc loc = e->loc;
         TypeRef tr{to->name, loc, to};
@@ -567,11 +597,11 @@ void Sema::checkArgs(std::vector<ExprPtr>& args, FuncDecl& fn, SourceLoc loc) {
 void Sema::checkExpr(ExprPtr& e) {
     switch (e->kind) {
     case ExprKind::IntLit: {
+        // A literal is an i32 if it fits, else i64, else u64; it then adapts to the type it's used with.
         auto& lit = static_cast<IntLitExpr&>(*e);
-        if (lit.value < std::numeric_limits<int32_t>::min() || lit.value > std::numeric_limits<int32_t>::max()) {
-            diag_.error(lit.loc, "integer literal " + std::to_string(lit.value) + " does not fit in i32");
-        }
-        lit.type = Type::i32();
+        if (lit.isU64Bits) lit.type = Type::u64();
+        else if (constFits(lit.value, nullptr, Type::i32())) lit.type = Type::i32();
+        else lit.type = Type::i64();
         break;
     }
     case ExprKind::FloatLit:
@@ -661,7 +691,7 @@ void Sema::checkExpr(ExprPtr& e) {
         if (!lok || !rok) break;
 
         // A literal adapts to the other side's type (so "myByte + 1" stays u8);
-        // otherwise both sides widen to the larger type (u8 < i32 < f64).
+        // otherwise both sides widen to the smallest type that holds both (see commonType).
         const Type* common;
         if (isLiteral(*b.rhs) && !isLiteral(*b.lhs) &&
             !(b.lhs->type->isInteger() && b.rhs->kind == ExprKind::FloatLit))
@@ -670,7 +700,13 @@ void Sema::checkExpr(ExprPtr& e) {
                  !(b.rhs->type->isInteger() && b.lhs->kind == ExprKind::FloatLit))
             common = b.rhs->type;
         else
-            common = b.lhs->type->rank >= b.rhs->type->rank ? b.lhs->type : b.rhs->type;
+            common = commonType(b.lhs->type, b.rhs->type);
+        if (!common) {
+            diag_.error(b.loc, std::string("operator '") + opSpelling(b.op) + "' can't mix " + b.lhs->type->name +
+                                   " and " + b.rhs->type->name + " (no type holds every value of both); cast one side, e.g. (" +
+                                   b.lhs->type->name + ")");
+            break;
+        }
 
         std::string ctx = std::string("operator '") + opSpelling(b.op) + "'";
         if (!coerce(b.lhs, common, ctx) || !coerce(b.rhs, common, ctx)) break;
@@ -906,8 +942,16 @@ void Sema::checkLambda(LambdaExpr& l, const Type* fnType) {
 // ----------------------------------------------------------- constant folding
 
 static void wrapTo(ConstValue& v, const Type* t) {
-    if (t->kind == TypeKind::U8) v.i = static_cast<uint8_t>(v.i);
-    else if (t->kind == TypeKind::I32) v.i = static_cast<int32_t>(static_cast<uint32_t>(v.i));
+    switch (t->kind) {
+    case TypeKind::I8: v.i = static_cast<int8_t>(static_cast<uint8_t>(v.i)); break;
+    case TypeKind::U8: v.i = static_cast<uint8_t>(v.i); break;
+    case TypeKind::I16: v.i = static_cast<int16_t>(static_cast<uint16_t>(v.i)); break;
+    case TypeKind::U16: v.i = static_cast<uint16_t>(v.i); break;
+    case TypeKind::I32: v.i = static_cast<int32_t>(static_cast<uint32_t>(v.i)); break;
+    case TypeKind::U32: v.i = static_cast<uint32_t>(v.i); break;
+    case TypeKind::F32: v.f = static_cast<double>(static_cast<float>(v.f)); break;
+    default: break; // i64 and u64 are held as their 64-bit pattern
+    }
 }
 
 bool evalConstant(const Expr& e, ConstValue& out, Diagnostics* diag) {
@@ -933,15 +977,22 @@ bool evalConstant(const Expr& e, ConstValue& out, Diagnostics* diag) {
         if (!evalConstant(*c.operand, v, diag)) return false;
         const Type* t = c.type;
         if (t->isFloat()) {
-            out = {true, 0, v.isFloat ? v.f : static_cast<double>(v.i)};
+            bool fromU64 = c.operand->type && c.operand->type->kind == TypeKind::U64;
+            double d = v.isFloat ? v.f
+                       : fromU64 ? static_cast<double>(static_cast<uint64_t>(v.i))
+                                 : static_cast<double>(v.i);
+            out = {true, 0, d};
+            wrapTo(out, t);
         } else if (v.isFloat) {
-            double lo = t->kind == TypeKind::U8 ? 0.0 : -2147483648.0;
-            double hi = t->kind == TypeKind::U8 ? 255.0 : 2147483647.0;
-            if (std::isnan(v.f) || std::trunc(v.f) < lo || std::trunc(v.f) > hi) {
+            double lo = static_cast<double>(intMin(t));
+            double hi = static_cast<double>(intMax(t)); // rounds up to 2^n for 64-bit types, so compare with >=
+            double tv = std::trunc(v.f);
+            if (std::isnan(v.f) || tv < lo || tv >= hi + (t->bits < 64 ? 1.0 : 0.0)) {
                 if (diag) diag->error(e.loc, "constant " + std::to_string(v.f) + " is out of range for " + t->name);
                 return false;
             }
-            out = {false, static_cast<int64_t>(v.f), 0.0};
+            out = {false, t->kind == TypeKind::U64 ? static_cast<int64_t>(static_cast<uint64_t>(tv))
+                                                   : static_cast<int64_t>(tv), 0.0};
         } else {
             out = v;
             wrapTo(out, t);
@@ -962,6 +1013,7 @@ bool evalConstant(const Expr& e, ConstValue& out, Diagnostics* diag) {
             case Tok::Percent: out.f = std::fmod(l.f, r.f); break;
             default: return false;
             }
+            wrapTo(out, e.type);
             return true;
         }
         out.isFloat = false;
@@ -975,8 +1027,13 @@ bool evalConstant(const Expr& e, ConstValue& out, Diagnostics* diag) {
         case Tok::Plus: out.i = static_cast<int64_t>(lu + ru); break;
         case Tok::Minus: out.i = static_cast<int64_t>(lu - ru); break;
         case Tok::Star: out.i = static_cast<int64_t>(lu * ru); break;
-        case Tok::Slash: out.i = isUnsigned ? static_cast<int64_t>(lu / ru) : l.i / r.i; break;
-        case Tok::Percent: out.i = isUnsigned ? static_cast<int64_t>(lu % ru) : l.i % r.i; break;
+        case Tok::Slash: // INT64_MIN / -1 wraps like the hardware result instead of being undefined here
+            out.i = isUnsigned ? static_cast<int64_t>(lu / ru)
+                    : r.i == -1 ? static_cast<int64_t>(0ull - lu) : l.i / r.i;
+            break;
+        case Tok::Percent:
+            out.i = isUnsigned ? static_cast<int64_t>(lu % ru) : r.i == -1 ? 0 : l.i % r.i;
+            break;
         case Tok::Pipe: out.i = l.i | r.i; break;
         case Tok::Amp: out.i = l.i & r.i; break;
         case Tok::Caret: out.i = l.i ^ r.i; break;

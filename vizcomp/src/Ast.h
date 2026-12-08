@@ -47,7 +47,8 @@ struct Expr {
 using ExprPtr = std::unique_ptr<Expr>;
 
 struct IntLitExpr : Expr {
-    int64_t value;
+    int64_t value;          // a literal above INT64_MAX holds its u64 bit pattern, with isU64Bits set
+    bool isU64Bits = false;
     IntLitExpr(SourceLoc l, int64_t v) : Expr(ExprKind::IntLit, l), value(v) {}
 };
 
@@ -163,6 +164,7 @@ struct AssignStmt : Stmt {
     ExprPtr target;
     ExprPtr value;
     bool isBind = false;
+    std::string compound; // "+=" etc. when written as a compound assignment (value is then "target op rhs")
     AssignStmt(SourceLoc l, ExprPtr t, ExprPtr v)
         : Stmt(StmtKind::Assign, l), target(std::move(t)), value(std::move(v)) {}
 };

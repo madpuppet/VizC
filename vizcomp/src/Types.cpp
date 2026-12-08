@@ -5,27 +5,57 @@
 namespace viz {
 
 const Type* Type::voidTy() {
-    static const Type t{TypeKind::Void, "void", "void", 0, 1, false, 0};
+    static const Type t{TypeKind::Void, "void", "void", 0, 1, false};
     return &t;
 }
-const Type* Type::u8() {
-    static const Type t{TypeKind::U8, "u8", "i8", 8, 1, false, 1};
-    return &t;
-}
-const Type* Type::i32() {
-    static const Type t{TypeKind::I32, "i32", "i32", 32, 4, true, 2};
-    return &t;
-}
-const Type* Type::f64() {
-    static const Type t{TypeKind::F64, "f64", "double", 64, 8, true, 3};
-    return &t;
+#define VIZ_NUMERIC(fn, kind, name, llvm, bits, align, isSigned)       \
+    const Type* Type::fn() {                                           \
+        static const Type t{TypeKind::kind, name, llvm, bits, align, isSigned}; \
+        return &t;                                                     \
+    }
+VIZ_NUMERIC(i8, I8, "i8", "i8", 8, 1, true)
+VIZ_NUMERIC(u8, U8, "u8", "i8", 8, 1, false)
+VIZ_NUMERIC(i16, I16, "i16", "i16", 16, 2, true)
+VIZ_NUMERIC(u16, U16, "u16", "i16", 16, 2, false)
+VIZ_NUMERIC(i32, I32, "i32", "i32", 32, 4, true)
+VIZ_NUMERIC(u32, U32, "u32", "i32", 32, 4, false)
+VIZ_NUMERIC(i64, I64, "i64", "i64", 64, 8, true)
+VIZ_NUMERIC(u64, U64, "u64", "i64", 64, 8, false)
+VIZ_NUMERIC(f32, F32, "f32", "float", 32, 4, true)
+VIZ_NUMERIC(f64, F64, "f64", "double", 64, 8, true)
+#undef VIZ_NUMERIC
+
+static const Type* const kNumeric[] = {Type::i8(),  Type::u8(),  Type::i16(), Type::u16(), Type::i32(),
+                                       Type::u32(), Type::i64(), Type::u64(), Type::f32(), Type::f64()};
+
+const Type* Type::numeric(const std::string& name) {
+    for (const Type* t : kNumeric)
+        if (t->name == name) return t;
+    return nullptr;
 }
 
 bool isWidening(const Type* from, const Type* to) {
     if (from == to) return true;
     if (!from->isNumeric() || !to->isNumeric()) return false;
-    // u8 -> i32, u8 -> f64 and i32 -> f64 are all exact.
-    return from->rank < to->rank;
+    if (from->isFloat()) return to->isFloat() && to->bits > from->bits; // f32 -> f64
+    if (to->isFloat()) return from->bits <= (to->bits == 32 ? 16u : 32u); // fits the mantissa (24 / 53 bits)
+    if (from->isSigned) return to->isSigned && to->bits > from->bits;
+    return to->bits > from->bits; // unsigned -> larger unsigned or larger signed
+}
+
+const Type* commonType(const Type* a, const Type* b) {
+    if (isWidening(b, a)) return a;
+    if (isWidening(a, b)) return b;
+    // Smallest type both widen to, e.g. i8 + u8 -> i16, i32 + u32 -> i64, i32 + f32 -> f64.
+    for (const Type* t : kNumeric)
+        if (isWidening(a, t) && isWidening(b, t)) return t;
+    return nullptr;
+}
+
+int64_t intMin(const Type* t) { return t->isSigned ? -(int64_t)((t->bits == 64) ? (1ull << 63) - 1 : (1ull << (t->bits - 1)) - 1) - 1 : 0; }
+uint64_t intMax(const Type* t) {
+    if (t->isSigned) return (1ull << (t->bits - 1)) - 1;
+    return t->bits == 64 ? ~0ull : (1ull << t->bits) - 1;
 }
 
 unsigned typeAlign(const Type* t) {

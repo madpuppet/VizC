@@ -1,0 +1,2 @@
+// expect: cannot implicitly convert i32 to u8 in '+='
+i32 f() { u8 b = 1; i32 n = 2; b += n; return 0; };

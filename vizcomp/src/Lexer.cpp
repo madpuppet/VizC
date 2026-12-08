@@ -13,9 +13,7 @@ const char* tokName(Tok t) {
     case Tok::Ident: return "identifier";
     case Tok::IntLit: return "integer literal";
     case Tok::FloatLit: return "floating literal";
-    case Tok::KwU8: return "'u8'";
-    case Tok::KwI32: return "'i32'";
-    case Tok::KwF64: return "'f64'";
+    case Tok::KwNumeric: return "a numeric type";
     case Tok::KwVoid: return "'void'";
     case Tok::KwStruct: return "'struct'";
     case Tok::KwReturn: return "'return'";
@@ -33,6 +31,10 @@ const char* tokName(Tok t) {
     case Tok::Dot: return "'.'";
     case Tok::Assign: return "'='";
     case Tok::Bind: return "':='";
+    case Tok::PlusAssign: return "'+='";
+    case Tok::MinusAssign: return "'-='";
+    case Tok::StarAssign: return "'*='";
+    case Tok::SlashAssign: return "'/='";
     case Tok::Plus: return "'+'";
     case Tok::Minus: return "'-'";
     case Tok::Star: return "'*'";
@@ -130,10 +132,22 @@ Token Lexer::next() {
             t.kind = Tok::Error;
         }
         break;
-    case '+': t.kind = Tok::Plus; break;
-    case '-': t.kind = Tok::Minus; break;
-    case '*': t.kind = Tok::Star; break;
-    case '/': t.kind = Tok::Slash; break;
+    case '+':
+    case '-':
+    case '*':
+    case '/': {
+        static const Tok plain[] = {Tok::Plus, Tok::Minus, Tok::Star, Tok::Slash};
+        static const Tok compound[] = {Tok::PlusAssign, Tok::MinusAssign, Tok::StarAssign, Tok::SlashAssign};
+        int i = c == '+' ? 0 : c == '-' ? 1 : c == '*' ? 2 : 3;
+        if (peek() == '=') { // += -= *= /=
+            advance();
+            t.kind = compound[i];
+            t.text += "=";
+        } else {
+            t.kind = plain[i];
+        }
+        break;
+    }
     case '%': t.kind = Tok::Percent; break;
     case '|': t.kind = Tok::Pipe; break;
     case '&': t.kind = Tok::Amp; break;
@@ -216,7 +230,9 @@ Token Lexer::lexNumber() {
 
 Token Lexer::lexIdentOrKeyword() {
     static const std::unordered_map<std::string, Tok> keywords = {
-        {"u8", Tok::KwU8},         {"i32", Tok::KwI32},       {"f64", Tok::KwF64},
+        {"i8", Tok::KwNumeric},    {"u8", Tok::KwNumeric},    {"i16", Tok::KwNumeric},   {"u16", Tok::KwNumeric},
+        {"i32", Tok::KwNumeric},   {"u32", Tok::KwNumeric},   {"i64", Tok::KwNumeric},   {"u64", Tok::KwNumeric},
+        {"f32", Tok::KwNumeric},   {"f64", Tok::KwNumeric},
         {"void", Tok::KwVoid},     {"struct", Tok::KwStruct}, {"return", Tok::KwReturn},
         {"extern", Tok::KwExtern}, {"this", Tok::KwThis},     {"function", Tok::KwFunction},
     };

@@ -10,7 +10,10 @@
  * #includes; the few Win32 functions it needs are declared below.
  */
 
+typedef signed char i8;
 typedef unsigned char u8;
+typedef short i16;
+typedef unsigned short u16;
 typedef int i32;
 typedef unsigned int u32;
 typedef long long i64;
@@ -125,12 +128,19 @@ static void print_u64(u64 v, int negative) {
     rt_write(buf + i, sizeof buf - i);
 }
 
-void printI32(i32 v) {
-    if (v < 0) print_u64((u64)0 - (u64)(i64)v, 1);
+static void print_i64(i64 v) {
+    if (v < 0) print_u64((u64)0 - (u64)v, 1);
     else print_u64((u64)v, 0);
 }
 
+void printI8(i8 v) { print_i64(v); }
 void printU8(u8 v) { print_u64(v, 0); }
+void printI16(i16 v) { print_i64(v); }
+void printU16(u16 v) { print_u64(v, 0); }
+void printI32(i32 v) { print_i64(v); }
+void printU32(u32 v) { print_u64(v, 0); }
+void printI64(i64 v) { print_i64(v); }
+void printU64(u64 v) { print_u64(v, 0); }
 
 /* Prints up to 6 decimal places with trailing zeros removed, e.g. 3.5, 10239.0, -0.125.
    Very large or very small magnitudes use scientific notation, e.g. 1.5e+20. */
@@ -173,6 +183,9 @@ void printF64(double v) {
         print_u64((u64)(exp10 < 0 ? -exp10 : exp10), 0);
     }
 }
+
+/* An f32 prints like the f64 it widens to, e.g. 0.1 prints as 0.1 (rounded to 6 places). */
+void printF32(float v) { printF64((double)v); }
 
 void exitProcess(i32 code) { ExitProcess((u32)code); }
 

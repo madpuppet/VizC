@@ -37,6 +37,17 @@ static std::string defaultValue(const Type* t) {
     return sd->fields.empty() ? "{}" : s + " }";
 }
 
+// i8/i16 values are extended to 32 bits at calls, as the C ABI expects (needed on non-Windows targets).
+static std::string ext(const Type* t) {
+    if (!t->isInteger() || t->bits >= 32) return "";
+    return t->isSigned ? " signext" : " zeroext";
+}
+
+static std::string retExt(const Type* t) {
+    std::string e = ext(t);
+    return e.empty() ? e : e.substr(1) + " "; // return attributes go before the type
+}
+
 std::string IrGen::tmp() { return "%.t" + std::to_string(++tmpCounter_); }
 
 std::string IrGen::alignSuffix(const Type* t) const {
@@ -132,7 +143,7 @@ void IrGen::emitGlobal(const GlobalVarDecl& g) {
 }
 
 std::string IrGen::signature(const FuncDecl& fn, bool withNames) {
-    std::string s = fn.ret.type->llvmName + " " + fn.irName + "(";
+    std::string s = retExt(fn.ret.type) + fn.ret.type->llvmName + " " + fn.irName + "(";
     bool first = true;
     if (fn.owner || fn.isLambda) {
         const char* self = fn.isLambda ? "ptr noundef %env" : "ptr noundef %this";
@@ -142,7 +153,8 @@ std::string IrGen::signature(const FuncDecl& fn, bool withNames) {
     for (auto& p : fn.params) {
         if (!first) s += ", ";
         first = false;
-        s += (p.type.isRef ? std::string("ptr") : p.type.type->llvmName) + " noundef"; // references pass an address
+        s += p.type.isRef ? std::string("ptr noundef") // references pass an address
+                          : p.type.type->llvmName + ext(p.type.type) + " noundef";
         if (withNames) s += " " + p.sym.irName + ".in";
     }
     return s + ")";
@@ -290,9 +302,11 @@ std::string IrGen::emitAddr(const Expr& e) {
 std::string IrGen::emitCast(const std::string& v, const Type* from, const Type* to) {
     if (from == to) return v;
     const char* op = nullptr;
+    if (from->isInteger() && to->isInteger() && from->bits == to->bits) return v; // i32 <-> u32: same bits
     if (from->isInteger() && to->isInteger()) op = from->bits < to->bits ? (from->isSigned ? "sext" : "zext") : "trunc";
     else if (from->isInteger() && to->isFloat()) op = from->isSigned ? "sitofp" : "uitofp";
     else if (from->isFloat() && to->isInteger()) op = to->isSigned ? "fptosi" : "fptoui";
+    else if (from->isFloat() && to->isFloat()) op = from->bits < to->bits ? "fpext" : "fptrunc";
     if (!op) return v;
     std::string t = tmp();
     body_ << "  " << t << " = " << op << " " << from->llvmName << " " << v << " to " << to->llvmName << "\n";
@@ -305,7 +319,7 @@ std::string IrGen::emitCall(const FuncDecl& fn, const std::string* thisPtr, cons
         bool byRef = i < fn.params.size() && fn.params[i].type.isRef;
         vals.push_back(byRef ? emitAddr(*args[i]) : emitExpr(*args[i]));
     }
-    std::string call = "call " + fn.ret.type->llvmName + " " + fn.irName + "(";
+    std::string call = "call " + retExt(fn.ret.type) + fn.ret.type->llvmName + " " + fn.irName + "(";
     bool first = true;
     if (thisPtr) {
         call += "ptr noundef " + *thisPtr;
@@ -315,7 +329,7 @@ std::string IrGen::emitCall(const FuncDecl& fn, const std::string* thisPtr, cons
         if (!first) call += ", ";
         first = false;
         bool byRef = i < fn.params.size() && fn.params[i].type.isRef;
-        call += (byRef ? std::string("ptr") : args[i]->type->llvmName) + " noundef " + vals[i];
+        call += (byRef ? std::string("ptr") : args[i]->type->llvmName + ext(args[i]->type)) + " noundef " + vals[i];
     }
     call += ")";
     if (fn.ret.type->isVoid()) {
@@ -345,7 +359,7 @@ std::string IrGen::emitExpr(const Expr& e) {
         auto& u = static_cast<const UnaryExpr&>(e);
         std::string v = emitExpr(*u.operand);
         std::string t = tmp();
-        if (e.type->isFloat()) body_ << "  " << t << " = fneg double " << v << "\n";
+        if (e.type->isFloat()) body_ << "  " << t << " = fneg " << e.type->llvmName << " " << v << "\n";
         else body_ << "  " << t << " = sub " << e.type->llvmName << " 0, " << v << "\n";
         return t;
     }
@@ -376,8 +390,13 @@ std::string IrGen::emitExpr(const Expr& e) {
     case ExprKind::Cast: {
         auto& c = static_cast<const CastExpr&>(e);
         // A literal operand can be converted at compile time.
-        if (c.operand->kind == ExprKind::IntLit && c.type->isFloat())
-            return llvmDouble(static_cast<double>(static_cast<const IntLitExpr&>(*c.operand).value));
+        if (c.operand->kind == ExprKind::IntLit && c.type->isFloat()) {
+            auto& lit = static_cast<const IntLitExpr&>(*c.operand);
+            double d = lit.type->kind == TypeKind::U64 ? static_cast<double>(static_cast<uint64_t>(lit.value))
+                                                       : static_cast<double>(lit.value);
+            if (c.type->kind == TypeKind::F32) d = static_cast<double>(static_cast<float>(d));
+            return llvmDouble(d);
+        }
         std::string v = emitExpr(*c.operand);
         return emitCast(v, c.operand->type, c.type);
     }
@@ -456,9 +475,10 @@ std::string IrGen::emitFnCall(const MethodCallExpr& c) {
     std::string actionPtr = bytePtr(fnv, 24);
     std::string action = tmp();
     body_ << "  " << action << " = load ptr, ptr " << actionPtr << ", align 8\n";
-    std::string call = "call " + sig.ret.type->llvmName + " " + action + "(ptr noundef " + env;
+    std::string call = "call " + retExt(sig.ret.type) + sig.ret.type->llvmName + " " + action + "(ptr noundef " + env;
     for (size_t i = 0; i < c.args.size(); ++i)
-        call += std::string(", ") + (sig.params[i].type.isRef ? "ptr" : c.args[i]->type->llvmName) + " noundef " + vals[i];
+        call += std::string(", ") + (sig.params[i].type.isRef ? "ptr" : c.args[i]->type->llvmName + ext(c.args[i]->type)) +
+                " noundef " + vals[i];
     call += ")";
     if (sig.ret.type->isVoid()) {
         body_ << "  " << call << "\n";

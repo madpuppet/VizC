@@ -1,0 +1,2 @@
+// expect: integer literal 18446744073709551615 does not fit in i64
+i32 f() { i64 x = 0xFFFFFFFFFFFFFFFF; return 0; };

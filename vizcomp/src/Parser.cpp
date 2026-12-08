@@ -4,7 +4,7 @@
 namespace viz {
 
 static bool isBuiltinTypeTok(Tok k) {
-    return k == Tok::KwU8 || k == Tok::KwI32 || k == Tok::KwF64 || k == Tok::KwVoid;
+    return k == Tok::KwNumeric || k == Tok::KwVoid;
 }
 
 const Token& Parser::peek(size_t ahead) const {
@@ -81,9 +81,7 @@ TypeRef Parser::parseType() {
     t.loc = tok.loc;
     t.name = tok.text;
     switch (tok.kind) {
-    case Tok::KwU8: t.type = Type::u8(); break;
-    case Tok::KwI32: t.type = Type::i32(); break;
-    case Tok::KwF64: t.type = Type::f64(); break;
+    case Tok::KwNumeric: t.type = Type::numeric(tok.text); break;
     case Tok::KwVoid: t.type = Type::voidTy(); break;
     case Tok::Ident: break; // struct name, resolved by Sema
     default: fail(tok.loc, "expected a type, found '" + tok.text + "'");
@@ -285,6 +283,25 @@ StmtPtr Parser::parseStmt() {
     }
 
     ExprPtr e = parseExpr();
+    // "x += v" is "x = x + v", with x evaluated as an lvalue each time (it has no side effects).
+    if (check(Tok::PlusAssign) || check(Tok::MinusAssign) || check(Tok::StarAssign) || check(Tok::SlashAssign)) {
+        const Token& op = advance();
+        static const std::pair<Tok, Tok> ops[] = {{Tok::PlusAssign, Tok::Plus}, {Tok::MinusAssign, Tok::Minus},
+                                                  {Tok::StarAssign, Tok::Star}, {Tok::SlashAssign, Tok::Slash}};
+        Tok binOp = Tok::Plus;
+        for (auto& [compound, plain] : ops)
+            if (op.kind == compound) binOp = plain;
+        SourceLoc loc = op.loc;
+        std::string spelling = op.text;
+        ExprPtr copy = cloneLValue(*e);
+        if (!copy) fail(loc, "left side of '" + spelling + "' must be a variable or field");
+        ExprPtr rhs = parseExpr();
+        expect(Tok::Semi, "after assignment");
+        auto value = std::make_unique<BinaryExpr>(loc, binOp, std::move(copy), std::move(rhs));
+        auto a = std::make_unique<AssignStmt>(loc, std::move(e), std::move(value));
+        a->compound = spelling;
+        return a;
+    }
     if (check(Tok::Assign) || check(Tok::Bind)) {
         const Token& op = advance();
         bool isBind = op.kind == Tok::Bind;
@@ -298,6 +315,21 @@ StmtPtr Parser::parseStmt() {
     expect(Tok::Semi, "after expression");
     SourceLoc loc = e->loc;
     return std::make_unique<ExprStmt>(loc, std::move(e));
+}
+
+// A fresh copy of a variable, 'this' or field access, for compound assignment.
+ExprPtr Parser::cloneLValue(const Expr& e) {
+    switch (e.kind) {
+    case ExprKind::VarRef: return std::make_unique<VarRefExpr>(e.loc, static_cast<const VarRefExpr&>(e).name);
+    case ExprKind::This: return std::make_unique<ThisExpr>(e.loc);
+    case ExprKind::Member: {
+        auto& m = static_cast<const MemberExpr&>(e);
+        ExprPtr obj = cloneLValue(*m.object);
+        if (!obj) return nullptr;
+        return std::make_unique<MemberExpr>(m.loc, std::move(obj), m.member);
+    }
+    default: return nullptr;
+    }
 }
 
 // Precedence, lowest first (matches C):  |   ^   &   + -   * / %   unary   postfix
@@ -421,9 +453,9 @@ ExprPtr Parser::parsePrimary() {
     switch (t.kind) {
     case Tok::IntLit: {
         advance();
-        if (t.intValue > static_cast<uint64_t>(std::numeric_limits<int64_t>::max()))
-            fail(t.loc, "integer literal '" + t.text + "' is too large");
-        return std::make_unique<IntLitExpr>(t.loc, static_cast<int64_t>(t.intValue));
+        auto lit = std::make_unique<IntLitExpr>(t.loc, static_cast<int64_t>(t.intValue));
+        lit->isU64Bits = t.intValue > static_cast<uint64_t>(std::numeric_limits<int64_t>::max()); // only fits u64
+        return lit;
     }
     case Tok::FloatLit:
         advance();

@@ -1,0 +1,2 @@
+// expect: integer literal 128 does not fit in i8 (range -128 to 127)
+i8 g = 128;

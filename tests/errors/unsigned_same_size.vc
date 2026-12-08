@@ -1,0 +1,2 @@
+// expect: cannot implicitly convert u32 to i32 in initialiser of 's'
+i32 f() { u32 u = 1; i32 s = u; return s; };

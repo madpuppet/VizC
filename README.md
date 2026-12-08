@@ -80,8 +80,8 @@ These are available in every VIZC program without an `extern` declaration:
 
 | Function | Does |
 | --- | --- |
-| `printI32(i32)`, `printU8(u8)` | Print an integer in decimal |
-| `printF64(f64)` | Print a float, up to 6 decimal places (`10239.0`, `0.333333`, `1.5e+20`) |
+| `printI8`, `printU8`, `printI16`, `printU16`, `printI32`, `printU32`, `printI64`, `printU64` | Print an integer of that type in decimal |
+| `printF32(f32)`, `printF64(f64)` | Print a float, up to 6 decimal places (`10239.0`, `0.333333`, `1.5e+20`) |
 | `printChar(i32)` | Print one character code |
 | `printNewline()` | Print `\n` |
 | `exitProcess(i32)` | Exit immediately with a code |
@@ -90,9 +90,11 @@ These are available in every VIZC program without an `extern` declaration:
 ## The language so far
 
 ```c
-// Built-in types
+// Built-in types: i8 u8 i16 u16 i32 u32 i64 u64 f32 f64
 u8  myByte  = 10;          // unsigned 8-bit
 i32 myInt   = 2031;        // signed 32-bit
+u64 myBig   = 0xFFFFFFFFFFFFFFFF;
+f32 mySmall = 1.5;         // IEEE single
 f64 myFloat = 10239.0;     // IEEE double
 
 // Structs with fields, default values and methods
@@ -139,10 +141,26 @@ i32 useIt()
 
 * **Semicolons:** every statement and declaration ends with `;`, including structs, methods and
   functions (`};`). Blocks inside a function body (`{ ... }`) don't need one.
+* **Types:** `i8 u8 i16 u16 i32 u32 i64 u64` (signed and unsigned integers) and `f32 f64` (IEEE floats).
+  Integer arithmetic wraps in the type's own width. `/` and `%` are signed or unsigned to match the type.
 * **Operators:** `+ - * / %` and, for integers, `|` `&` `^`. Precedence follows C (`|` lowest, then `^`, `&`, `+ -`, `* / %`).
-* **Conversions:** widening is implicit (`u8 → i32 → f64`). Narrowing needs a cast: `(u8)x`.
-  Integer literals adapt to the type they're used with and are range-checked, so `u8 b = 256;` is an error
-  and `myByte + 1` stays `u8` (and wraps).
+  Compound assignment `+= -= *= /=` works on variables, fields and references: `x += v` is `x = x + v`, and
+  the result must convert back to `x`'s type without loss (so `u8 b; b += myInt;` needs a cast).
+* **Conversions:** only conversions that keep every value are implicit:
+  * an integer to a larger integer of the same signedness (`i8 → i16 → i32 → i64`, `u8 → u16 → u32 → u64`);
+  * an unsigned integer to a larger signed one (`u8 → i16`, `u16 → i32`, `u32 → i64`), never signed to unsigned
+    and never between same-size types (`i32 ↔ u32` needs a cast);
+  * an integer to a float that holds it exactly: up to 16 bits to `f32`, up to 32 bits to `f64`
+    (`i32 → f32` and `i64 → f64` need a cast);
+  * `f32 → f64`.
+
+  Everything else needs a cast, e.g. `(u8)x`, `(f32)d`, `(i32)u`. When the two sides of an operator differ,
+  both convert to the smallest type that holds every value of both: `i8 + u8` is `i16`, `i32 + u32` is `i64`,
+  `f32 + i32` is `f64`. `i64 + u64` has no such type, so one side needs a cast.
+* **Literals:** an integer literal is `i32` if it fits, else `i64`, else `u64`, and adapts to the type it's used
+  with if its value fits, so `u8 b = 256;` is an error and `myByte + 1` stays `u8`. Constant expressions may
+  narrow the same way (`u8 m = 0xF0 | 0x0F;`). Float literals and constant float expressions adapt to `f32`,
+  rounded to the nearest `f32` value.
 * **Variables:** globals must be initialised with constant expressions. Globals and locals without an
   initialiser start at zero, or for a struct, at its fields' default values.
 * **Structs:** inside a method, a bare field or method name refers to the current object;
