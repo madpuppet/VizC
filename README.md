@@ -63,6 +63,10 @@ Errors are printed as `file(line,col): error: message`, so Visual Studio's Error
 * The module that defines `i32 main()` also gets the exe's entry point, `mainCRTStartup`, which calls
   `main` and passes its result to `ExitProcess`.
 * clang links with `-nostdlib /NODEFAULTLIB`, so `kernel32.lib` is the only default library.
+* Unused code is stripped. Every function and global is compiled into its own section
+  (`-ffunction-sections -fdata-sections`) and the linker drops whatever nothing refers to (`/OPT:REF`)
+  and folds identical functions (`/OPT:ICF`). That applies to the runtime and to your own functions, so an
+  empty `main` links none of the runtime and is about 2 KB.
 * `runtime\vizrt.c` provides output through `WriteFile` and the helpers LLVM-generated code expects:
   `memcpy`, `memmove`, `memset`, `memcmp`, `__chkstk` and `_fltused`. It also manages function values:
   `vizc_fn_alloc`, `vizc_fn_release`, `vizc_fn_copy`, `vizc_fn_assign` (heap blocks come from

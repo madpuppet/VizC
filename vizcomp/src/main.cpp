@@ -350,7 +350,9 @@ int main(int argc, char** argv) {
     std::vector<std::string> objects;
     auto compile = [&](const fs::path& src, const std::string& objName, bool isRuntime) {
         fs::path obj = tempDir / objName;
-        std::vector<std::string> cmd = {clang, optLevel, "-target", kTriple, "-Wno-override-module"};
+        // Each function and global gets its own section, so the linker can drop the ones nothing uses.
+        std::vector<std::string> cmd = {clang, optLevel, "-target", kTriple, "-Wno-override-module",
+                                        "-ffunction-sections", "-fdata-sections"};
         if (isRuntime) cmd.push_back("-ffreestanding");
         cmd.insert(cmd.end(), {"-c", src.string(), "-o", obj.string()});
         objects.push_back(obj.string());
@@ -366,8 +368,10 @@ int main(int argc, char** argv) {
 
     // Link. No C runtime: vizcomp's mainCRTStartup is the entry point, the runtime supplies the
     // helpers LLVM code needs (memcpy, __chkstk, ...), and kernel32 is the only default library.
+    // /OPT:REF drops functions and data nothing refers to (unused runtime and program functions alike),
+    // and /OPT:ICF folds identical ones together.
     std::vector<std::string> cmd = {clang, "-target", kTriple, "-nostdlib", "-Xlinker", "/NODEFAULTLIB",
-                                    "-Xlinker", "/SUBSYSTEM:CONSOLE"};
+                                    "-Xlinker", "/SUBSYSTEM:CONSOLE", "-Xlinker", "/OPT:REF", "-Xlinker", "/OPT:ICF"};
 #if !defined(_WIN32)
     cmd.push_back("-fuse-ld=lld");
 #endif

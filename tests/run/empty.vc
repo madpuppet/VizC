@@ -1,0 +1,6 @@
+// The smallest program. The linker strips every runtime function it doesn't use (see run_tests.ps1).
+
+i32 main()
+{
+    return 0;
+};
