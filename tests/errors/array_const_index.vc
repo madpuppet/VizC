@@ -1,0 +1,2 @@
+// expect: index 3 is out of range for array<i32,3> (0 to 2)
+i32 f() { array<i32,3> a = { 1, 2, 3 }; return a[3]; };

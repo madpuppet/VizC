@@ -1,0 +1,2 @@
+// expect: an array index must be an integer, not f64
+i32 f() { array<i32,3> a = { 1, 2, 3 }; return a[1.0]; };

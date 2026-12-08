@@ -1,6 +1,9 @@
 #include "Types.h"
 #include "Ast.h"
 #include <algorithm>
+#include <map>
+#include <memory>
+#include <tuple>
 
 namespace viz {
 
@@ -28,6 +31,27 @@ VIZ_NUMERIC(f64, F64, "f64", "double", 64, 8, true)
 const Type* Type::boolean() {
     static const Type t{TypeKind::Bool, "bool", "i1", 1, 1, false};
     return &t;
+}
+
+const Type* Type::array(const Type* elem, uint64_t count, bool dynamic) {
+    static std::map<std::tuple<const Type*, uint64_t, bool>, std::unique_ptr<Type>> interned;
+    auto& slot = interned[{elem, dynamic ? 0 : count, dynamic}];
+    if (!slot) {
+        slot = std::make_unique<Type>();
+        slot->elem = elem;
+        if (dynamic) {
+            slot->kind = TypeKind::DynArray;
+            slot->name = "array<" + elem->name + ">";
+            slot->llvmName = "%vizc.arr";
+            slot->align = 8;
+        } else {
+            slot->kind = TypeKind::Array;
+            slot->count = count;
+            slot->name = "array<" + elem->name + "," + std::to_string(count) + ">";
+            slot->llvmName = "[" + std::to_string(count) + " x " + elem->llvmName + "]";
+        }
+    }
+    return slot.get();
 }
 
 const Type* Type::string() {
@@ -77,6 +101,8 @@ unsigned typeAlign(const Type* t) {
     }
     case TypeKind::Function: return 8;
     case TypeKind::String: return 8;
+    case TypeKind::DynArray: return 8;
+    case TypeKind::Array: return typeAlign(t->elem);
     default: return t->align ? t->align : 1;
     }
 }
@@ -95,6 +121,8 @@ unsigned typeSize(const Type* t) {
     }
     case TypeKind::Function: return 32;
     case TypeKind::String: return 16;
+    case TypeKind::DynArray: return 16;
+    case TypeKind::Array: return static_cast<unsigned>(t->count * typeSize(t->elem));
     case TypeKind::Bool: return 1;
     default: return t->bits / 8;
     }

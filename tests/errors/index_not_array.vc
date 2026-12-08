@@ -1,0 +1,2 @@
+// expect: '[...]' needs an array, not i32
+i32 f() { i32 n = 1; return n[0]; };

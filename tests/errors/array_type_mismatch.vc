@@ -1,0 +1,2 @@
+// expect: cannot convert array<i32,3> to array<i32,2>
+i32 f() { array<i32,3> a = { 1, 2, 3 }; array<i32,2> b = a; return 0; };

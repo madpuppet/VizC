@@ -1,0 +1,2 @@
+// expect: cannot implicitly convert f64 to i32 in element 1 of 'a'
+i32 f() { f64 d = 1.0; array<i32,2> a = { 1, d }; return 0; };

@@ -1,0 +1,2 @@
+// expect: arrays of string aren't supported yet
+i32 f() { array<string,2> a; return 0; };

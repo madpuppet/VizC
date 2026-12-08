@@ -4,7 +4,7 @@
 namespace viz {
 
 static bool isBuiltinTypeTok(Tok k) {
-    return k == Tok::KwNumeric || k == Tok::KwVoid || k == Tok::KwString || k == Tok::KwBool;
+    return k == Tok::KwNumeric || k == Tok::KwVoid || k == Tok::KwString || k == Tok::KwBool || k == Tok::KwArray;
 }
 
 const Token& Parser::peek(size_t ahead) const {
@@ -86,6 +86,25 @@ TypeRef Parser::parseType() {
     case Tok::KwBool: t.type = Type::boolean(); break;
     case Tok::KwVoid: t.type = Type::voidTy(); break;
     case Tok::Ident: break; // struct name, resolved by Sema
+    case Tok::KwArray: {    // array<T,N> or array<T>; the element type is resolved by Sema
+        advance();
+        expect(Tok::Less, "after 'array', as in array<i32,4> or array<i32>");
+        t.elem = std::make_shared<TypeRef>(parseType());
+        if (t.elem->isRef) fail(t.elem->loc, "arrays can't hold references");
+        t.name = "array<" + t.elem->name;
+        if (match(Tok::Comma)) {
+            const Token& n = peek();
+            if (n.kind != Tok::IntLit || n.intValue == 0 || n.intValue > 0x7FFFFFFF)
+                fail(n.loc, "a static array's size must be a positive integer literal, as in array<i32,4>");
+            advance();
+            t.arrayCount = n.intValue;
+            t.name += "," + n.text;
+        }
+        t.name += ">";
+        expect(Tok::Greater, "to close array<...>");
+        t.isRef = match(Tok::Amp);
+        return t;
+    }
     default: fail(tok.loc, "expected a type, found '" + tok.text + "'");
     }
     advance();
@@ -299,7 +318,8 @@ StmtPtr Parser::parseStmt() {
         SourceLoc loc = op.loc;
         std::string spelling = op.text;
         ExprPtr copy = cloneLValue(*e);
-        if (!copy) fail(loc, "left side of '" + spelling + "' must be a variable or field");
+        if (!copy)
+            fail(loc, "left side of '" + spelling + "' must be a variable, field or element, with no calls in it");
         ExprPtr rhs = parseExpr();
         expect(Tok::Semi, "after assignment");
         auto value = std::make_unique<BinaryExpr>(loc, binOp, std::move(copy), std::move(rhs));
@@ -322,9 +342,18 @@ StmtPtr Parser::parseStmt() {
     return std::make_unique<ExprStmt>(loc, std::move(e));
 }
 
-// A fresh copy of a variable, 'this' or field access, for compound assignment.
+// A fresh copy of the left side of a compound assignment: a variable, 'this', a field or an element,
+// with indexes made of variables and arithmetic. Anything with a call returns null, so that "x += v"
+// can become "x = x + v" without running a call twice.
 ExprPtr Parser::cloneLValue(const Expr& e) {
     switch (e.kind) {
+    case ExprKind::IntLit: {
+        auto& l = static_cast<const IntLitExpr&>(e);
+        auto c = std::make_unique<IntLitExpr>(l.loc, l.value);
+        c->isU64Bits = l.isU64Bits;
+        return c;
+    }
+    case ExprKind::BoolLit: return std::make_unique<BoolLitExpr>(e.loc, static_cast<const BoolLitExpr&>(e).value);
     case ExprKind::VarRef: return std::make_unique<VarRefExpr>(e.loc, static_cast<const VarRefExpr&>(e).name);
     case ExprKind::This: return std::make_unique<ThisExpr>(e.loc);
     case ExprKind::Member: {
@@ -332,6 +361,30 @@ ExprPtr Parser::cloneLValue(const Expr& e) {
         ExprPtr obj = cloneLValue(*m.object);
         if (!obj) return nullptr;
         return std::make_unique<MemberExpr>(m.loc, std::move(obj), m.member);
+    }
+    case ExprKind::Index: {
+        auto& ix = static_cast<const IndexExpr&>(e);
+        ExprPtr obj = cloneLValue(*ix.object), idx = cloneLValue(*ix.index);
+        if (!obj || !idx) return nullptr;
+        return std::make_unique<IndexExpr>(ix.loc, std::move(obj), std::move(idx));
+    }
+    case ExprKind::Unary: {
+        auto& u = static_cast<const UnaryExpr&>(e);
+        ExprPtr o = cloneLValue(*u.operand);
+        if (!o) return nullptr;
+        return std::make_unique<UnaryExpr>(u.loc, u.op, std::move(o));
+    }
+    case ExprKind::Binary: {
+        auto& b = static_cast<const BinaryExpr&>(e);
+        ExprPtr l = cloneLValue(*b.lhs), r = cloneLValue(*b.rhs);
+        if (!l || !r) return nullptr;
+        return std::make_unique<BinaryExpr>(b.loc, b.op, std::move(l), std::move(r));
+    }
+    case ExprKind::Cast: {
+        auto& c = static_cast<const CastExpr&>(e);
+        ExprPtr o = cloneLValue(*c.operand);
+        if (!o) return nullptr;
+        return std::make_unique<CastExpr>(c.loc, c.target, std::move(o), c.isImplicit);
     }
     default: return nullptr;
     }
@@ -485,7 +538,14 @@ std::vector<ExprPtr> Parser::parseArgs() {
 
 ExprPtr Parser::parsePostfix() {
     ExprPtr e = parsePrimary();
-    while (check(Tok::Dot) || check(Tok::LParen)) {
+    while (check(Tok::Dot) || check(Tok::LParen) || check(Tok::LBracket)) {
+        if (check(Tok::LBracket)) { // a[i]
+            SourceLoc loc = advance().loc;
+            ExprPtr index = parseExpr();
+            expect(Tok::RBracket, "to close the index");
+            e = std::make_unique<IndexExpr>(loc, std::move(e), std::move(index));
+            continue;
+        }
         if (check(Tok::LParen)) {
             // expr(args): calls a function value; Sema reports anything else that isn't callable
             SourceLoc loc = peek().loc;
@@ -522,6 +582,18 @@ ExprPtr Parser::parsePrimary() {
     case Tok::KwThis:
         advance();
         return std::make_unique<ThisExpr>(t.loc);
+    case Tok::LBrace: { // { a, b, c }: an array initialiser
+        advance();
+        auto list = std::make_unique<InitListExpr>(t.loc);
+        if (!check(Tok::RBrace)) {
+            do {
+                if (check(Tok::RBrace)) break; // allow a trailing comma
+                list->items.push_back(parseExpr());
+            } while (match(Tok::Comma));
+        }
+        expect(Tok::RBrace, "to close the { ... } list");
+        return list;
+    }
     case Tok::KwTrue:
     case Tok::KwFalse:
         advance();

@@ -15,6 +15,8 @@
     <File Path="tests/run/numbers.vc" />
     <File Path="tests/run/strings.vc" />
     <File Path="tests/run/if.vc" />
+    <File Path="tests/run/arrays.vc" />
+    <File Path="tests/run/array_bounds.vc" />
     <File Path="tests/run_tests.ps1" />
   </Folder>
   <Folder Name="/runtime/">

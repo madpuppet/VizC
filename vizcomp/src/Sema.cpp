@@ -90,6 +90,18 @@ void Sema::run(Module& m) {
 
 // allowStruct also covers function types: both are passed by reference, never by value.
 bool Sema::resolveType(TypeRef& t, const char* context, bool allowVoid, bool allowStruct) {
+    if (!t.type && t.elem) { // array<T,N> or array<T>
+        if (!resolveType(*t.elem, "an array element type", false, true)) return false;
+        const Type* et = t.elem->type;
+        if (et->ownsHeap()) {
+            diag_.error(t.elem->loc, "arrays of " + et->name + " aren't supported yet; elements must be numbers, bools, "
+                                     "structs or static arrays");
+            return false;
+        }
+        t.type = Type::array(et, t.arrayCount, t.arrayCount == 0);
+        t.name = t.type->name;
+        module_->usesArrays = true;
+    }
     if (!t.type) {
         auto it = structs_.find(t.name);
         if (it != structs_.end()) {
@@ -101,13 +113,11 @@ bool Sema::resolveType(TypeRef& t, const char* context, bool allowVoid, bool all
             return false;
         }
     }
-    if (t.type->isString()) {
-        module_->usesStrings = true;
-        if (!allowStruct && !t.isRef) {
-            diag_.error(t.loc, std::string("string is not supported as ") + context +
-                                   " yet (pass it by reference: string &name)");
-            return false;
-        }
+    if (t.type->isString()) module_->usesStrings = true;
+    if ((t.type->isString() || t.type->isDynArray() || t.type->isArray()) && !allowStruct && !t.isRef) {
+        diag_.error(t.loc, t.type->name + " is not supported as " + context + " yet (pass it by reference: " +
+                               t.type->name + " &name)");
+        return false;
     }
     if (t.type->isFunction() && !allowStruct) {
         diag_.error(t.loc, "function type '" + t.name + "' is not supported as " + context +
@@ -180,6 +190,8 @@ void Sema::collect(Module& m) {
                 diag_.error(f.loc, "struct fields can't hold function values yet; use a local variable");
             if (f.type.type && f.type.type->isString())
                 diag_.error(f.loc, "struct fields can't hold strings yet; use a local variable");
+            if (f.type.type && f.type.type->isDynArray())
+                diag_.error(f.loc, "struct fields can't hold dynamic arrays yet; use a static array, array<T,N>");
             for (size_t j = 0; j < i; ++j)
                 if (s->fields[j].name == f.name) diag_.error(f.loc, "duplicate field '" + f.name + "'");
         }
@@ -201,6 +213,10 @@ void Sema::collect(Module& m) {
             if (!f.init || !f.type.type) continue;
             if (f.type.type->isStruct()) {
                 diag_.error(f.init->loc, "struct fields can't have a default value yet; set the inner struct's own field defaults");
+                continue;
+            }
+            if (f.type.type->isArray()) {
+                diag_.error(f.init->loc, "array fields can't have a default value yet; they start zeroed");
                 continue;
             }
             checkExpr(f.init);
@@ -263,10 +279,10 @@ void Sema::collect(Module& m) {
         auto fn = std::make_unique<FuncDecl>();
         fn->name = r.name;
         fn->irName = std::string("@") + r.name;
-        fn->ret = TypeRef{r.ret->name, {}, r.ret};
+        fn->ret = typeRefOf(r.ret);
         for (auto& rp : r.params) {
             Param p;
-            p.type = TypeRef{rp.type->name, {}, rp.type, rp.isRef};
+            p.type = typeRefOf(rp.type, {}, rp.isRef);
             p.name = rp.name;
             fn->params.push_back(std::move(p));
         }
@@ -282,6 +298,8 @@ void Sema::collect(Module& m) {
             diag_.error(g->loc, "global variables can't hold function values yet; use a local variable");
         if (g->type.type && g->type.type->isString())
             diag_.error(g->loc, "global variables can't hold strings yet; use a local variable");
+        if (g->type.type && g->type.type->isDynArray())
+            diag_.error(g->loc, "global variables can't hold dynamic arrays yet; use a static array, array<T,N>");
         g->sym.name = g->name;
         g->sym.type = g->type.type;
         g->sym.isRef = g->type.isRef;
@@ -315,7 +333,9 @@ void Sema::checkStructCycles(Module& m) {
         if (mk == Mark::Visiting) return false;
         mk = Mark::Visiting;
         for (auto& f : s->fields) {
-            if (f.type.type && f.type.type->isStruct() && !visit(f.type.type->structDecl)) {
+            const Type* ft = f.type.type;
+            while (ft && ft->isArray()) ft = ft->elem; // array<S,N> contains S too
+            if (ft && ft->isStruct() && !visit(ft->structDecl)) {
                 diag_.error(f.loc, "struct '" + s->name + "' contains itself through field '" + f.name + "'");
                 marks[s] = Mark::Done;
                 return true; // report once
@@ -358,6 +378,24 @@ void Sema::checkGlobal(GlobalVarDecl& g) {
     if (!g.init || !g.type.type) return;
     if (g.type.type->isStruct()) {
         diag_.error(g.init->loc, "struct globals can't have an initialiser yet; they start zeroed");
+        return;
+    }
+    if (g.type.type->isArray()) {
+        // A global array is initialised with a { ... } list of constants.
+        if (g.init->kind != ExprKind::InitList) {
+            diag_.error(g.init->loc, "a global array needs a { ... } list of constants as its initialiser");
+            return;
+        }
+        if (!checkInitList(g.init, g.type.type, "'" + g.name + "'")) return;
+        std::function<void(const Expr&)> requireConst = [&](const Expr& x) {
+            if (x.kind == ExprKind::InitList) {
+                for (auto& item : static_cast<const InitListExpr&>(x).items) requireConst(*item);
+                return;
+            }
+            ConstValue cv;
+            evalConstant(x, cv, &diag_);
+        };
+        requireConst(*g.init);
         return;
     }
     checkExpr(g.init);
@@ -447,6 +485,8 @@ void Sema::checkStmt(Stmt& s) {
             }
         } else if (d.init && d.initIsBind) {
             diag_.error(d.init->loc, "':=' binds references, and '" + d.name + "' is not a reference; use '='");
+        } else if (d.init && d.init->kind == ExprKind::InitList) {
+            if (typeOk) checkInitList(d.init, d.type.type, "'" + d.name + "'");
         } else if (d.init && d.init->kind == ExprKind::Lambda) {
             if (typeOk) storeLambda(d.init, d.type.type, "'" + d.name + "'");
         } else if (d.init) {
@@ -471,6 +511,15 @@ void Sema::checkStmt(Stmt& s) {
                 break;
             }
             storeLambda(a.value, a.target->type, "the left side");
+            break;
+        }
+        if (a.value->kind == ExprKind::InitList && !a.isBind) {
+            if (!a.target->type) break;
+            if (!isLValue(*a.target)) {
+                diag_.error(a.loc, "left side of '=' is not assignable");
+                break;
+            }
+            checkInitList(a.value, a.target->type, "the left side");
             break;
         }
         checkExpr(a.value);
@@ -548,7 +597,11 @@ bool Sema::isLValue(const Expr& e) const {
     switch (e.kind) {
     case ExprKind::VarRef:
     case ExprKind::This: return true;
-    case ExprKind::Member: return isLValue(*static_cast<const MemberExpr&>(e).object);
+    case ExprKind::Member: {
+        auto& m = static_cast<const MemberExpr&>(e);
+        return m.arrayProp < 0 && isLValue(*m.object); // .size and .capacity are read-only
+    }
+    case ExprKind::Index: return isLValue(*static_cast<const IndexExpr&>(e).object);
     default: return false;
     }
 }
@@ -573,6 +626,10 @@ bool Sema::requireValue(Expr& e, const char* what) {
         diag_.error(e.loc, std::string("a string cannot be used as ") + what);
         return false;
     }
+    if (e.type->isArray() || e.type->isDynArray()) {
+        diag_.error(e.loc, "an array (" + e.type->name + ") cannot be used as " + what + "; index it, e.g. a[0]");
+        return false;
+    }
     return true;
 }
 
@@ -587,7 +644,7 @@ bool Sema::coerce(ExprPtr& e, const Type* to, const std::string& context) {
         return false;
     }
     if (e->type->isStruct() || to->isStruct() || e->type->isFunction() || to->isFunction() || e->type->isString() ||
-        to->isString()) {
+        to->isString() || e->type->isArray() || to->isArray() || e->type->isDynArray() || to->isDynArray()) {
         diag_.error(e->loc, "cannot convert " + e->type->name + " to " + to->name + " in " + context);
         return false;
     }
@@ -636,7 +693,7 @@ bool Sema::coerce(ExprPtr& e, const Type* to, const std::string& context) {
     }
     if (adapts) {
         SourceLoc loc = e->loc;
-        TypeRef tr{to->name, loc, to};
+        TypeRef tr = typeRefOf(to, loc);
         auto cast = std::make_unique<CastExpr>(loc, tr, std::move(e), true);
         cast->type = to;
         e = std::move(cast);
@@ -755,6 +812,18 @@ void Sema::checkExpr(ExprPtr& e) {
         auto& m = static_cast<MemberExpr&>(*e);
         checkExpr(m.object);
         if (!m.object->type) break;
+        if (m.object->type->isArray() || m.object->type->isDynArray()) {
+            // .size on any array; .capacity on dynamic arrays. Both are i32 and read-only.
+            if (m.member == "size") m.arrayProp = 0;
+            else if (m.member == "capacity" && m.object->type->isDynArray()) m.arrayProp = 1;
+            else {
+                diag_.error(m.loc, "arrays have no '." + m.member + "'; use ." +
+                                       (m.object->type->isDynArray() ? "size or .capacity" : "size"));
+                break;
+            }
+            m.type = Type::i32();
+            break;
+        }
         if (!m.object->type->isStruct()) {
             diag_.error(m.loc, "'." + m.member + "' used on a value of type " + m.object->type->name +
                                    ", which is not a struct");
@@ -1001,6 +1070,39 @@ void Sema::checkExpr(ExprPtr& e) {
         break;
     }
 
+    case ExprKind::Index: {
+        auto& ix = static_cast<IndexExpr&>(*e);
+        checkExpr(ix.object);
+        checkExpr(ix.index);
+        if (!ix.object->type || !ix.index->type) break;
+        const Type* at = ix.object->type;
+        if (!at->isArray() && !at->isDynArray()) {
+            diag_.error(ix.loc, "'[...]' needs an array, not " + at->name);
+            break;
+        }
+        if (!ix.index->type->isInteger()) {
+            diag_.error(ix.index->loc, "an array index must be an integer, not " + ix.index->type->name);
+            break;
+        }
+        // A constant index into a static array is checked now; everything else is checked when it runs.
+        ConstValue cv;
+        if (at->isArray() && evalConstant(*ix.index, cv, nullptr)) {
+            bool neg = cv.i < 0 && ix.index->type->isSigned;
+            if (neg || static_cast<uint64_t>(cv.i) >= at->count) {
+                diag_.error(ix.index->loc, "index " + constText(cv.i, ix.index->type) + " is out of range for " +
+                                               at->name + " (0 to " + std::to_string(at->count - 1) + ")");
+                break;
+            }
+            ix.constIndex = true;
+        }
+        ix.type = at->elem;
+        break;
+    }
+
+    case ExprKind::InitList:
+        diag_.error(e->loc, "a { ... } list can only initialise or be assigned to an array");
+        break;
+
     case ExprKind::Lambda:
         diag_.error(e->loc, "a lambda can only be stored in a variable of a function type, e.g. "
                             "'Callback cb = [x] (i32 p) { return p + x; };'");
@@ -1018,6 +1120,34 @@ bool Sema::capturable(const std::string& name) const {
         if (st.fn && st.fn->owner && st.fn->owner->findField(name) >= 0) return true;
     }
     return false;
+}
+
+// "array<i32,3> a = { 1, 2, 3 };" -- a static array needs exactly N values; a dynamic array takes any number.
+// Nested lists initialise arrays of arrays.
+bool Sema::checkInitList(ExprPtr& e, const Type* to, const std::string& target) {
+    auto& l = static_cast<InitListExpr&>(*e);
+    if (!to) return false;
+    if (!to->isArray() && !to->isDynArray()) {
+        diag_.error(l.loc, "a { ... } list can only initialise an array, and " + target + " has type " + to->name);
+        return false;
+    }
+    l.type = to;
+    bool ok = true;
+    if (to->isArray() && l.items.size() != to->count) {
+        diag_.error(l.loc, to->name + " needs exactly " + std::to_string(to->count) + " value(s), but the list has " +
+                               std::to_string(l.items.size()));
+        ok = false;
+    }
+    for (size_t i = 0; i < l.items.size(); ++i) {
+        std::string what = "element " + std::to_string(i) + " of " + target;
+        if (l.items[i]->kind == ExprKind::InitList) {
+            ok = checkInitList(l.items[i], to->elem, what) && ok;
+            continue;
+        }
+        checkExpr(l.items[i]);
+        ok = coerce(l.items[i], to->elem, what) && ok;
+    }
+    return ok;
 }
 
 // "Callback cb = [x] (i32 p) { ... };" or "cb = [x] ...;"
@@ -1057,8 +1187,8 @@ void Sema::checkLambda(LambdaExpr& l, const Type* fnType) {
             diag_.error(c.loc, "function values can't be captured yet ('" + c.name + "' is a " + v->type->name + ")");
             continue;
         }
-        if (v->type->isString()) {
-            diag_.error(c.loc, "strings can't be captured yet ('" + c.name + "' is a string)");
+        if (v->type->isString() || v->type->isDynArray()) {
+            diag_.error(c.loc, v->type->name + " values can't be captured yet ('" + c.name + "' is a " + v->type->name + ")");
             continue;
         }
         unsigned a = typeAlign(v->type);

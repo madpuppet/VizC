@@ -24,7 +24,14 @@ static const char* kEmptyFn =
 
 static std::string defaultValue(const Type* t) {
     if (t->isFunction()) return kEmptyFn;
-    if (t->isString()) return "zeroinitializer"; // the empty string: size 0, no buffer
+    if (t->isString() || t->isDynArray()) return "zeroinitializer"; // empty: size 0, no buffer
+    if (t->isArray()) { // every element starts at its default; all-zero elements need no list
+        std::string d = defaultValue(t->elem);
+        if (d == "0" || d == "0.0" || d == "zeroinitializer") return "zeroinitializer";
+        std::string s = "[";
+        for (uint64_t i = 0; i < t->count; ++i) s += (i ? ", " : "") + t->elem->llvmName + " " + d;
+        return s + "]";
+    }
     if (!t->isStruct()) return t->isFloat() ? "0.0" : "0";
     std::string s = "{ ";
     const StructDecl* sd = t->structDecl;
@@ -72,6 +79,15 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
 
     for (auto& s : m.structs) emitStructType(*s);
     if (!m.structs.empty()) out_ << "\n";
+
+    // Dynamic arrays and the runtime functions arrays use.
+    if (m.usesArrays) {
+        out_ << "%vizc.arr = type { i32, i32, ptr } ; size, capacity, data\n"
+                "declare void @vizc_arr_init(ptr, i32, i64)\n"
+                "declare void @vizc_arr_copy(ptr, ptr, i64)\n"
+                "declare void @vizc_arr_release(ptr)\n"
+                "declare void @vizc_bounds_fail(i64, i64) noreturn\n\n";
+    }
 
     // Strings and their literals. A literal's constant holds its bytes and the 0 terminator.
     if (m.usesStrings) {
@@ -167,7 +183,8 @@ void IrGen::emitGlobal(const GlobalVarDecl& g) {
         return;
     }
     std::string init = defaultValue(t);
-    if (g.init) {
+    if (g.init && g.init->kind == ExprKind::InitList) init = constInit(*g.init, t);
+    else if (g.init) {
         ConstValue cv;
         if (evalConstant(*g.init, cv, &diag_)) init = cv.isFloat ? llvmDouble(cv.f) : std::to_string(cv.i);
     }
@@ -254,6 +271,22 @@ void IrGen::emitStmt(const Stmt& s) {
             owned_.back().push_back({d.sym.irName, "vizc_fn_release"});
             break;
         }
+        if (t->isArray() && d.init && d.init->kind == ExprKind::InitList) {
+            emitArrayInto(static_cast<const InitListExpr&>(*d.init), d.sym.irName);
+            break;
+        }
+        if (t->isDynArray()) {
+            if (d.init && d.init->kind == ExprKind::InitList)
+                emitDynArrayInto(static_cast<const InitListExpr&>(*d.init), d.sym.irName);
+            else if (d.init) {
+                std::string src = emitAddr(*d.init);
+                body_ << "  call void @vizc_arr_copy(ptr " << d.sym.irName << ", ptr " << src << ", i64 "
+                      << typeSize(t->elem) << ")\n";
+            } else
+                body_ << "  store %vizc.arr zeroinitializer, ptr " << d.sym.irName << ", align 8\n";
+            owned_.back().push_back({d.sym.irName, "vizc_arr_release"});
+            break;
+        }
         if (t->isString()) {
             if (d.init) emitStringInto(*d.init, d.sym.irName);
             else body_ << "  store %vizc.str zeroinitializer, ptr " << d.sym.irName << ", align 8\n";
@@ -283,6 +316,32 @@ void IrGen::emitStmt(const Stmt& s) {
                 std::string src = emitAddr(*a.value);
                 body_ << "  call void @vizc_fn_assign(ptr " << dst << ", ptr " << src << ")\n";
             }
+            break;
+        }
+        if (t->isArray() && a.value->kind == ExprKind::InitList) {
+            // Build the new value aside first, since the list may read the target (a = { a[1], a[0] }).
+            std::string tmpArr = tempSlot(t);
+            emitArrayInto(static_cast<const InitListExpr&>(*a.value), tmpArr);
+            std::string v = tmp();
+            body_ << "  " << v << " = load " << t->llvmName << ", ptr " << tmpArr << alignSuffix(t) << "\n";
+            std::string dst = emitAddr(*a.target);
+            body_ << "  store " << t->llvmName << " " << v << ", ptr " << dst << alignSuffix(t) << "\n";
+            break;
+        }
+        if (t->isDynArray()) {
+            std::string tmpArr = tempSlot(t);
+            if (a.value->kind == ExprKind::InitList)
+                emitDynArrayInto(static_cast<const InitListExpr&>(*a.value), tmpArr);
+            else {
+                std::string src = emitAddr(*a.value);
+                body_ << "  call void @vizc_arr_copy(ptr " << tmpArr << ", ptr " << src << ", i64 " << typeSize(t->elem)
+                      << ")\n";
+            }
+            std::string dst = emitAddr(*a.target);
+            body_ << "  call void @vizc_arr_release(ptr " << dst << ")\n";
+            std::string v = tmp();
+            body_ << "  " << v << " = load %vizc.arr, ptr " << tmpArr << ", align 8\n";
+            body_ << "  store %vizc.arr " << v << ", ptr " << dst << ", align 8\n";
             break;
         }
         if (t->isString()) {
@@ -378,6 +437,35 @@ std::string IrGen::emitAddr(const Expr& e) {
         return t;
     }
     case ExprKind::This: return "%this";
+    case ExprKind::Index: {
+        auto& ix = static_cast<const IndexExpr&>(e);
+        const Type* at = ix.object->type;
+        std::string base = emitAddr(*ix.object);
+        std::string idx = emitExpr(*ix.index);
+        const Type* it = ix.index->type;
+        if (it->bits < 64) { // indexes are i64; a negative signed index fails the unsigned bounds check
+            std::string w = tmp();
+            body_ << "  " << w << " = " << (it->isSigned ? "sext " : "zext ") << it->llvmName << " " << idx << " to i64\n";
+            idx = w;
+        }
+        std::string p = tmp();
+        if (at->isArray()) {
+            if (!ix.constIndex) boundsCheck(idx, std::to_string(at->count));
+            body_ << "  " << p << " = getelementptr inbounds " << at->llvmName << ", ptr " << base << ", i64 0, i64 " << idx
+                  << "\n";
+            return p;
+        }
+        // Dynamic: check against .size, then index the data buffer.
+        std::string size = tmp(), size64 = tmp(), dataPtr = tmp(), data = tmp();
+        body_ << "  " << size << " = load i32, ptr " << base << ", align 8\n";
+        body_ << "  " << size64 << " = zext i32 " << size << " to i64\n";
+        boundsCheck(idx, size64);
+        body_ << "  " << dataPtr << " = getelementptr inbounds %vizc.arr, ptr " << base << ", i32 0, i32 2\n";
+        body_ << "  " << data << " = load ptr, ptr " << dataPtr << ", align 8\n";
+        body_ << "  " << p << " = getelementptr inbounds " << at->elem->llvmName << ", ptr " << data << ", i64 " << idx
+              << "\n";
+        return p;
+    }
     case ExprKind::Member: {
         auto& m = static_cast<const MemberExpr&>(e);
         std::string base = emitAddr(*m.object);
@@ -445,7 +533,8 @@ std::string IrGen::emitCall(const FuncDecl& fn, const std::string* thisPtr, cons
 // slot that the caller releases after the call.
 std::string IrGen::callArg(const Param& p, const Expr& arg, std::vector<std::string>& temps) {
     if (!p.type.isRef) return emitExpr(arg);
-    bool lvalue = arg.kind == ExprKind::VarRef || arg.kind == ExprKind::Member || arg.kind == ExprKind::This;
+    bool lvalue = arg.kind == ExprKind::VarRef || arg.kind == ExprKind::Member || arg.kind == ExprKind::This ||
+                  arg.kind == ExprKind::Index;
     if (lvalue) return emitAddr(arg);
     std::string t = tempString();
     emitStringInto(arg, t);
@@ -458,11 +547,23 @@ std::string IrGen::emitExpr(const Expr& e) {
     case ExprKind::IntLit: return std::to_string(static_cast<const IntLitExpr&>(e).value);
     case ExprKind::FloatLit: return llvmDouble(static_cast<const FloatLitExpr&>(e).value);
     case ExprKind::StringLit: break; // strings are built in place by emitStringInto
+    case ExprKind::InitList: break;  // arrays are built in place by emitArrayInto / emitDynArrayInto
     case ExprKind::BoolLit: return static_cast<const BoolLitExpr&>(e).value ? "true" : "false";
 
     case ExprKind::VarRef:
     case ExprKind::This:
+    case ExprKind::Index:
     case ExprKind::Member: {
+        if (e.kind == ExprKind::Member && static_cast<const MemberExpr&>(e).arrayProp >= 0) {
+            auto& m = static_cast<const MemberExpr&>(e);
+            const Type* at = m.object->type;
+            if (at->isArray()) return std::to_string(at->count); // a static array's size is a constant
+            std::string base = emitAddr(*m.object);
+            std::string p = tmp(), v = tmp();
+            body_ << "  " << p << " = getelementptr inbounds %vizc.arr, ptr " << base << ", i32 0, i32 " << m.arrayProp << "\n";
+            body_ << "  " << v << " = load i32, ptr " << p << ", align 4\n";
+            return v;
+        }
         std::string addr = emitAddr(e);
         std::string t = tmp();
         body_ << "  " << t << " = load " << e.type->llvmName << ", ptr " << addr << alignSuffix(e.type) << "\n";
@@ -653,6 +754,77 @@ std::string IrGen::emitLogical(const BinaryExpr& b) {
     body_ << "  " << t << " = phi i1 [ " << (isAnd ? "false" : "true") << ", %" << lBlock << " ], [ " << r << ", %"
           << rBlock << " ]\n";
     return t;
+}
+
+// ----------------------------------------------------------------------- arrays
+
+std::string IrGen::tempSlot(const Type* t) {
+    std::string s = "%.a" + std::to_string(++tmpCounter_);
+    allocas_ << "  " << s << " = alloca " << t->llvmName << ", align " << typeAlign(t) << "\n";
+    return s;
+}
+
+// Fails (reporting the index and size, then exiting) unless 0 <= idx < count, comparing as unsigned i64.
+void IrGen::boundsCheck(const std::string& idx, const std::string& count) {
+    std::string ok = tmp();
+    std::string good = newLabel("idx.ok"), bad = newLabel("idx.fail");
+    body_ << "  " << ok << " = icmp ult i64 " << idx << ", " << count << "\n";
+    body_ << "  br i1 " << ok << ", label %" << good << ", label %" << bad << "\n";
+    body_ << bad << ":\n";
+    body_ << "  call void @vizc_bounds_fail(i64 " << idx << ", i64 " << count << ")\n";
+    body_ << "  unreachable\n";
+    startBlock(good);
+}
+
+// Stores each value of a { ... } list into the static array at dst.
+void IrGen::emitArrayInto(const InitListExpr& l, const std::string& dst) {
+    const Type* at = l.type;
+    for (size_t i = 0; i < l.items.size(); ++i) {
+        std::string p = tmp();
+        body_ << "  " << p << " = getelementptr inbounds " << at->llvmName << ", ptr " << dst << ", i64 0, i64 " << i << "\n";
+        const Expr& item = *l.items[i];
+        if (item.kind == ExprKind::InitList) {
+            emitArrayInto(static_cast<const InitListExpr&>(item), p);
+            continue;
+        }
+        std::string v = emitExpr(item);
+        body_ << "  store " << at->elem->llvmName << " " << v << ", ptr " << p << alignSuffix(at->elem) << "\n";
+    }
+}
+
+// Allocates a buffer for exactly the list's values (size = capacity = count) and stores them.
+void IrGen::emitDynArrayInto(const InitListExpr& l, const std::string& dst) {
+    const Type* et = l.type->elem;
+    body_ << "  call void @vizc_arr_init(ptr " << dst << ", i32 " << l.items.size() << ", i64 " << typeSize(et) << ")\n";
+    if (l.items.empty()) return;
+    std::string dataPtr = tmp(), data = tmp();
+    body_ << "  " << dataPtr << " = getelementptr inbounds %vizc.arr, ptr " << dst << ", i32 0, i32 2\n";
+    body_ << "  " << data << " = load ptr, ptr " << dataPtr << ", align 8\n";
+    for (size_t i = 0; i < l.items.size(); ++i) {
+        std::string p = tmp();
+        body_ << "  " << p << " = getelementptr inbounds " << et->llvmName << ", ptr " << data << ", i64 " << i << "\n";
+        const Expr& item = *l.items[i];
+        if (item.kind == ExprKind::InitList) {
+            emitArrayInto(static_cast<const InitListExpr&>(item), p);
+            continue;
+        }
+        std::string v = emitExpr(item);
+        body_ << "  store " << et->llvmName << " " << v << ", ptr " << p << alignSuffix(et) << "\n";
+    }
+}
+
+// The constant for a global array's { ... } initialiser.
+std::string IrGen::constInit(const Expr& e, const Type* t) {
+    if (e.kind == ExprKind::InitList) {
+        auto& l = static_cast<const InitListExpr&>(e);
+        std::string s = "[";
+        for (size_t i = 0; i < l.items.size(); ++i)
+            s += (i ? ", " : "") + t->elem->llvmName + " " + constInit(*l.items[i], t->elem);
+        return s + "]";
+    }
+    ConstValue cv;
+    if (!evalConstant(e, cv, &diag_)) return "zeroinitializer";
+    return cv.isFloat ? llvmDouble(cv.f) : std::to_string(cv.i);
 }
 
 // ---------------------------------------------------------------------- strings

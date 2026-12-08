@@ -1,0 +1,2 @@
+// expect: array<i32> is not supported as a parameter type yet (pass it by reference: array<i32> &name)
+void f(array<i32> a) { };

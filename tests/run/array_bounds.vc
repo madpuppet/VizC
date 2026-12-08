@@ -1,0 +1,12 @@
+// An index outside the array reports it and exits with code 3.
+// exit: 3
+
+i32 main()
+{
+    array<i32> values = { 1, 2, 3 };
+    i32 i = 2;
+    printI32(values[i]); printNewline();
+    i += 1;
+    printI32(values[i]); printNewline();
+    return 0;
+};

@@ -19,7 +19,20 @@ struct TypeRef {
     SourceLoc loc;
     const Type* type = nullptr;
     bool isRef = false; // written "Type &name": a reference to an existing object
+    // array<T,N> (arrayCount = N) or array<T> (arrayCount = 0): the element type, resolved by Sema.
+    std::shared_ptr<TypeRef> elem;
+    uint64_t arrayCount = 0;
 };
+
+// A TypeRef for an already-known type.
+inline TypeRef typeRefOf(const Type* t, SourceLoc loc = {}, bool isRef = false) {
+    TypeRef r;
+    r.name = t->name;
+    r.loc = loc;
+    r.type = t;
+    r.isRef = isRef;
+    return r;
+}
 
 struct VarSymbol {
     // Capture: a lambda's copy of a captured variable, stored in the lambda's capture block.
@@ -35,7 +48,7 @@ struct VarSymbol {
 
 // ---------------------------------------------------------------- expressions
 
-enum class ExprKind { IntLit, FloatLit, StringLit, BoolLit, VarRef, This, Member, Unary, Binary, Call, MethodCall, Cast, Lambda };
+enum class ExprKind { IntLit, FloatLit, StringLit, BoolLit, Index, InitList, VarRef, This, Member, Unary, Binary, Call, MethodCall, Cast, Lambda };
 
 struct Expr {
     ExprKind kind;
@@ -83,8 +96,23 @@ struct MemberExpr : Expr {
     ExprPtr object;
     std::string member;
     unsigned fieldIndex = 0; // set by Sema
+    int arrayProp = -1;      // set by Sema for arrays: 0 = .size, 1 = .capacity (read-only)
     MemberExpr(SourceLoc l, ExprPtr o, std::string m)
         : Expr(ExprKind::Member, l), object(std::move(o)), member(std::move(m)) {}
+};
+
+// a[i]
+struct IndexExpr : Expr {
+    ExprPtr object;
+    ExprPtr index;
+    bool constIndex = false; // Sema checked a constant index against a static array's size
+    IndexExpr(SourceLoc l, ExprPtr o, ExprPtr i) : Expr(ExprKind::Index, l), object(std::move(o)), index(std::move(i)) {}
+};
+
+// { a, b, c }: initialises an array; nested lists initialise arrays of arrays.
+struct InitListExpr : Expr {
+    std::vector<ExprPtr> items;
+    explicit InitListExpr(SourceLoc l) : Expr(ExprKind::InitList, l) {}
 };
 
 struct UnaryExpr : Expr {
@@ -282,6 +310,7 @@ struct Module {
     std::vector<LambdaExpr*> lambdas; // filled in by Sema; owned by the expressions
     std::vector<StringLitExpr*> strings; // filled in by Sema
     bool usesStrings = false;
+    bool usesArrays = false;
 };
 
 inline LambdaExpr::LambdaExpr(SourceLoc l) : Expr(ExprKind::Lambda, l) {}

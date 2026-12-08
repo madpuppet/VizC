@@ -38,6 +38,7 @@ const char* tokName(Tok t) {
     case Tok::KwTrue: return "'true'";
     case Tok::KwFalse: return "'false'";
     case Tok::KwBool: return "'bool'";
+    case Tok::KwArray: return "'array'";
     case Tok::LParen: return "'('";
     case Tok::RParen: return "')'";
     case Tok::LBrace: return "'{'";
@@ -320,7 +321,7 @@ Token Lexer::lexIdentOrKeyword() {
         {"void", Tok::KwVoid},     {"struct", Tok::KwStruct}, {"return", Tok::KwReturn},
         {"extern", Tok::KwExtern}, {"this", Tok::KwThis},     {"function", Tok::KwFunction}, {"string", Tok::KwString},
         {"if", Tok::KwIf},         {"elif", Tok::KwElif},     {"else", Tok::KwElse},     {"true", Tok::KwTrue},
-        {"false", Tok::KwFalse},   {"bool", Tok::KwBool}, {"cast", Tok::KwCast},
+        {"false", Tok::KwFalse},   {"bool", Tok::KwBool},     {"array", Tok::KwArray}, {"cast", Tok::KwCast},
     };
     Token t;
     t.loc = loc_;

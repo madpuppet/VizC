@@ -1,0 +1,2 @@
+// expect: arrays have no '.capacity'; use .size
+i32 f() { array<i32,2> a = { 1, 2 }; return a.capacity; };

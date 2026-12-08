@@ -1,0 +1,106 @@
+// Static arrays array<T,N> and dynamic arrays array<T>. Must print exactly arrays.expected.
+
+struct Point
+{
+    i32 x;
+    i32 y = 7;
+};
+
+struct Grid
+{
+    array<u8,4> cells;
+    array<Point,2> corners;
+};
+
+array<i32,3> gPrimes = { 2, 3, 5 };
+array<array<i32,2>,2> gTable = { { 1, 2 }, { 3, 4 } };
+array<f64,2> gZeroes;
+
+i32 sum(array<i32> &values)
+{
+    i32 total = 0;
+    if (values.size > 0) { total += values[0]; };
+    if (values.size > 1) { total += values[1]; };
+    if (values.size > 2) { total += values[2]; };
+    if (values.size > 3) { total += values[3]; };
+    return total;
+};
+
+void bumpAll(array<i32,3> &a) { a[0] += 1; a[1] += 1; a[2] += 1; };
+
+void demo()
+{
+    // Static arrays: N packed values
+    array<i32,2> range = { 2, 5 };
+    printI32(range[0] + range[1]); printNewline();       // 7
+    printI32(range.size); printNewline();                // 2
+
+    array<array<i32,3>,2> arr2d = { { 1, 2, 3 }, { 4, 5, 6 } };
+    printI32(arr2d[1][2]); printNewline();               // 6
+    arr2d[0][1] = 20;
+    arr2d[1][0] *= 10;
+    printI32(arr2d[0][1] + arr2d[1][0]); printNewline(); // 60
+
+    // Dynamic arrays: size, capacity and a heap buffer
+    array<i32> dynamic_range = { 2, 5, 6, 7 };
+    printI32(dynamic_range.size); printNewline();        // 4
+    printI32(dynamic_range.capacity); printNewline();    // 4
+    printI32(dynamic_range[3]); printNewline();          // 7
+    printI32(sum(dynamic_range)); printNewline();        // 20
+
+    // Indexes can be any integer type and any expression
+    u8 two = 2;
+    i64 one = 1;
+    printI32(dynamic_range[two] + dynamic_range[one] + range[cast<i32>(one)]); printNewline();   // 16
+
+    // Copies are independent; static arrays copy by value, dynamic arrays copy their buffer
+    array<i32,2> rangeCopy = range;
+    rangeCopy[0] = 100;
+    printI32(range[0]); printNewline();                  // 2
+    array<i32> dynCopy = dynamic_range;
+    dynCopy[0] = 100;
+    printI32(dynamic_range[0]); printNewline();          // 2
+    printI32(heapAllocations()); printNewline();         // 2
+
+    // Assigning a list replaces the contents; a dynamic array gets a new buffer of the list's size
+    dynCopy = { 9, 8 };
+    printI32(dynCopy.size); printI32(dynCopy[1]); printNewline();   // 28
+    range = { range[1], range[0] };                      // reads the old values first: a swap
+    printI32(range[0]); printI32(range[1]); printNewline();         // 52
+    printI32(heapAllocations()); printNewline();         // 2
+
+    // Empty dynamic arrays have no buffer
+    array<f64> none;
+    array<f64> alsoNone = {};
+    printI32(none.size + alsoNone.capacity); printNewline();        // 0
+
+    // Arrays of structs and structs holding arrays, with field defaults
+    Grid g;
+    printI32(g.corners[1].y); printNewline();            // 7
+    g.cells[3] = 255;
+    g.corners[0].x = 4;
+    printU8(g.cells[3]); printNewline();                 // 255
+    array<Point> dynPts = { g.corners[0], g.corners[1] };
+    printI32(dynPts[0].x + dynPts[1].y); printNewline(); // 11
+
+    // References to arrays and to elements
+    bumpAll(gPrimes);
+    printI32(gPrimes[2]); printNewline();                // 6
+    i32 &cell := arr2d[1][1];
+    cell = 55;
+    printI32(arr2d[1][1]); printNewline();               // 55
+    printI32(gTable[1][0] + cast<i32>(gZeroes[1])); printNewline(); // 3
+
+    // bool and float elements
+    array<bool,3> flags = { true, false, 3 > 2 };
+    if (flags[0] && !flags[1] && flags[2]) { printString("flags ok\n"); };
+    array<f32> halves = { 0.5, 1.5 };
+    printF32(halves[0] + halves[1]); printNewline();     // 2.0
+};
+
+i32 main()
+{
+    demo();
+    printI32(heapAllocations()); printNewline();         // 0: every dynamic array was freed
+    return 0;
+};

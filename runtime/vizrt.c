@@ -267,6 +267,55 @@ void printString(const vizc_str* s) {
     if (s->size > 1) rt_write(s->data, (usize)(s->size - 1));
 }
 
+/* ------------------------------------------------------------------------ arrays */
+/*
+ * A dynamic array, array<T>, is 16 bytes: bytes 0..3 the size (number of elements), 4..7 the capacity,
+ * and 8..15 a pointer to a heap buffer of capacity packed elements. An empty array has no buffer.
+ * vizcomp passes the element size in bytes. Static arrays, array<T,N>, are just N packed elements.
+ */
+
+typedef struct vizc_arr {
+    i32 size;
+    i32 capacity;
+    void* data;
+} vizc_arr;
+
+/* a = count zeroed elements (size = capacity = count), where a holds nothing. */
+void vizc_arr_init(vizc_arr* a, i32 count, u64 elemSize) {
+    a->size = count;
+    a->capacity = count;
+    a->data = 0;
+    if (count > 0) {
+        u64 bytes = (u64)count * elemSize;
+        a->data = rt_alloc(bytes);
+        memset(a->data, 0, (usize)bytes);
+    }
+}
+
+/* dst = copy of src (capacity = size), where dst holds nothing. */
+void vizc_arr_copy(vizc_arr* dst, const vizc_arr* src, u64 elemSize) {
+    vizc_arr_init(dst, src->size, elemSize);
+    if (src->size > 0) memcpy(dst->data, src->data, (usize)((u64)src->size * elemSize));
+}
+
+/* Frees the buffer and leaves an empty array. */
+void vizc_arr_release(vizc_arr* a) {
+    rt_free(a->data);
+    a->data = 0;
+    a->size = 0;
+    a->capacity = 0;
+}
+
+/* An index outside 0..size-1: report it and exit with code 3. */
+void vizc_bounds_fail(i64 index, i64 size) {
+    rt_write("vizc: array index ", 18);
+    print_i64(index);
+    rt_write(" is out of range (size ", 23);
+    print_i64(size);
+    rt_write(")\n", 2);
+    ExitProcess(3);
+}
+
 /* --------------------------------------------------------------- function values */
 /*
  * A value of a VIZC function type ("function i32 Callback(i32);") is 32 bytes:

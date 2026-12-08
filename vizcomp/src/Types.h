@@ -7,7 +7,7 @@ namespace viz {
 struct StructDecl;
 struct FuncTypeDecl;
 
-enum class TypeKind { Void, I8, U8, I16, U16, I32, U32, I64, U64, F32, F64, Bool, String, Struct, Function };
+enum class TypeKind { Void, I8, U8, I16, U16, I32, U32, I64, U64, F32, F64, Bool, String, Array, DynArray, Struct, Function };
 
 // Built-in types are singletons; struct and function types are owned by their declarations,
 // so types compare by pointer.
@@ -20,6 +20,8 @@ struct Type {
     bool isSigned = false;
     StructDecl* structDecl = nullptr;
     FuncTypeDecl* funcDecl = nullptr; // for function types: "function i32 Callback(i32);"
+    const Type* elem = nullptr;       // arrays: the element type
+    uint64_t count = 0;               // static arrays: the number of elements
 
     bool isVoid() const { return kind == TypeKind::Void; }
     bool isInteger() const { return kind >= TypeKind::I8 && kind <= TypeKind::U64; }
@@ -29,6 +31,10 @@ struct Type {
     bool isFunction() const { return kind == TypeKind::Function; }
     bool isString() const { return kind == TypeKind::String; }
     bool isBool() const { return kind == TypeKind::Bool; }
+    bool isArray() const { return kind == TypeKind::Array; }       // array<T,N>: N packed T
+    bool isDynArray() const { return kind == TypeKind::DynArray; } // array<T>: size, capacity, data pointer
+    // Holds a heap buffer that copies duplicate and scope exit frees.
+    bool ownsHeap() const { return kind == TypeKind::String || kind == TypeKind::DynArray || kind == TypeKind::Function; }
 
     static const Type* voidTy();
     static const Type* i8();
@@ -43,6 +49,8 @@ struct Type {
     static const Type* f64();
     // 16 bytes: bytes 0..7 the size including the 0 terminator, 8..15 a pointer to the heap buffer.
     static const Type* string();
+    // array<elem,count>, or array<elem> when dynamic. Types are interned, so equal arrays compare by pointer.
+    static const Type* array(const Type* elem, uint64_t count, bool dynamic);
     static const Type* boolean(); // "bool": true or false, 1 byte in memory
     // The built-in numeric type spelled `name` ("u16", "f32", ...), or null.
     static const Type* numeric(const std::string& name);

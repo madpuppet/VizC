@@ -38,6 +38,11 @@ private:
     void emitStringInto(const Expr& e, const std::string& dst);
     void appendString(const std::string& dst, const Expr& e);
     std::string tempString();
+    std::string tempSlot(const Type* t);
+    void emitArrayInto(const InitListExpr& l, const std::string& dst); // static array at dst
+    void emitDynArrayInto(const InitListExpr& l, const std::string& dst); // dynamic array at dst (holds nothing)
+    void boundsCheck(const std::string& idx, const std::string& count);
+    std::string constInit(const Expr& e, const Type* t);
     std::string callArg(const Param& p, const Expr& arg, std::vector<std::string>& temps);
     std::string tmp();
     std::string alignSuffix(const Type* t) const;

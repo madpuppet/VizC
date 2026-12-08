@@ -159,7 +159,7 @@ i32 useIt()
   compare with `==` and `!=`). `&&` `||` and `!` work on bools, and `&&` `||` only evaluate their right side
   when it decides the result. Precedence follows C: `||` lowest, then `&&`, `|`, `^`, `&`, `== !=`,
   `< > <= >=`, `+ -`, `* / %`, then unary `-` and `!`.
-  Compound assignment `+= -= *= /=` works on variables, fields and references: `x += v` is `x = x + v`, so
+  Compound assignment `+= -= *= /=` works on variables, fields, array elements and references: `x += v` is `x = x + v`, so
   `v` must have `x`'s type (`u8 b; b += cast<u8>(myInt);`).
 * **if:** `if (a > 0) { ... } elif (a == 0) { ... } else { ... };` The `elif` and `else` parts are optional,
   and the whole statement ends with `;`. A condition must be a `bool`, so write `if (x != 0)`, not `if (x)`.
@@ -186,6 +186,27 @@ i32 useIt()
   reference of exactly its type (no conversions). Parameters can be references (`void bump(Counter &c)`), which
   is also how to pass a struct to a function; arguments bind to them automatically. A global reference must refer
   to a global. Fields and return values can't be references yet.
+* **Arrays:** `array<T,N>` is a static array, `array<T>` a dynamic one.
+  ```c
+  array<i32,2> range = { 2, 5 };
+  array<array<i32,3>,2> arr2d = { { 1, 2, 3 }, { 4, 5, 6 } };
+  array<i32> dynamic_range = { 2, 5, 6, 7 };
+  i32 last = dynamic_range[dynamic_range.size - 1];
+  ```
+  * A static array is just N packed elements, laid out like a C array. Its `{ ... }` list must have exactly N
+    values; without one it starts zeroed (or at its struct elements' field defaults). `.size` is the constant N.
+  * A dynamic array is 16 bytes: bytes 0..3 the size, 4..7 the capacity, 8..15 a pointer to a heap buffer of
+    packed elements. A list sets size and capacity to its length; `{}` or no initialiser is empty, with no
+    buffer. `.size` and `.capacity` are read-only `i32`s.
+  * `a[i]` reads and writes elements, with any integer index. Every index is checked: a constant index into
+    a static array at compile time, anything else when it runs, which reports the index and size and exits
+    with code 3.
+  * Copies are independent: `b = a;` copies a static array's elements and duplicates a dynamic array's
+    buffer. Assigning a list replaces the contents. Dynamic arrays free their buffer when their block ends
+    or their function returns, like strings, and `heapAllocations()` counts their buffers.
+  * Elements can be numbers, bools, structs or static arrays. Static arrays can be locals, globals (with a
+    list of constants), struct fields, lambda captures and reference parameters. Dynamic arrays can be
+    locals, references and reference parameters (`array<i32> &values`).
 * **Strings:** `string msg = "hello\n";` A string is 16 bytes: bytes 0..7 hold the size including the 0
   terminator (so the buffer works as a C string), bytes 8..15 point to a heap buffer of that size. The empty
   string, `""` or a `string s;` with no initialiser, is size 0 with no buffer.
@@ -222,7 +243,7 @@ i32 useIt()
   `S_m(S* this, args)`, and struct layout matches the
   equivalent C struct.
 
-Not there yet: loops, pointers, arrays, struct parameters by value and
+Not there yet: loops, pointers, growing dynamic arrays (push/resize), struct and array parameters by value and
 return values, real destroy functions for captured values, and the reflection and visualisation features themselves.
 
 ## Tests
