@@ -2,6 +2,7 @@
 #include "Ast.h"
 #include <sstream>
 #include <string>
+#include <vector>
 
 namespace viz {
 
@@ -30,6 +31,10 @@ private:
     std::string emitAddr(const Expr& e);   // returns a ptr operand for an lvalue
     std::string emitCast(const std::string& v, const Type* from, const Type* to);
     std::string emitCall(const FuncDecl& fn, const std::string* thisPtr, const std::vector<ExprPtr>& args);
+    void emitLambdaInto(const LambdaExpr& l, const std::string& dst);
+    std::string emitFnCall(const MethodCallExpr& c);
+    std::string bytePtr(const std::string& base, int offset);
+    void releaseScopes(size_t downTo);
     std::string tmp();
     std::string alignSuffix(const Type* t) const;
 
@@ -38,6 +43,8 @@ private:
     std::ostringstream allocas_; // hoisted into the entry block
     std::ostringstream body_;
     int tmpCounter_ = 0;
+    // Function values owned by each open block, released (heap captures freed) when it ends.
+    std::vector<std::vector<std::string>> owned_;
     bool terminated_ = false;
 };
 

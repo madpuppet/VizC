@@ -100,6 +100,10 @@ void Parser::parseTopLevel(Module& m) {
         m.structs.push_back(parseStruct());
         return;
     }
+    if (check(Tok::KwFunction)) {
+        m.funcTypes.push_back(parseFuncType());
+        return;
+    }
 
     bool isExtern = match(Tok::KwExtern);
     if (!atTypeStart()) fail(peek().loc, "expected a declaration, found '" + peek().text + "'");
@@ -163,7 +167,49 @@ std::unique_ptr<StructDecl> Parser::parseStruct() {
     return s;
 }
 
-std::vector<Param> Parser::parseParams() {
+// function RET Name(T1 [name], T2& [name], ...);
+std::unique_ptr<FuncTypeDecl> Parser::parseFuncType() {
+    expect(Tok::KwFunction, "");
+    auto f = std::make_unique<FuncTypeDecl>();
+    f->sig.ret = parseType();
+    const Token& name = expect(Tok::Ident, "for the function type's name, e.g. 'function i32 Callback(i32);'");
+    f->name = name.text;
+    f->loc = name.loc;
+    f->sig.name = name.text;
+    f->sig.loc = name.loc;
+    f->sig.params = parseParams(true);
+    expect(Tok::Semi, "after function type declaration");
+    return f;
+}
+
+// [a, b] RET (params) { body }   -- the return type is optional
+ExprPtr Parser::parseLambda() {
+    const Token& open = expect(Tok::LBracket, "to open lambda captures");
+    auto l = std::make_unique<LambdaExpr>(open.loc);
+    if (!check(Tok::RBracket)) {
+        do {
+            const Token& n = expect(Tok::Ident, "for a captured variable");
+            Capture c;
+            c.name = n.text;
+            c.loc = n.loc;
+            l->captures.push_back(std::move(c));
+        } while (match(Tok::Comma));
+    }
+    expect(Tok::RBracket, "to close lambda captures");
+    l->fn = std::make_unique<FuncDecl>();
+    l->fn->name = "lambda";
+    l->fn->loc = open.loc;
+    l->fn->isLambda = true;
+    if (!check(Tok::LParen)) {
+        l->fn->ret = parseType();
+        l->hasRet = true;
+    }
+    l->fn->params = parseParams();
+    l->fn->body = parseBlock();
+    return l;
+}
+
+std::vector<Param> Parser::parseParams(bool namesOptional) {
     std::vector<Param> params;
     expect(Tok::LParen, "to open parameter list");
     if (check(Tok::KwVoid) && peek(1).kind == Tok::RParen) advance(); // f(void)
@@ -171,9 +217,12 @@ std::vector<Param> Parser::parseParams() {
         do {
             Param p;
             p.type = parseType();
-            const Token& n = expect(Tok::Ident, "for parameter name");
-            p.name = n.text;
-            p.loc = n.loc;
+            p.loc = p.type.loc;
+            if (!namesOptional || check(Tok::Ident)) {
+                const Token& n = expect(Tok::Ident, "for parameter name");
+                p.name = n.text;
+                p.loc = n.loc;
+            }
             params.push_back(std::move(p));
         } while (match(Tok::Comma));
     }
@@ -389,6 +438,8 @@ ExprPtr Parser::parsePrimary() {
     case Tok::KwThis:
         advance();
         return std::make_unique<ThisExpr>(t.loc);
+    case Tok::LBracket:
+        return parseLambda();
     case Tok::Ident: {
         advance();
         if (check(Tok::LParen)) {

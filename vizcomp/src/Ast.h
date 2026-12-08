@@ -22,17 +22,20 @@ struct TypeRef {
 };
 
 struct VarSymbol {
-    enum class Storage { Global, Local, Param };
+    // Capture: a lambda's copy of a captured variable, stored in the lambda's capture block.
+    enum class Storage { Global, Local, Param, Capture };
     std::string name;
     const Type* type = nullptr;
     Storage storage = Storage::Local;
     bool isRef = false; // a reference: its storage holds the address of the object it refers to
     std::string irName; // "@name" for globals, "%name" / "%name.N" for locals
+    unsigned captureIndex = 0; // Capture: field index in the lambda's capture block
+    std::string envType;       // Capture: LLVM type of that block, e.g. "%main.lambda.1.env"
 };
 
 // ---------------------------------------------------------------- expressions
 
-enum class ExprKind { IntLit, FloatLit, VarRef, This, Member, Unary, Binary, Call, MethodCall, Cast };
+enum class ExprKind { IntLit, FloatLit, VarRef, This, Member, Unary, Binary, Call, MethodCall, Cast, Lambda };
 
 struct Expr {
     ExprKind kind;
@@ -92,9 +95,11 @@ struct CallExpr : Expr {
     CallExpr(SourceLoc l, std::string c) : Expr(ExprKind::Call, l), callee(std::move(c)) {}
 };
 
+// obj.method(args), or obj(args) with method "": the nameless method of a struct, or
+// calling a function value (a variable of a function type such as "Callback").
 struct MethodCallExpr : Expr {
     ExprPtr object;
-    std::string method; // "" calls the struct's nameless method: obj(args)
+    std::string method; // "" calls the struct's nameless method / the function value
     std::vector<ExprPtr> args;
     FuncDecl* fn = nullptr;
     MethodCallExpr(SourceLoc l, ExprPtr o, std::string m)
@@ -107,6 +112,29 @@ struct CastExpr : Expr {
     bool isImplicit;
     CastExpr(SourceLoc l, TypeRef t, ExprPtr e, bool implicit)
         : Expr(ExprKind::Cast, l), target(std::move(t)), operand(std::move(e)), isImplicit(implicit) {}
+};
+
+struct BlockStmt;
+
+// A variable captured by value: "[a, b]".
+struct Capture {
+    std::string name;
+    SourceLoc loc;
+    ExprPtr value; // the captured variable, read in the enclosing function when the lambda is created
+    VarSymbol sym; // the lambda's own copy
+    unsigned offset = 0;
+};
+
+// "[captures] RET (params) { body }". It can only be stored in a variable of a function type.
+struct LambdaExpr : Expr {
+    std::vector<Capture> captures;
+    std::unique_ptr<FuncDecl> fn; // the lambda's body, emitted as "@<outer>.lambda.N(ptr %env, params...)"
+    bool hasRet = false;          // return type written explicitly
+    std::string envType;          // LLVM type of the capture block; "" when nothing is captured
+    unsigned dataSize = 0;        // bytes of captured data
+    bool onHeap = false;          // more than 15 bytes: captures live in a heap block
+    explicit LambdaExpr(SourceLoc l);
+    ~LambdaExpr() override;
 };
 
 // ----------------------------------------------------------------- statements
@@ -172,6 +200,7 @@ struct FuncDecl {
     bool isExtern = false;
     bool isRuntime = false;          // declared automatically: a vizrt function
     StructDecl* owner = nullptr;     // set for methods
+    bool isLambda = false;           // takes the capture block as its first parameter, %env
     std::string irName;              // "@name", "@Struct_method", or "@Struct_call" for a nameless method
 };
 
@@ -201,6 +230,17 @@ struct StructDecl {
     }
 };
 
+// "function i32 Callback(i32);" declares a function type. A value of the type is 32 bytes:
+//   captures of up to 15 bytes: bytes 0..14 hold them and byte 15 is 0xff
+//   more than 15 bytes:         bytes 0..7 point to a heap block holding them, 8..15 are its size
+//   bytes 16..23: the destroy function, bytes 24..31: the function to call (the action)
+struct FuncTypeDecl {
+    std::string name;
+    SourceLoc loc;
+    FuncDecl sig; // return type and parameters; parameter names are optional
+    Type type;
+};
+
 struct GlobalVarDecl {
     TypeRef type;
     std::string name;
@@ -212,8 +252,13 @@ struct GlobalVarDecl {
 
 struct Module {
     std::vector<std::unique_ptr<StructDecl>> structs;
+    std::vector<std::unique_ptr<FuncTypeDecl>> funcTypes;
     std::vector<std::unique_ptr<GlobalVarDecl>> globals;
     std::vector<std::unique_ptr<FuncDecl>> funcs;
+    std::vector<LambdaExpr*> lambdas; // filled in by Sema; owned by the expressions
 };
+
+inline LambdaExpr::LambdaExpr(SourceLoc l) : Expr(ExprKind::Lambda, l) {}
+inline LambdaExpr::~LambdaExpr() = default;
 
 } // namespace viz

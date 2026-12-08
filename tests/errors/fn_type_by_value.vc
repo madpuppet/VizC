@@ -1,0 +1,4 @@
+// expect: function type 'Callback' is not supported as a parameter type yet (pass it by reference: Callback &name)
+function i32 Callback(i32);
+i32 use(Callback cb) { return cb(1); };
+i32 main() { return 0; };

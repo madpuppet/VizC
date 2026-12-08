@@ -12,9 +12,9 @@ enum class Tok {
     IntLit,
     FloatLit,
     // keywords
-    KwU8, KwI32, KwF64, KwVoid, KwStruct, KwReturn, KwExtern, KwThis,
+    KwU8, KwI32, KwF64, KwVoid, KwStruct, KwReturn, KwExtern, KwThis, KwFunction,
     // punctuation
-    LParen, RParen, LBrace, RBrace, Semi, Comma, Dot, Assign, Bind,
+    LParen, RParen, LBrace, RBrace, LBracket, RBracket, Semi, Comma, Dot, Assign, Bind,
     Plus, Minus, Star, Slash, Percent, Pipe, Amp, Caret,
 };
 

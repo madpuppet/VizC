@@ -25,7 +25,9 @@ private:
     void parseTopLevel(Module& m);
     std::unique_ptr<StructDecl> parseStruct();
     std::unique_ptr<FuncDecl> parseFunctionRest(TypeRef ret, std::string name, SourceLoc loc, bool isExtern);
-    std::vector<Param> parseParams();
+    std::vector<Param> parseParams(bool namesOptional = false);
+    std::unique_ptr<FuncTypeDecl> parseFuncType();
+    ExprPtr parseLambda();
 
     std::unique_ptr<BlockStmt> parseBlock();
     StmtPtr parseStmt();

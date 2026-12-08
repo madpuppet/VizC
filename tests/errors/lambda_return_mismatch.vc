@@ -1,0 +1,6 @@
+// expect: lambda returns f64 but 'Callback' returns i32
+function i32 Callback(i32);
+i32 main() {
+    Callback cb = [] f64 (i32 p) { return 1.5; };
+    return 0;
+};

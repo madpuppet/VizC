@@ -21,10 +21,13 @@ const char* tokName(Tok t) {
     case Tok::KwReturn: return "'return'";
     case Tok::KwExtern: return "'extern'";
     case Tok::KwThis: return "'this'";
+    case Tok::KwFunction: return "'function'";
     case Tok::LParen: return "'('";
     case Tok::RParen: return "')'";
     case Tok::LBrace: return "'{'";
     case Tok::RBrace: return "'}'";
+    case Tok::LBracket: return "'['";
+    case Tok::RBracket: return "']'";
     case Tok::Semi: return "';'";
     case Tok::Comma: return "','";
     case Tok::Dot: return "'.'";
@@ -111,6 +114,8 @@ Token Lexer::next() {
     case ')': t.kind = Tok::RParen; break;
     case '{': t.kind = Tok::LBrace; break;
     case '}': t.kind = Tok::RBrace; break;
+    case '[': t.kind = Tok::LBracket; break;
+    case ']': t.kind = Tok::RBracket; break;
     case ';': t.kind = Tok::Semi; break;
     case ',': t.kind = Tok::Comma; break;
     case '.': t.kind = Tok::Dot; break;
@@ -213,7 +218,7 @@ Token Lexer::lexIdentOrKeyword() {
     static const std::unordered_map<std::string, Tok> keywords = {
         {"u8", Tok::KwU8},         {"i32", Tok::KwI32},       {"f64", Tok::KwF64},
         {"void", Tok::KwVoid},     {"struct", Tok::KwStruct}, {"return", Tok::KwReturn},
-        {"extern", Tok::KwExtern}, {"this", Tok::KwThis},
+        {"extern", Tok::KwExtern}, {"this", Tok::KwThis},     {"function", Tok::KwFunction},
     };
     Token t;
     t.loc = loc_;

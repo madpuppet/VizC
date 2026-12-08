@@ -64,7 +64,9 @@ Errors are printed as `file(line,col): error: message`, so Visual Studio's Error
   `main` and passes its result to `ExitProcess`.
 * clang links with `-nostdlib /NODEFAULTLIB`, so `kernel32.lib` is the only default library.
 * `runtime\vizrt.c` provides output through `WriteFile` and the helpers LLVM-generated code expects:
-  `memcpy`, `memmove`, `memset`, `memcmp`, `__chkstk` and `_fltused`.
+  `memcpy`, `memmove`, `memset`, `memcmp`, `__chkstk` and `_fltused`. It also manages function values:
+  `vizc_fn_alloc`, `vizc_fn_release`, `vizc_fn_copy`, `vizc_fn_assign` (heap blocks come from
+  `HeapAlloc`/`HeapFree` on the process heap), the `vizc_fn_destroy` stub, and `vizc_fn_empty`.
 * `extern` can call any Windows API function or other library that doesn't need the C runtime
   (see `tests\run\win32.vc`). Libraries that depend on the C runtime won't link.
 
@@ -79,6 +81,7 @@ These are available in every VIZC program without an `extern` declaration:
 | `printChar(i32)` | Print one character code |
 | `printNewline()` | Print `\n` |
 | `exitProcess(i32)` | Exit immediately with a code |
+| `heapAllocations()` | Number of lambda capture blocks currently on the heap (returns `i32`; `0` when all are freed) |
 
 ## The language so far
 
@@ -119,6 +122,16 @@ i32 main()
 
 // Windows API functions
 extern i32 MulDiv(i32 number, i32 numerator, i32 denominator);
+
+// Function types and lambdas
+function i32 Callback(i32);                  // a type: takes an i32, returns an i32
+
+i32 useIt()
+{
+    i32 val = 10;
+    Callback myCall = [val] (i32 param) { return param + 5 + val; };
+    return myCall(5);                        // 20
+};
 ```
 
 * **Semicolons:** every statement and declaration ends with `;`, including structs, methods and
@@ -141,12 +154,33 @@ extern i32 MulDiv(i32 number, i32 numerator, i32 denominator);
   to a global. Fields and return values can't be references yet.
 * **Nameless methods:** a struct can have one method without a name, `i32 (i32 x) { ... };`. It is called
   on the object as if the object were a function: `counter(10)`, `s.inner(1)`, or `this(1)` inside a method.
+* **Function types and lambdas:** `function i32 Callback(i32);` declares a function type (parameter names are
+  optional). A lambda, `[captures] RET (params) { body }`, can be stored in a variable of that type and called
+  like a function: `myCall(5)`. Details:
+  * The return type is optional; if it's written it must match. Parameters must match exactly (types and `&`).
+    Like any function returning a value, the body must end with `return`.
+  * Captures are copied by value when the lambda is made. Inside a method, a capture can name a field
+    (`[count]`). The body can only see its captures, its parameters, globals and functions; using an
+    uncaptured local is an error. A lambda may change its own captures, and the change persists between its calls.
+  * A function value is 32 bytes. Captures of up to 15 bytes are stored in bytes 0..14 and byte 15 is `0xff`.
+    Larger captures go in a heap block: bytes 0..7 point to it and 8..15 hold its size. Bytes 16..23 hold the
+    destroy function (a stub until VIZC has destructors) and 24..31 the action, the lambda's code, which is
+    called with a pointer to the captures followed by the arguments. Lambdas are named after the function
+    they're written in (`main.lambda.1`), which is how they appear in `--list` and, unless the optimiser
+    inlined them, in the `--map` file.
+  * Copying (`Callback b = a;` or `b = a;`) duplicates a heap block, so every value owns its captures.
+    Assigning a new lambda releases the old captures first. Function values are released, and their heap
+    blocks freed, when their block ends or the function returns.
+  * A function value declared without a lambda is empty; calling it prints an error and exits with code 3.
+  * Function values can be local variables, references (`Callback &r := myCall;`) and reference parameters
+    (`i32 callTwice(Callback &cb, i32 v)`). They can't be globals, fields, by-value parameters, return values
+    or captures yet.
 * **Linking:** globals and functions keep their names. A method `S.m(args)` is the C-callable function
   `S_m(S* this, args)`, a nameless method is `S_call(S* this, args)`, and struct layout matches the
   equivalent C struct.
 
 Not there yet: control flow (`if`, loops, comparisons), pointers, arrays, strings, struct parameters by value and
-return values, and the reflection and visualisation features themselves.
+return values, real destroy functions for captured values, and the reflection and visualisation features themselves.
 
 ## Tests
 

@@ -2,8 +2,9 @@
  * vizrt: the VIZC runtime.
  *
  * VIZC programs never link the C runtime. This file gives them output and exit straight
- * from kernel32, and supplies the helpers that LLVM-generated code expects to find
- * (memcpy, memmove, memset, memcmp, __chkstk, _fltused).
+ * from kernel32, supplies the helpers that LLVM-generated code expects to find
+ * (memcpy, memmove, memset, memcmp, __chkstk, _fltused), and manages function values
+ * (lambdas): their heap blocks, copies and releases.
  *
  * vizcomp compiles it with clang -ffreestanding into every exe. It is plain C with no
  * #includes; the few Win32 functions it needs are declared below.
@@ -23,6 +24,9 @@ typedef void* HANDLE;
 __declspec(dllimport) HANDLE __stdcall GetStdHandle(u32 nStdHandle);
 __declspec(dllimport) int __stdcall WriteFile(HANDLE h, const void* buf, u32 len, u32* written, void* overlapped);
 __declspec(dllimport) __declspec(noreturn) void __stdcall ExitProcess(u32 code);
+__declspec(dllimport) HANDLE __stdcall GetProcessHeap(void);
+__declspec(dllimport) void* __stdcall HeapAlloc(HANDLE heap, u32 flags, usize bytes);
+__declspec(dllimport) int __stdcall HeapFree(HANDLE heap, u32 flags, void* mem);
 
 static void rt_write(const char* buf, usize len) {
     static HANDLE out;
@@ -171,3 +175,84 @@ void printF64(double v) {
 }
 
 void exitProcess(i32 code) { ExitProcess((u32)code); }
+
+/* --------------------------------------------------------------- function values */
+/*
+ * A value of a VIZC function type ("function i32 Callback(i32);") is 32 bytes:
+ *   captures of up to 15 bytes: bytes 0..14 hold them, byte 15 is 0xff
+ *   more than 15 bytes:         bytes 0..7 point to a heap block holding them, 8..15 are its size
+ *   bytes 16..23: destroy function, called with the captures before they are freed (a stub for now)
+ *   bytes 24..31: action, the lambda's code, called with the captures as its first argument
+ * vizcomp emits the creation and the calls inline and uses the functions below for the rest.
+ */
+
+typedef struct vizc_fn {
+    u8 data[16];
+    void (*destroy)(void* captures);
+    void* action;
+} vizc_fn;
+
+#define VIZC_FN_INLINE 0xff
+
+static i32 rt_live_blocks; /* heap capture blocks not yet freed */
+
+/* Number of heap capture blocks currently allocated; 0 once every function value is released. */
+i32 heapAllocations(void) { return rt_live_blocks; }
+
+void* vizc_fn_alloc(u64 size) {
+    void* p = HeapAlloc(GetProcessHeap(), 0, (usize)size);
+    if (!p) {
+        rt_write("vizc: out of memory for lambda captures\n", 40);
+        ExitProcess(3);
+    }
+    ++rt_live_blocks;
+    return p;
+}
+
+/* Generated destroy functions will run the captured values' destructors; there are none yet. */
+void vizc_fn_destroy(void* captures) { (void)captures; }
+
+/* The action of a function value that was never given a lambda. */
+void vizc_fn_empty(void) {
+    rt_write("vizc: called an empty function value\n", 37);
+    ExitProcess(3);
+}
+
+static int fn_on_heap(const vizc_fn* f) { return f->data[15] != VIZC_FN_INLINE; }
+static void* fn_heap_block(const vizc_fn* f) { return *(void* const*)f->data; }
+static u64 fn_heap_size(const vizc_fn* f) { return *(const u64*)(f->data + 8); }
+
+static void fn_set_empty(vizc_fn* f) {
+    memset(f, 0, sizeof *f);
+    f->data[15] = VIZC_FN_INLINE;
+    f->action = (void*)vizc_fn_empty;
+}
+
+/* Destroys the captures, frees a heap block, and leaves f empty. */
+void vizc_fn_release(vizc_fn* f) {
+    void* captures = fn_on_heap(f) ? fn_heap_block(f) : (void*)f->data;
+    if (f->destroy && captures) f->destroy(captures);
+    if (fn_on_heap(f) && captures) {
+        HeapFree(GetProcessHeap(), 0, captures);
+        --rt_live_blocks;
+    }
+    fn_set_empty(f);
+}
+
+/* dst = copy of src, where dst holds nothing that needs releasing. Heap captures are duplicated. */
+void vizc_fn_copy(vizc_fn* dst, const vizc_fn* src) {
+    memcpy(dst, src, sizeof *dst);
+    if (fn_on_heap(src) && fn_heap_block(src)) {
+        u64 size = fn_heap_size(src);
+        void* block = vizc_fn_alloc(size);
+        memcpy(block, fn_heap_block(src), (usize)size);
+        *(void**)dst->data = block;
+    }
+}
+
+/* dst = src, where dst already holds a value. */
+void vizc_fn_assign(vizc_fn* dst, const vizc_fn* src) {
+    if (dst == src) return;
+    vizc_fn_release(dst);
+    vizc_fn_copy(dst, src);
+}

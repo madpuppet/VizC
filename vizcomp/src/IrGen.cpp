@@ -17,7 +17,13 @@ std::string llvmDouble(double d) {
 
 // The value a variable of type t starts with when it has no initialiser: zero, or for a
 // struct, each field's default value (e.g. "i32 count = 5;") and zero for the rest.
+// An empty function value: no captures (byte 15 = 0xff marks them as inline), no destroy function,
+// and an action that reports the call of an empty function and exits.
+static const char* kEmptyFn =
+    "{ [16 x i8] c\"\\00\\00\\00\\00\\00\\00\\00\\00\\00\\00\\00\\00\\00\\00\\00\\FF\", ptr null, ptr @vizc_fn_empty }";
+
 static std::string defaultValue(const Type* t) {
+    if (t->isFunction()) return kEmptyFn;
     if (!t->isStruct()) return t->isFloat() ? "0.0" : "0";
     std::string s = "{ ";
     const StructDecl* sd = t->structDecl;
@@ -46,6 +52,29 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
     for (auto& s : m.structs) emitStructType(*s);
     if (!m.structs.empty()) out_ << "\n";
 
+    // Function values and the capture blocks of lambdas.
+    if (!m.funcTypes.empty()) {
+        out_ << "%vizc.fn = type { [16 x i8], ptr, ptr } ; captures (or heap ptr + size), destroy, action\n";
+        for (auto* l : m.lambdas) {
+            if (l->envType.empty()) continue;
+            out_ << l->envType << " = type { ";
+            bool first = true;
+            for (auto& c : l->captures) {
+                if (!c.value) continue;
+                out_ << (first ? "" : ", ") << c.sym.type->llvmName;
+                first = false;
+            }
+            out_ << " } ; " << l->dataSize << " bytes, " << (l->onHeap ? "on the heap" : "inline") << "\n";
+        }
+        out_ << "\n";
+        out_ << "declare ptr @vizc_fn_alloc(i64)\n"
+                "declare void @vizc_fn_destroy(ptr)\n"
+                "declare void @vizc_fn_release(ptr)\n"
+                "declare void @vizc_fn_copy(ptr, ptr)\n"
+                "declare void @vizc_fn_assign(ptr, ptr)\n"
+                "declare void @vizc_fn_empty()\n\n";
+    }
+
     for (auto& g : m.globals) emitGlobal(*g);
     if (!m.globals.empty()) out_ << "\n";
 
@@ -55,6 +84,7 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
 
     for (auto& s : m.structs)
         for (auto& meth : s->methods) emitFunction(*meth);
+    for (auto* l : m.lambdas) emitFunction(*l->fn);
     bool hasMain = false;
     for (auto& fn : m.funcs) {
         if (fn->isExtern) continue;
@@ -104,8 +134,9 @@ void IrGen::emitGlobal(const GlobalVarDecl& g) {
 std::string IrGen::signature(const FuncDecl& fn, bool withNames) {
     std::string s = fn.ret.type->llvmName + " " + fn.irName + "(";
     bool first = true;
-    if (fn.owner) {
-        s += withNames ? "ptr noundef %this" : "ptr noundef";
+    if (fn.owner || fn.isLambda) {
+        const char* self = fn.isLambda ? "ptr noundef %env" : "ptr noundef %this";
+        s += withNames ? self : "ptr noundef";
         first = false;
     }
     for (auto& p : fn.params) {
@@ -124,6 +155,7 @@ void IrGen::emitFunction(const FuncDecl& fn) {
     body_.str("");
     tmpCounter_ = 0;
     terminated_ = false;
+    owned_.clear();
 
     // Parameters live in stack slots like any local; LLVM's mem2reg cleans this up.
     for (auto& p : fn.params) {
@@ -139,7 +171,7 @@ void IrGen::emitFunction(const FuncDecl& fn) {
         else body_ << "  unreachable\n"; // Sema already reported the missing return
     }
 
-    out_ << "define dso_local " << signature(fn, true) << " {\nentry:\n" << allocas_.str() << body_.str() << "}\n\n";
+    out_ << (fn.isLambda ? "define internal " : "define dso_local ") << signature(fn, true) << " {\nentry:\n" << allocas_.str() << body_.str() << "}\n\n";
 }
 
 // ----------------------------------------------------------------- statements
@@ -147,9 +179,13 @@ void IrGen::emitFunction(const FuncDecl& fn) {
 void IrGen::emitStmt(const Stmt& s) {
     if (terminated_) return; // unreachable code after return
     switch (s.kind) {
-    case StmtKind::Block:
+    case StmtKind::Block: {
+        owned_.emplace_back();
         for (auto& st : static_cast<const BlockStmt&>(s).stmts) emitStmt(*st);
+        if (!terminated_) releaseScopes(owned_.size() - 1);
+        owned_.pop_back();
         break;
+    }
     case StmtKind::VarDecl: {
         auto& d = static_cast<const VarDeclStmt&>(s);
         const Type* t = d.sym.type;
@@ -160,6 +196,18 @@ void IrGen::emitStmt(const Stmt& s) {
             break;
         }
         allocas_ << "  " << d.sym.irName << " = alloca " << t->llvmName << alignSuffix(t) << "\n";
+        if (t->isFunction()) {
+            if (d.init && d.init->kind == ExprKind::Lambda)
+                emitLambdaInto(static_cast<const LambdaExpr&>(*d.init), d.sym.irName);
+            else if (d.init) { // a copy duplicates heap captures
+                std::string src = emitAddr(*d.init);
+                body_ << "  call void @vizc_fn_copy(ptr " << d.sym.irName << ", ptr " << src << ")\n";
+            }
+            else
+                body_ << "  store %vizc.fn " << kEmptyFn << ", ptr " << d.sym.irName << ", align 8\n";
+            owned_.back().push_back(d.sym.irName);
+            break;
+        }
         // Locals without an initialiser start zeroed.
         std::string v = d.init ? emitExpr(*d.init) : defaultValue(t);
         body_ << "  store " << t->llvmName << " " << v << ", ptr " << d.sym.irName << alignSuffix(t) << "\n";
@@ -173,9 +221,20 @@ void IrGen::emitStmt(const Stmt& s) {
                   << ", align 8\n";
             break;
         }
+        const Type* t = a.target->type;
+        if (t->isFunction()) {
+            std::string dst = emitAddr(*a.target);
+            if (a.value->kind == ExprKind::Lambda) {
+                body_ << "  call void @vizc_fn_release(ptr " << dst << ")\n";
+                emitLambdaInto(static_cast<const LambdaExpr&>(*a.value), dst);
+            } else {
+                std::string src = emitAddr(*a.value);
+                body_ << "  call void @vizc_fn_assign(ptr " << dst << ", ptr " << src << ")\n";
+            }
+            break;
+        }
         std::string v = emitExpr(*a.value);
         std::string addr = emitAddr(*a.target);
-        const Type* t = a.target->type;
         body_ << "  store " << t->llvmName << " " << v << ", ptr " << addr << alignSuffix(t) << "\n";
         break;
     }
@@ -183,8 +242,10 @@ void IrGen::emitStmt(const Stmt& s) {
         auto& r = static_cast<const ReturnStmt&>(s);
         if (r.value) {
             std::string v = emitExpr(*r.value);
+            releaseScopes(0);
             body_ << "  ret " << r.value->type->llvmName << " " << v << "\n";
         } else {
+            releaseScopes(0);
             body_ << "  ret void\n";
         }
         terminated_ = true;
@@ -202,6 +263,12 @@ std::string IrGen::emitAddr(const Expr& e) {
     switch (e.kind) {
     case ExprKind::VarRef: {
         const VarSymbol* sym = static_cast<const VarRefExpr&>(e).sym;
+        if (sym->storage == VarSymbol::Storage::Capture) { // the lambda's copy, in its capture block
+            std::string t = tmp();
+            body_ << "  " << t << " = getelementptr inbounds " << sym->envType << ", ptr %env, i32 0, i32 "
+                  << sym->captureIndex << "\n";
+            return t;
+        }
         if (!sym->isRef) return sym->irName;
         std::string t = tmp(); // a reference: load the address it holds
         body_ << "  " << t << " = load ptr, ptr " << sym->irName << ", align 8\n";
@@ -321,11 +388,85 @@ std::string IrGen::emitExpr(const Expr& e) {
     }
     case ExprKind::MethodCall: {
         auto& c = static_cast<const MethodCallExpr&>(e);
+        if (c.object->type->isFunction()) return emitFnCall(c);
         std::string self = emitAddr(*c.object);
         return emitCall(*c.fn, &self, c.args);
     }
+    case ExprKind::Lambda: break; // only stored into variables, by emitLambdaInto
     }
     return "undef";
+}
+
+// ------------------------------------------------------------- function values
+
+std::string IrGen::bytePtr(const std::string& base, int offset) {
+    std::string t = tmp();
+    body_ << "  " << t << " = getelementptr inbounds i8, ptr " << base << ", i64 " << offset << "\n";
+    return t;
+}
+
+// Releases the function values of the open blocks, innermost first, down to block `downTo`.
+void IrGen::releaseScopes(size_t downTo) {
+    for (size_t i = owned_.size(); i-- > downTo;)
+        for (auto it = owned_[i].rbegin(); it != owned_[i].rend(); ++it)
+            body_ << "  call void @vizc_fn_release(ptr " << *it << ")\n";
+}
+
+// Builds a function value at `dst` (which holds nothing that needs releasing).
+void IrGen::emitLambdaInto(const LambdaExpr& l, const std::string& dst) {
+    std::string env = dst;
+    if (!l.onHeap) {
+        // Up to 15 bytes of captures live in the value itself; byte 15 = 0xff says so.
+        body_ << "  store %vizc.fn " << kEmptyFn << ", ptr " << dst << ", align 8\n";
+    } else {
+        env = tmp();
+        body_ << "  " << env << " = call ptr @vizc_fn_alloc(i64 " << l.dataSize << ")\n";
+        body_ << "  store ptr " << env << ", ptr " << dst << ", align 8\n";
+        std::string sizePtr = bytePtr(dst, 8);
+        body_ << "  store i64 " << l.dataSize << ", ptr " << sizePtr << ", align 8\n";
+    }
+    for (auto& c : l.captures) {
+        if (!c.value) continue;
+        std::string v = emitExpr(*c.value);
+        std::string p = tmp();
+        body_ << "  " << p << " = getelementptr inbounds " << l.envType << ", ptr " << env << ", i32 0, i32 "
+              << c.sym.captureIndex << "\n";
+        body_ << "  store " << c.sym.type->llvmName << " " << v << ", ptr " << p << alignSuffix(c.sym.type) << "\n";
+    }
+    std::string destroyPtr = bytePtr(dst, 16);
+    body_ << "  store ptr @vizc_fn_destroy, ptr " << destroyPtr << ", align 8\n";
+    std::string actionPtr = bytePtr(dst, 24);
+    body_ << "  store ptr " << l.fn->irName << ", ptr " << actionPtr << ", align 8\n";
+}
+
+// cb(args): the captures are at the value itself (byte 15 = 0xff) or in the heap block it points to;
+// the action at bytes 24..31 is called with them as its first argument.
+std::string IrGen::emitFnCall(const MethodCallExpr& c) {
+    const FuncDecl& sig = *c.fn;
+    std::vector<std::string> vals; // arguments first, so they see (and can't invalidate) the value we call
+    for (size_t i = 0; i < c.args.size(); ++i)
+        vals.push_back(sig.params[i].type.isRef ? emitAddr(*c.args[i]) : emitExpr(*c.args[i]));
+    std::string fnv = emitAddr(*c.object);
+    std::string markerPtr = bytePtr(fnv, 15);
+    std::string marker = tmp(), isInline = tmp(), heap = tmp(), env = tmp();
+    body_ << "  " << marker << " = load i8, ptr " << markerPtr << ", align 1\n";
+    body_ << "  " << isInline << " = icmp eq i8 " << marker << ", -1\n";
+    body_ << "  " << heap << " = load ptr, ptr " << fnv << ", align 8\n";
+    body_ << "  " << env << " = select i1 " << isInline << ", ptr " << fnv << ", ptr " << heap << "\n";
+    std::string actionPtr = bytePtr(fnv, 24);
+    std::string action = tmp();
+    body_ << "  " << action << " = load ptr, ptr " << actionPtr << ", align 8\n";
+    std::string call = "call " + sig.ret.type->llvmName + " " + action + "(ptr noundef " + env;
+    for (size_t i = 0; i < c.args.size(); ++i)
+        call += std::string(", ") + (sig.params[i].type.isRef ? "ptr" : c.args[i]->type->llvmName) + " noundef " + vals[i];
+    call += ")";
+    if (sig.ret.type->isVoid()) {
+        body_ << "  " << call << "\n";
+        return "";
+    }
+    std::string t = tmp();
+    body_ << "  " << t << " = " << call << "\n";
+    return t;
 }
 
 } // namespace viz

@@ -22,6 +22,7 @@ static const char* opSpelling(Tok op) {
 }
 
 std::string displayName(const FuncDecl& fn) {
+    if (fn.isLambda) return "lambda";
     if (!fn.owner) return fn.name;
     return fn.name.empty() ? fn.owner->name + "()" : fn.owner->name + "." + fn.name;
 }
@@ -29,6 +30,7 @@ std::string displayName(const FuncDecl& fn) {
 // ------------------------------------------------------------------ top level
 
 void Sema::run(Module& m) {
+    module_ = &m;
     collect(m);
     checkStructCycles(m);
     for (auto& g : m.globals) checkGlobal(*g);
@@ -38,14 +40,23 @@ void Sema::run(Module& m) {
         for (auto& meth : s->methods) checkFunction(*meth);
 }
 
+// allowStruct also covers function types: both are passed by reference, never by value.
 bool Sema::resolveType(TypeRef& t, const char* context, bool allowVoid, bool allowStruct) {
     if (!t.type) {
         auto it = structs_.find(t.name);
-        if (it == structs_.end()) {
+        if (it != structs_.end()) {
+            t.type = &it->second->type;
+        } else if (auto ft = funcTypes_.find(t.name); ft != funcTypes_.end()) {
+            t.type = &ft->second->type;
+        } else {
             diag_.error(t.loc, "unknown type '" + t.name + "'");
             return false;
         }
-        t.type = &it->second->type;
+    }
+    if (t.type->isFunction() && !allowStruct) {
+        diag_.error(t.loc, "function type '" + t.name + "' is not supported as " + context +
+                               " yet (pass it by reference: " + t.name + " &name)");
+        return false;
     }
     if (t.isRef && t.type->isVoid()) {
         diag_.error(t.loc, "there are no references to void");
@@ -85,11 +96,32 @@ void Sema::collect(Module& m) {
         s->type.structDecl = s.get();
     }
 
+    // Function types: "function i32 Callback(i32);"
+    for (auto& f : m.funcTypes) {
+        if (structs_.count(f->name) || !funcTypes_.emplace(f->name, f.get()).second) {
+            diag_.error(f->loc, "type '" + f->name + "' is already declared");
+            continue;
+        }
+        f->type.kind = TypeKind::Function;
+        f->type.name = f->name;
+        f->type.llvmName = "%vizc.fn";
+        f->type.bits = 256;
+        f->type.align = 8;
+        f->type.funcDecl = f.get();
+    }
+    for (auto& f : m.funcTypes) {
+        resolveType(f->sig.ret, "a return type", true, false);
+        if (f->sig.ret.isRef) diag_.error(f->sig.ret.loc, "functions can't return references yet");
+        for (auto& p : f->sig.params) resolveType(p.type, "a parameter type", false, p.type.isRef);
+    }
+
     for (auto& s : m.structs) {
         for (size_t i = 0; i < s->fields.size(); ++i) {
             auto& f = s->fields[i];
             resolveType(f.type, "a field type", false, true);
             if (f.type.isRef) diag_.error(f.loc, "struct fields can't be references");
+            if (f.type.type && f.type.type->isFunction())
+                diag_.error(f.loc, "struct fields can't hold function values yet; use a local variable");
             for (size_t j = 0; j < i; ++j)
                 if (s->fields[j].name == f.name) diag_.error(f.loc, "duplicate field '" + f.name + "'");
         }
@@ -123,6 +155,7 @@ void Sema::collect(Module& m) {
     for (auto& fn : m.funcs) {
         fn->irName = "@" + fn->name;
         if (structs_.count(fn->name)) diag_.error(fn->loc, "'" + fn->name + "' is already a struct name");
+        if (funcTypes_.count(fn->name)) diag_.error(fn->loc, "'" + fn->name + "' is already a function type name");
         if (claimIrName(fn->name, fn->loc, "function '" + fn->name + "'")) funcs_[fn->name] = fn.get();
         declareFunction(*fn);
     }
@@ -148,9 +181,10 @@ void Sema::collect(Module& m) {
         {"printChar", Type::voidTy(), {{Type::i32(), "c"}}},
         {"printNewline", Type::voidTy(), {}},
         {"exitProcess", Type::voidTy(), {{Type::i32(), "code"}}},
+        {"heapAllocations", Type::i32(), {}},
     };
     for (const RuntimeFn& r : runtimeFns) {
-        if (irNames_.count(r.name) || structs_.count(r.name)) continue;
+        if (irNames_.count(r.name) || structs_.count(r.name) || funcTypes_.count(r.name)) continue;
         bool isGlobal = false;
         for (auto& g : m.globals) isGlobal |= g->name == r.name;
         if (isGlobal) continue;
@@ -172,12 +206,15 @@ void Sema::collect(Module& m) {
 
     for (auto& g : m.globals) {
         resolveType(g->type, "a variable type", false, true);
+        if (g->type.type && g->type.type->isFunction())
+            diag_.error(g->loc, "global variables can't hold function values yet; use a local variable");
         g->sym.name = g->name;
         g->sym.type = g->type.type;
         g->sym.isRef = g->type.isRef;
         g->sym.storage = VarSymbol::Storage::Global;
         g->sym.irName = "@" + g->name;
-        if (structs_.count(g->name)) diag_.error(g->loc, "'" + g->name + "' is already a struct name");
+        if (structs_.count(g->name) || funcTypes_.count(g->name))
+            diag_.error(g->loc, "'" + g->name + "' is already a type name");
         if (claimIrName(g->name, g->loc, "global '" + g->name + "'")) globals_[g->name] = &g->sym;
     }
 }
@@ -255,15 +292,21 @@ void Sema::checkGlobal(GlobalVarDecl& g) {
     evalConstant(*g.init, cv, &diag_);
 }
 
-void Sema::checkFunction(FuncDecl& fn) {
+void Sema::checkFunction(FuncDecl& fn, std::vector<Capture>* captures) {
     curFn_ = &fn;
     afterReturn_ = false;
     warnedUnreachable_ = false;
     localNameCounts_.clear();
     localNameCounts_["this"] = 1;
+    localNameCounts_["env"] = 1; // a lambda's capture block parameter
     scopes_.clear();
     scopes_.emplace_back();
+    if (captures)
+        for (auto& c : *captures)
+            if (c.value) scopes_.back()[c.name] = &c.sym;
     for (auto& p : fn.params) {
+        if (captures && scopes_.back().count(p.name))
+            diag_.error(p.loc, "parameter '" + p.name + "' has the same name as a captured variable");
         p.sym.name = p.name;
         p.sym.type = p.type.type;
         p.sym.isRef = p.type.isRef;
@@ -272,8 +315,13 @@ void Sema::checkFunction(FuncDecl& fn) {
         scopes_.back()[p.name] = &p.sym;
     }
     checkBlock(*fn.body, false);
-    if (fn.ret.type && !fn.ret.type->isVoid() && !afterReturn_)
-        diag_.error(fn.loc, "function '" + fn.name + "' must end with a return statement");
+    if (fn.ret.type && !fn.ret.type->isVoid() && !afterReturn_) {
+        if (fn.isLambda)
+            diag_.error(fn.body->loc, "lambda must end with a return statement (its function type returns " +
+                                          fn.ret.type->name + ")");
+        else
+            diag_.error(fn.loc, "function '" + fn.name + "' must end with a return statement");
+    }
     scopes_.clear();
     curFn_ = nullptr;
 }
@@ -325,6 +373,8 @@ void Sema::checkStmt(Stmt& s) {
             }
         } else if (d.init && d.initIsBind) {
             diag_.error(d.init->loc, "':=' binds references, and '" + d.name + "' is not a reference; use '='");
+        } else if (d.init && d.init->kind == ExprKind::Lambda) {
+            if (typeOk) storeLambda(d.init, d.type.type, "'" + d.name + "'");
         } else if (d.init) {
             checkExpr(d.init);
             if (typeOk) coerce(d.init, d.type.type, "initialiser of '" + d.name + "'");
@@ -340,6 +390,15 @@ void Sema::checkStmt(Stmt& s) {
     case StmtKind::Assign: {
         auto& a = static_cast<AssignStmt&>(s);
         checkExpr(a.target);
+        if (a.value->kind == ExprKind::Lambda && !a.isBind) {
+            if (!a.target->type) break;
+            if (!isLValue(*a.target)) {
+                diag_.error(a.loc, "left side of '=' is not assignable");
+                break;
+            }
+            storeLambda(a.value, a.target->type, "the left side");
+            break;
+        }
         checkExpr(a.value);
         if (!a.target->type) break;
         if (a.isBind) {
@@ -410,6 +469,11 @@ bool Sema::requireValue(Expr& e, const char* what) {
         diag_.error(e.loc, "struct value of type '" + e.type->name + "' cannot be used as " + what);
         return false;
     }
+    if (e.type->isFunction()) {
+        diag_.error(e.loc, "function value of type '" + e.type->name + "' cannot be used as " + what +
+                               "; call it with ()");
+        return false;
+    }
     return true;
 }
 
@@ -423,7 +487,7 @@ bool Sema::coerce(ExprPtr& e, const Type* to, const std::string& context) {
         diag_.error(e->loc, "a void call has no value to use in " + context);
         return false;
     }
-    if (e->type->isStruct() || to->isStruct()) {
+    if (e->type->isStruct() || to->isStruct() || e->type->isFunction() || to->isFunction()) {
         diag_.error(e->loc, "cannot convert " + e->type->name + " to " + to->name + " in " + context);
         return false;
     }
@@ -527,6 +591,11 @@ void Sema::checkExpr(ExprPtr& e) {
             std::string name = v.name;
             e = std::make_unique<MemberExpr>(loc, std::make_unique<ThisExpr>(loc), name);
             checkExpr(e);
+            break;
+        }
+        if (capturable(v.name)) {
+            diag_.error(v.loc, "'" + v.name + "' is not captured by the lambda; add it to the captures, e.g. [" +
+                                   v.name + "]");
             break;
         }
         auto g = globals_.find(v.name);
@@ -653,6 +722,11 @@ void Sema::checkExpr(ExprPtr& e) {
             checkExpr(e);
             break;
         }
+        if (capturable(c.callee)) {
+            diag_.error(c.loc, "'" + c.callee + "' is not captured by the lambda; function values can't be captured yet");
+            for (auto& a : c.args) checkExpr(a);
+            break;
+        }
         if (globals_.count(c.callee)) {
             callNameless(std::make_unique<VarRefExpr>(c.loc, c.callee));
             break;
@@ -677,6 +751,17 @@ void Sema::checkExpr(ExprPtr& e) {
         checkExpr(c.object);
         if (!c.object->type) {
             for (auto& a : c.args) checkExpr(a);
+            break;
+        }
+        if (c.object->type->isFunction()) {
+            // cb(args): call a function value through its action pointer.
+            if (!c.method.empty()) {
+                diag_.error(c.loc, "'." + c.method + "()' called on a function value; call it directly with ()");
+                break;
+            }
+            c.fn = &c.object->type->funcDecl->sig;
+            checkArgs(c.args, *c.fn, c.loc);
+            c.type = c.fn->ret.type ? c.fn->ret.type : Type::i32();
             break;
         }
         if (!c.object->type->isStruct()) {
@@ -720,7 +805,111 @@ void Sema::checkExpr(ExprPtr& e) {
         c.type = c.fn->ret.type ? c.fn->ret.type : Type::i32();
         break;
     }
+
+    case ExprKind::Lambda:
+        diag_.error(e->loc, "a lambda can only be stored in a variable of a function type, e.g. "
+                            "'Callback cb = [x] (i32 p) { return p + x; };'");
+        break;
     }
+}
+
+// ---------------------------------------------------------------------- lambdas
+
+// True if `name` is a variable of an enclosing function that a lambda body could capture.
+bool Sema::capturable(const std::string& name) const {
+    for (auto& st : outer_) {
+        for (auto& scope : st.scopes)
+            if (scope.count(name)) return true;
+        if (st.fn && st.fn->owner && st.fn->owner->findField(name) >= 0) return true;
+    }
+    return false;
+}
+
+// "Callback cb = [x] (i32 p) { ... };" or "cb = [x] ...;"
+bool Sema::storeLambda(ExprPtr& e, const Type* to, const std::string& target) {
+    if (!to) return false;
+    if (!to->isFunction()) {
+        diag_.error(e->loc, "a lambda can only be stored in a variable of a function type, and " + target +
+                                " has type " + to->name);
+        return false;
+    }
+    checkLambda(static_cast<LambdaExpr&>(*e), to);
+    return true;
+}
+
+void Sema::checkLambda(LambdaExpr& l, const Type* fnType) {
+    l.type = fnType;
+    const FuncDecl& sig = fnType->funcDecl->sig;
+    FuncDecl& fn = *l.fn;
+    std::string outerName = curFn_ ? curFn_->irName.substr(1) : std::string("global");
+    fn.irName = "@" + outerName + ".lambda." + std::to_string(++lambdaCount_);
+    if (!l.captures.empty()) l.envType = "%" + fn.irName.substr(1) + ".env";
+
+    // Captures are copied by value, in the enclosing function, when the lambda is created.
+    unsigned offset = 0, index = 0;
+    for (size_t i = 0; i < l.captures.size(); ++i) {
+        Capture& c = l.captures[i];
+        bool dup = false;
+        for (size_t j = 0; j < i; ++j) dup |= l.captures[j].name == c.name;
+        if (dup) {
+            diag_.error(c.loc, "'" + c.name + "' is captured twice");
+            continue;
+        }
+        ExprPtr v = std::make_unique<VarRefExpr>(c.loc, c.name);
+        checkExpr(v); // a bare field name inside a method captures this.field
+        if (!v->type) continue;
+        if (v->type->isFunction()) {
+            diag_.error(c.loc, "function values can't be captured yet ('" + c.name + "' is a " + v->type->name + ")");
+            continue;
+        }
+        unsigned a = typeAlign(v->type);
+        c.offset = (offset + a - 1) / a * a;
+        offset = c.offset + typeSize(v->type);
+        c.sym.name = c.name;
+        c.sym.type = v->type;
+        c.sym.storage = VarSymbol::Storage::Capture;
+        c.sym.captureIndex = index++;
+        c.sym.envType = l.envType;
+        c.value = std::move(v);
+    }
+    l.dataSize = offset;
+    l.onHeap = offset > 15; // bytes 0..14 hold small captures, byte 15 marks them as inline
+
+    // The lambda must match its function type exactly.
+    if (l.hasRet) {
+        if (resolveType(fn.ret, "a return type", true, false) && sig.ret.type && fn.ret.type != sig.ret.type)
+            diag_.error(fn.ret.loc, "lambda returns " + fn.ret.type->name + " but '" + sig.name + "' returns " +
+                                        sig.ret.type->name);
+        if (fn.ret.isRef) diag_.error(fn.ret.loc, "functions can't return references yet");
+    } else {
+        fn.ret = sig.ret;
+    }
+    auto spell = [](const TypeRef& t) { return (t.type ? t.type->name : t.name) + (t.isRef ? "&" : ""); };
+    for (size_t i = 0; i < fn.params.size(); ++i) {
+        auto& p = fn.params[i];
+        resolveType(p.type, "a parameter type", false, p.type.isRef);
+        for (size_t j = 0; j < i; ++j)
+            if (fn.params[j].name == p.name) diag_.error(p.loc, "duplicate parameter '" + p.name + "'");
+        if (i < sig.params.size() && p.type.type && sig.params[i].type.type &&
+            (p.type.type != sig.params[i].type.type || p.type.isRef != sig.params[i].type.isRef))
+            diag_.error(p.loc, "lambda parameter '" + p.name + "' is " + spell(p.type) + " but '" + sig.name +
+                                   "' expects " + spell(sig.params[i].type));
+    }
+    if (fn.params.size() != sig.params.size())
+        diag_.error(l.loc, "lambda takes " + std::to_string(fn.params.size()) + " parameter(s) but '" + sig.name +
+                               "' takes " + std::to_string(sig.params.size()));
+
+    // The body is checked like a separate function that sees only its captures, parameters and globals.
+    outer_.push_back({std::move(scopes_), std::move(localNameCounts_), curFn_, afterReturn_, warnedUnreachable_});
+    checkFunction(fn, &l.captures);
+    FnState& st = outer_.back();
+    scopes_ = std::move(st.scopes);
+    localNameCounts_ = std::move(st.localNameCounts);
+    curFn_ = st.fn;
+    afterReturn_ = st.afterReturn;
+    warnedUnreachable_ = st.warnedUnreachable;
+    outer_.pop_back();
+    module_->lambdas.push_back(&l);
 }
 
 // ----------------------------------------------------------- constant folding

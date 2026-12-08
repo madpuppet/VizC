@@ -1,0 +1,7 @@
+// expect: 'a' is captured twice
+function i32 Callback(i32);
+i32 main() {
+    i32 a = 1;
+    Callback cb = [a, a] (i32 p) { return p; };
+    return 0;
+};

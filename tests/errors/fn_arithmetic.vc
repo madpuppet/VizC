@@ -1,0 +1,6 @@
+// expect: function value of type 'Callback' cannot be used as an operand of '+'; call it with ()
+function i32 Callback(i32);
+i32 main() {
+    Callback cb = [] (i32 p) { return p; };
+    return cb + 1;
+};

@@ -1,0 +1,4 @@
+// expect: struct fields can't hold function values yet; use a local variable
+function i32 Callback(i32);
+struct S { Callback cb; };
+i32 main() { return 0; };

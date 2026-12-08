@@ -1,0 +1,7 @@
+// expect: 'val' is not captured by the lambda; add it to the captures, e.g. [val]
+function i32 Callback(i32);
+i32 main() {
+    i32 val = 3;
+    Callback cb = [] (i32 p) { return p + val; };
+    return cb(1);
+};

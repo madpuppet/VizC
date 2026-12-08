@@ -1,0 +1,3 @@
+// expect: expected ';' after function type declaration
+function i32 Callback(i32)
+i32 main() { return 0; };

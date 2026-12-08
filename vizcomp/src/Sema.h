@@ -18,7 +18,10 @@ private:
     bool resolveType(TypeRef& t, const char* context, bool allowVoid, bool allowStruct);
     void checkStructCycles(Module& m);
     void declareFunction(FuncDecl& fn);
-    void checkFunction(FuncDecl& fn);
+    void checkFunction(FuncDecl& fn, std::vector<Capture>* captures = nullptr);
+    void checkLambda(LambdaExpr& l, const Type* fnType);
+    bool storeLambda(ExprPtr& e, const Type* to, const std::string& target);
+    bool capturable(const std::string& name) const;
     void checkGlobal(GlobalVarDecl& g);
 
     void checkBlock(BlockStmt& b, bool newScope);
@@ -35,6 +38,7 @@ private:
 
     Diagnostics& diag_;
     std::unordered_map<std::string, StructDecl*> structs_;
+    std::unordered_map<std::string, FuncTypeDecl*> funcTypes_;
     std::unordered_map<std::string, VarSymbol*> globals_;
     std::unordered_map<std::string, FuncDecl*> funcs_;
     std::unordered_map<std::string, SourceLoc> irNames_; // every top-level IR symbol
@@ -44,6 +48,17 @@ private:
     FuncDecl* curFn_ = nullptr;
     bool afterReturn_ = false;
     bool warnedUnreachable_ = false;
+
+    // While a lambda body is checked, the enclosing functions' state waits here.
+    struct FnState {
+        std::vector<std::unordered_map<std::string, VarSymbol*>> scopes;
+        std::unordered_map<std::string, int> localNameCounts;
+        FuncDecl* fn;
+        bool afterReturn, warnedUnreachable;
+    };
+    std::vector<FnState> outer_;
+    Module* module_ = nullptr;
+    int lambdaCount_ = 0;
 };
 
 // "add", "Vec2.dot", or "Counter()" for a nameless method; used in messages.
