@@ -41,6 +41,21 @@ with the VIZC runtime (`runtime\vizrt.c`) and link them against `kernel32.lib` o
 | `--runtime <file>` | `vizrt.c` to use. Default: `VIZC_RUNTIME`, else `runtime\vizrt.c` next to or above `vizcomp.exe`. |
 | `-v` | Print the clang command line. |
 
+When it finishes, vizcomp prints how long each phase took (to stderr), summed over all source files:
+
+```
+vizcomp timings:
+  read source         0.71 ms
+  lex                 0.04 ms
+  parse               0.05 ms
+  type check          0.04 ms
+  generate IR         0.06 ms
+  write IR            0.04 ms
+  clang compile     500.94 ms  (2 runs)
+  link               49.01 ms
+  total             554.51 ms
+```
+
 Errors are printed as `file(line,col): error: message`, so Visual Studio's Error List can jump to them.
 
 ### No C runtime

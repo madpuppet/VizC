@@ -13,6 +13,7 @@
 #include "Parser.h"
 #include "Sema.h"
 #include <cctype>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -81,24 +82,69 @@ static bool writeFile(const std::string& path, const std::string& data) {
     return true;
 }
 
+// ---------------------------------------------------------------- phase timing
+
+// How long each phase took, summed over all source files. Printed when vizcomp finishes,
+// whether it succeeded or not; phases that never ran are left out.
+enum Phase { Read, Lex, Parse, Check, IrGen_, WriteIr, Compile, Link, PhaseCount };
+static const char* kPhaseNames[PhaseCount] = {"read source", "lex", "parse", "type check", "generate IR",
+                                              "write IR", "clang compile", "link"};
+
+struct Timings {
+    using Clock = std::chrono::steady_clock;
+    Clock::time_point start = Clock::now();
+    double ms[PhaseCount] = {};
+    int runs[PhaseCount] = {};
+
+    // Times f() and adds it to phase p.
+    template <typename F> auto time(Phase p, F&& f) {
+        auto t0 = Clock::now();
+        struct Add {
+            Timings& t; Phase p; Clock::time_point t0;
+            ~Add() {
+                t.ms[p] += std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+                ++t.runs[p];
+            }
+        } add{*this, p, t0};
+        return f();
+    }
+
+    ~Timings() {
+        double total = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+        std::fflush(stdout);
+        std::fprintf(stderr, "vizcomp timings:\n");
+        for (int p = 0; p < PhaseCount; ++p) {
+            if (!runs[p]) continue;
+            std::fprintf(stderr, "  %-14s %9.2f ms", kPhaseNames[p], ms[p]);
+            if (runs[p] > 1) std::fprintf(stderr, "  (%d runs)", runs[p]);
+            std::fprintf(stderr, "\n");
+        }
+        std::fprintf(stderr, "  %-14s %9.2f ms\n", "total", total);
+    }
+};
+
+static Timings* gTimings; // set in main; lives until main returns
+
 // Compiles one .vc file to LLVM IR text. Returns false (after printing errors) on failure.
 static bool compileToIr(const std::string& input, std::string& ir) {
+    Timings& t = *gTimings;
     std::string src;
-    if (!readFile(input, src)) return false;
+    if (!t.time(Read, [&] { return readFile(input, src); })) return false;
     Diagnostics diag(input);
     Lexer lexer(src, diag);
-    Parser parser(lexer.tokenize(), diag);
-    Module module = parser.parseModule();
+    std::vector<Token> tokens = t.time(Lex, [&] { return lexer.tokenize(); });
+    Parser parser(std::move(tokens), diag);
+    Module module = t.time(Parse, [&] { return parser.parseModule(); });
     if (diag.errorCount() == 0) {
         Sema sema(diag);
-        sema.run(module);
+        t.time(Check, [&] { sema.run(module); });
     }
     if (diag.errorCount()) {
         std::fprintf(stderr, "%d error(s)\n", diag.errorCount());
         return false;
     }
     IrGen gen(diag);
-    ir = gen.generate(module, fs::path(input).filename().string(), kTriple);
+    ir = t.time(IrGen_, [&] { return gen.generate(module, fs::path(input).filename().string(), kTriple); });
     return true;
 }
 
@@ -180,6 +226,8 @@ static int runCommand(const std::vector<std::string>& args, bool verbose) {
 }
 
 int main(int argc, char** argv) {
+    Timings timings; // prints the phase timings when main returns
+    gTimings = &timings;
     std::vector<std::string> vcFiles, linkInputs;
     std::string output, clangPath, runtimePath, optLevel = "-O2";
     bool dumpTokens = false, verbose = false, list = false, map = false;
@@ -235,7 +283,7 @@ int main(int argc, char** argv) {
         }
         std::string ir;
         if (!compileToIr(vcFiles[0], ir)) return 1;
-        return writeFile(output, ir) ? 0 : 2;
+        return timings.time(WriteIr, [&] { return writeFile(output, ir); }) ? 0 : 2;
     }
 
     // ---- exe: compile every .vc to a .ll beside the exe, then link with clang.
@@ -272,7 +320,7 @@ int main(int argc, char** argv) {
             continue;
         }
         fs::path ll = llDir / fs::path(vc).filename().replace_extension(".ll");
-        if (!writeFile(ll.string(), ir)) return 2;
+        if (!timings.time(WriteIr, [&] { return writeFile(ll.string(), ir); })) return 2;
         llFiles.push_back(ll);
     }
     if (!ok) return 1;
@@ -299,7 +347,7 @@ int main(int argc, char** argv) {
         if (isRuntime) cmd.push_back("-ffreestanding");
         cmd.insert(cmd.end(), {"-c", src.string(), "-o", obj.string()});
         objects.push_back(obj.string());
-        return runCommand(cmd, verbose) == 0;
+        return timings.time(Compile, [&] { return runCommand(cmd, verbose); }) == 0;
     };
     for (auto& ll : llFiles)
         if (!compile(ll, ll.stem().string() + ".obj", false)) ok = false;
@@ -321,7 +369,7 @@ int main(int argc, char** argv) {
     cmd.insert(cmd.end(), linkInputs.begin(), linkInputs.end());
     cmd.insert(cmd.end(), {"-lkernel32", "-o", output});
 
-    if (runCommand(cmd, verbose) != 0) {
+    if (timings.time(Link, [&] { return runCommand(cmd, verbose); }) != 0) {
         std::fprintf(stderr, "vizcomp: linking failed\n");
         return 1;
     }
