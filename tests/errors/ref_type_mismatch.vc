@@ -1,2 +1,2 @@
 // expect: has type i32& and can't refer to a value of type u8
-i32 f() { u8 b = 1; i32 &r = b; return r; };
+i32 f() { u8 b = 1; i32 &r := b; return r; };

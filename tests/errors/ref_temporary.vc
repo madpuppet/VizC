@@ -1,2 +1,2 @@
 // expect: must refer to a variable or field, not a temporary value
-i32 f() { i32 x = 1; i32 &r = x + 1; return r; };
+i32 f() { i32 x = 1; i32 &r := x + 1; return r; };

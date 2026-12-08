@@ -167,6 +167,12 @@ void IrGen::emitStmt(const Stmt& s) {
     }
     case StmtKind::Assign: {
         auto& a = static_cast<const AssignStmt&>(s);
+        if (a.isBind) { // store the new target's address in the reference's own slot
+            std::string target = emitAddr(*a.value);
+            body_ << "  store ptr " << target << ", ptr " << static_cast<const VarRefExpr&>(*a.target).sym->irName
+                  << ", align 8\n";
+            break;
+        }
         std::string v = emitExpr(*a.value);
         std::string addr = emitAddr(*a.target);
         const Type* t = a.target->type;

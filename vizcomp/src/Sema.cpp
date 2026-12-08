@@ -217,10 +217,18 @@ void Sema::checkStructCycles(Module& m) {
 }
 
 void Sema::checkGlobal(GlobalVarDecl& g) {
+    if (g.init && g.initIsBind && !g.type.isRef) {
+        diag_.error(g.init->loc, "':=' binds references, and '" + g.name + "' is not a reference; use '='");
+        return;
+    }
     if (g.type.isRef) {
         // A global reference must refer to another global, whose address is fixed.
         if (!g.init) {
-            diag_.error(g.loc, "reference '" + g.name + "' must be initialised with the object it refers to");
+            diag_.error(g.loc, "reference '" + g.name + "' must be bound to an object with ':='");
+            return;
+        }
+        if (!g.initIsBind) {
+            diag_.error(g.init->loc, "bind reference '" + g.name + "' with ':=', not '='");
             return;
         }
         auto* v = g.init->kind == ExprKind::VarRef ? static_cast<VarRefExpr*>(g.init.get()) : nullptr;
@@ -305,14 +313,18 @@ void Sema::checkStmt(Stmt& s) {
         if (scopes_.back().count(d.name)) diag_.error(d.loc, "'" + d.name + "' is already declared in this scope");
         bool typeOk = resolveType(d.type, "a variable type", false, true);
         if (d.type.isRef) {
-            // A reference is bound once, to an existing object, and can't be re-bound:
-            // later assignments to it assign to that object.
+            // A reference is bound with ':=' and can be re-pointed later with ':='.
+            // '=' always copies a value into the object it refers to.
             if (!d.init)
-                diag_.error(d.loc, "reference '" + d.name + "' must be initialised with the object it refers to");
+                diag_.error(d.loc, "reference '" + d.name + "' must be bound to an object with ':='");
+            else if (!d.initIsBind)
+                diag_.error(d.init->loc, "bind reference '" + d.name + "' with ':=', not '='");
             else {
                 checkExpr(d.init);
                 if (typeOk) bindReference(d.init, d.type.type, "reference '" + d.name + "'");
             }
+        } else if (d.init && d.initIsBind) {
+            diag_.error(d.init->loc, "':=' binds references, and '" + d.name + "' is not a reference; use '='");
         } else if (d.init) {
             checkExpr(d.init);
             if (typeOk) coerce(d.init, d.type.type, "initialiser of '" + d.name + "'");
@@ -330,6 +342,16 @@ void Sema::checkStmt(Stmt& s) {
         checkExpr(a.target);
         checkExpr(a.value);
         if (!a.target->type) break;
+        if (a.isBind) {
+            // ref := object; re-points a reference variable.
+            auto* v = a.target->kind == ExprKind::VarRef ? static_cast<VarRefExpr*>(a.target.get()) : nullptr;
+            if (!v || !v->sym || !v->sym->isRef) {
+                diag_.error(a.loc, "':=' re-points a reference, and the left side is not a reference variable; use '='");
+                break;
+            }
+            bindReference(a.value, a.target->type, "reference '" + v->name + "'");
+            break;
+        }
         if (!isLValue(*a.target)) {
             diag_.error(a.loc, "left side of '=' is not assignable");
             break;

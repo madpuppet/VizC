@@ -1,4 +1,5 @@
-// References: "Type &name = object;" gives another name for an existing object.
+// References: "Type &name := object;" gives another name for an existing object.
+// ':=' binds or re-points a reference; '=' always copies a value into the object it refers to.
 // Must print exactly refs.expected.
 
 struct Counter
@@ -16,7 +17,7 @@ struct Pair
 };
 
 i32 gTotal = 100;
-i32 &gTotalRef = gTotal;               // a global reference must refer to a global
+i32 &gTotalRef := gTotal;              // a global reference must refer to a global
 
 // Reference parameters let a function change the caller's object.
 void addTo(i32 &target, i32 amount) { target = target + amount; };
@@ -31,11 +32,11 @@ void swapCounts(Counter &a, Counter &b)
 i32 main()
 {
     i32 x = 1;
-    i32 &r = x;
-    r = 42;                              // assigns to x: a reference can't be re-bound
+    i32 &r := x;
+    r = 42;                              // '=' assigns to x
     printI32(x); printNewline();         // 42
 
-    i32 &r2 = r;                         // a reference to a reference refers to the same object
+    i32 &r2 := r;                        // a reference to a reference refers to the same object
     r2 = r2 + 1;
     printI32(x); printNewline();         // 43
 
@@ -43,13 +44,13 @@ i32 main()
     printI32(r); printNewline();         // 50
 
     Counter a;
-    Counter &ra = a;
+    Counter &ra := a;
     bumpCounter(ra);
     bumpCounter(a);
     printI32(a()); printNewline();       // 7
 
     Pair p;
-    Counter &right = p.right;            // a reference to a field
+    Counter &right := p.right;           // a reference to a field
     right.add(10);
     swapCounts(p.left, right);
     printI32(p.left.count); printNewline();   // 15
@@ -62,5 +63,17 @@ i32 main()
     gTotalRef = gTotalRef + 1;
     addTo(gTotalRef, 1);
     printI32(gTotal); printNewline();    // 102
+
+    // ':=' re-points a reference at another object.
+    i32 y = 5;
+    r := y;
+    r = r * 10;                          // changes y, not x
+    printI32(x); printNewline();         // 50
+    printI32(y); printNewline();         // 50
+    ra := p.left;
+    ra.add(1);
+    printI32(p.left.count); printNewline();   // 16
+    printI32(a.count); printNewline();        // 7
+    gTotalRef := gTotal;                 // re-pointing a global reference works the same way
     return 0;
 };

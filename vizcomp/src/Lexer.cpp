@@ -29,6 +29,7 @@ const char* tokName(Tok t) {
     case Tok::Comma: return "','";
     case Tok::Dot: return "'.'";
     case Tok::Assign: return "'='";
+    case Tok::Bind: return "':='";
     case Tok::Plus: return "'+'";
     case Tok::Minus: return "'-'";
     case Tok::Star: return "'*'";
@@ -114,6 +115,16 @@ Token Lexer::next() {
     case ',': t.kind = Tok::Comma; break;
     case '.': t.kind = Tok::Dot; break;
     case '=': t.kind = Tok::Assign; break;
+    case ':':
+        if (peek() == '=') {
+            advance();
+            t.kind = Tok::Bind; // ":=" binds a reference
+            t.text = ":=";
+        } else {
+            diag_.error(t.loc, "unexpected ':' (did you mean ':=' to bind a reference?)");
+            t.kind = Tok::Error;
+        }
+        break;
     case '+': t.kind = Tok::Plus; break;
     case '-': t.kind = Tok::Minus; break;
     case '*': t.kind = Tok::Star; break;

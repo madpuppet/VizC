@@ -116,7 +116,10 @@ void Parser::parseTopLevel(Module& m) {
     g->type = std::move(type);
     g->name = name.text;
     g->loc = name.loc;
-    if (match(Tok::Assign)) g->init = parseExpr();
+    if (check(Tok::Assign) || check(Tok::Bind)) {
+        g->initIsBind = advance().kind == Tok::Bind;
+        g->init = parseExpr();
+    }
     expect(Tok::Semi, "after global variable declaration");
     m.globals.push_back(std::move(g));
 }
@@ -211,7 +214,10 @@ std::unique_ptr<VarDeclStmt> Parser::parseVarDecl() {
     auto d = std::make_unique<VarDeclStmt>(name.loc);
     d->type = std::move(type);
     d->name = name.text;
-    if (match(Tok::Assign)) d->init = parseExpr();
+    if (check(Tok::Assign) || check(Tok::Bind)) {
+        d->initIsBind = advance().kind == Tok::Bind;
+        d->init = parseExpr();
+    }
     expect(Tok::Semi, "after variable declaration");
     return d;
 }
@@ -220,7 +226,7 @@ StmtPtr Parser::parseStmt() {
     const Token& t = peek();
     // A declaration starts with a type: "i32 x", "Counter c", or a reference "Counter &r = c".
     bool structRef = t.kind == Tok::Ident && peek(1).kind == Tok::Amp && peek(2).kind == Tok::Ident &&
-                     (peek(3).kind == Tok::Assign || peek(3).kind == Tok::Semi);
+                     (peek(3).kind == Tok::Assign || peek(3).kind == Tok::Bind || peek(3).kind == Tok::Semi);
     if (isBuiltinTypeTok(t.kind) || (t.kind == Tok::Ident && peek(1).kind == Tok::Ident) || structRef)
         return parseVarDecl();
     if (t.kind == Tok::LBrace) return parseBlock();
@@ -237,11 +243,15 @@ StmtPtr Parser::parseStmt() {
     }
 
     ExprPtr e = parseExpr();
-    if (check(Tok::Assign)) {
-        SourceLoc loc = advance().loc;
+    if (check(Tok::Assign) || check(Tok::Bind)) {
+        const Token& op = advance();
+        bool isBind = op.kind == Tok::Bind;
+        SourceLoc loc = op.loc;
         ExprPtr value = parseExpr();
         expect(Tok::Semi, "after assignment");
-        return std::make_unique<AssignStmt>(loc, std::move(e), std::move(value));
+        auto a = std::make_unique<AssignStmt>(loc, std::move(e), std::move(value));
+        a->isBind = isBind;
+        return a;
     }
     expect(Tok::Semi, "after expression");
     SourceLoc loc = e->loc;

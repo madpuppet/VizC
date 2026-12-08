@@ -1,0 +1,2 @@
+// expect: ':=' binds references, and 'y' is not a reference; use '='
+i32 f() { i32 x = 1; i32 y := x; return y; };

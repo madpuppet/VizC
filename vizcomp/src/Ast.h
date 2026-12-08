@@ -125,13 +125,16 @@ struct VarDeclStmt : Stmt {
     TypeRef type;
     std::string name;
     ExprPtr init; // may be null: zero-initialised
+    bool initIsBind = false; // written with ':=' (how references are initialised)
     VarSymbol sym;
     VarDeclStmt(SourceLoc l) : Stmt(StmtKind::VarDecl, l) {}
 };
 
+// "target = value;" copies a value. "ref := object;" (isBind) points a reference at an object.
 struct AssignStmt : Stmt {
     ExprPtr target;
     ExprPtr value;
+    bool isBind = false;
     AssignStmt(SourceLoc l, ExprPtr t, ExprPtr v)
         : Stmt(StmtKind::Assign, l), target(std::move(t)), value(std::move(v)) {}
 };
@@ -203,6 +206,7 @@ struct GlobalVarDecl {
     std::string name;
     SourceLoc loc;
     ExprPtr init;
+    bool initIsBind = false; // written with ':='
     VarSymbol sym;
 };
 

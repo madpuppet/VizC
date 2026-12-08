@@ -113,6 +113,7 @@ i32 main()
 {
     Counter counter;
     printI32(counter(10));     // 21
+    Counter &ref := counter;   // a reference; ':=' binds or re-points it, '=' copies into it
     return 0;
 };
 
@@ -131,11 +132,13 @@ extern i32 MulDiv(i32 number, i32 numerator, i32 denominator);
 * **Structs:** inside a method, a bare field or method name refers to the current object;
   `this.field` also works. Structs can nest, be copied (`Counter b = a;`) and be globals.
   Fields can have constant default values (`i32 count = 5;`).
-* **References:** `Counter &ref = counter1;` or `i32 &r = x;` gives another name for an existing object, as in C++.
-  A reference must be initialised with a variable, field, `this` or another reference of exactly its type, and it
-  can't be re-bound: `ref = counter2;` copies `counter2` into `counter1`. Parameters can be references
-  (`void bump(Counter &c)`), which is also how to pass a struct to a function. A global reference must refer to a
-  global. Fields and return values can't be references yet.
+* **References:** `Counter &ref := counter1;` or `i32 &r := x;` gives another name for an existing object.
+  `:=` is the only way to bind a reference, and it can re-point one later: `ref := counter2;`.
+  `=` always copies a value into the object the reference points at, so `ref = counter2;` copies `counter2` into
+  whatever `ref` refers to. A reference must be bound when it's declared, to a variable, field, `this` or another
+  reference of exactly its type (no conversions). Parameters can be references (`void bump(Counter &c)`), which
+  is also how to pass a struct to a function; arguments bind to them automatically. A global reference must refer
+  to a global. Fields and return values can't be references yet.
 * **Nameless methods:** a struct can have one method without a name, `i32 (i32 x) { ... };`. It is called
   on the object as if the object were a function: `counter(10)`, `s.inner(1)`, or `this(1)` inside a method.
 * **Linking:** globals and functions keep their names. A method `S.m(args)` is the C-callable function

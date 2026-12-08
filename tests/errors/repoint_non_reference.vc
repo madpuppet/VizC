@@ -1,0 +1,2 @@
+// expect: ':=' re-points a reference, and the left side is not a reference variable
+i32 f() { i32 x = 1; i32 y = 2; y := x; return y; };

@@ -1,2 +1,2 @@
-// expect: reference 'r' must be initialised
+// expect: reference 'r' must be bound to an object with ':='
 i32 f() { i32 &r; return 0; };

@@ -1,0 +1,2 @@
+// expect: bind reference 'r' with ':=', not '='
+i32 f() { i32 x = 1; i32 &r = x; return r; };
