@@ -44,7 +44,8 @@ static void usage() {
         "Options:\n"
         "  --list              keep the LLVM IR: writes <source>.ll next to the exe for each .vc file\n"
         "  --map               write the linker's map file, <exe>.map: sections, symbols, addresses, sizes\n"
-        "  -O0 -O1 -O2 -O3     optimisation level passed to clang (default -O2)\n"
+        "  -O0 -O1 -O2 -O3     optimisation level clang uses to compile the code (default -O2)\n"
+        "  -Os -Oz             optimise for size (-Oz is smaller still)\n"
         "  -l<lib>, -L<dir>    extra libraries to link, e.g. -luser32 (.lib and .obj files work too)\n"
         "  --clang <path>      clang to use (default: VIZC_CLANG, PATH, then Visual Studio's)\n"
         "  --runtime <file>    vizrt.c to use (default: VIZC_RUNTIME, else runtime\\vizrt.c\n"
@@ -95,6 +96,7 @@ struct Timings {
     Clock::time_point start = Clock::now();
     double ms[PhaseCount] = {};
     int runs[PhaseCount] = {};
+    std::string optLevel; // shown next to the clang compile time
 
     // Times f() and adds it to phase p.
     template <typename F> auto time(Phase p, F&& f) {
@@ -116,7 +118,8 @@ struct Timings {
         for (int p = 0; p < PhaseCount; ++p) {
             if (!runs[p]) continue;
             std::fprintf(stderr, "  %-14s %9.2f ms", kPhaseNames[p], ms[p]);
-            if (runs[p] > 1) std::fprintf(stderr, "  (%d runs)", runs[p]);
+            if (p == Compile) std::fprintf(stderr, "  (%s, %d file%s)", optLevel.c_str(), runs[p], runs[p] == 1 ? "" : "s");
+            else if (runs[p] > 1) std::fprintf(stderr, "  (%d runs)", runs[p]);
             std::fprintf(stderr, "\n");
         }
         std::fprintf(stderr, "  %-14s %9.2f ms\n", "total", total);
@@ -230,6 +233,10 @@ int main(int argc, char** argv) {
     gTimings = &timings;
     std::vector<std::string> vcFiles, linkInputs;
     std::string output, clangPath, runtimePath, optLevel = "-O2";
+    struct ReportOpt {
+        Timings& t; std::string& level;
+        ~ReportOpt() { t.optLevel = level; }
+    } reportOpt{timings, optLevel};
     bool dumpTokens = false, verbose = false, list = false, map = false;
 
     for (int i = 1; i < argc; ++i) {
@@ -248,7 +255,7 @@ int main(int argc, char** argv) {
         else if (a == "--list") list = true;
         else if (a == "--map") map = true;
         else if (a == "-v") verbose = true;
-        else if (a == "-O0" || a == "-O1" || a == "-O2" || a == "-O3") optLevel = a;
+        else if (a == "-O0" || a == "-O1" || a == "-O2" || a == "-O3" || a == "-Os" || a == "-Oz") optLevel = a;
         else if (a.rfind("-l", 0) == 0 || a.rfind("-L", 0) == 0) linkInputs.push_back(a);
         else if (a == "-h" || a == "--help") {
             usage();

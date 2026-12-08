@@ -35,7 +35,7 @@ with the VIZC runtime (`runtime\vizrt.c`) and link them against `kernel32.lib` o
 | `-o <file>` | `.exe` to build (default: first source name), or `.ll` for IR only. |
 | `--list` | Keep the LLVM IR: writes `<source>.ll` next to the exe for each `.vc` file. |
 | `--map` | Write the linker's map file, `<exe>.map`: every section in the exe with its size, and every function and data symbol with its address. The object column shows where each came from: `<source>.obj` for VIZC code, `vizc_runtime.obj` for the runtime, `kernel32` for imports. |
-| `-O0`…`-O3` | Optimisation level passed to clang (default `-O2`). |
+| `-O0`…`-O3`, `-Os`, `-Oz` | Optimisation level clang uses to compile your code and the runtime (default `-O2`). `-Os` and `-Oz` optimise for size. |
 | `-l<lib>`, `-L<dir>` | Extra libraries to link; `.lib` and `.obj` files work too. |
 | `--clang <path>` | clang to use. Default: `VIZC_CLANG`, then `PATH`, then Visual Studio's clang (found with vswhere). |
 | `--runtime <file>` | `vizrt.c` to use. Default: `VIZC_RUNTIME`, else `runtime\vizrt.c` next to or above `vizcomp.exe`. |
@@ -51,7 +51,7 @@ vizcomp timings:
   type check          0.04 ms
   generate IR         0.06 ms
   write IR            0.04 ms
-  clang compile     500.94 ms  (2 runs)
+  clang compile     500.94 ms  (-O2, 2 files)
   link               49.01 ms
   total             554.51 ms
 ```
