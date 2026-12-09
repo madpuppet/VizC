@@ -1,0 +1,2 @@
+// expect: a field can't be called 'valid': x.valid is built in
+struct S { bool valid; };

@@ -182,8 +182,14 @@ i32 useIt()
 * **References:** `Counter &ref := counter1;` or `i32 &r := x;` gives another name for an existing object.
   `:=` is the only way to bind a reference, and it can re-point one later: `ref := counter2;`.
   `=` always copies a value into the object the reference points at, so `ref = counter2;` copies `counter2` into
-  whatever `ref` refers to. A reference must be bound when it's declared, to a variable, field, `this` or another
-  reference of exactly its type (no conversions). Parameters can be references (`void bump(Counter &c)`), which
+  whatever `ref` refers to. A reference binds to a variable, field, `this` or another reference of exactly
+  its type (no conversions).
+  * A reference declared without `:=` (`i32 &r;`) is empty: its pointer is 0. `r.valid` is `true` once it
+    refers to something. Reading or writing through an empty reference isn't checked, and crashes the
+    program (like a null pointer in C), so test `.valid` first. An empty reference can be passed to a
+    reference parameter, which can test it the same way. A field can't be called `valid`.
+
+  Parameters can be references (`void bump(Counter &c)`), which
   is also how to pass a struct to a function; arguments bind to them automatically. A global reference must refer
   to a global. Fields and return values can't be references yet.
 * **Arrays:** `array<T,N>` is a static array, `array<T>` a dynamic one.
@@ -281,10 +287,10 @@ i32 useIt()
       ReflectionType type;
       i32 size;                      // bytes
       i32 count;                     // static arrays: the element count; otherwise 0
-      reflect_type &itemType;        // arrays: the element type; otherwise the void type
+      reflect_type &itemType;        // arrays: the element type; otherwise empty (itemType.valid is false)
       array<reflect_member> members; // structs: their fields, in order
       array<reflect_enum_entry> entries; // enums: their entries, in order
-      reflect_type &returnType;      // function types: the return type; otherwise the void type
+      reflect_type &returnType;      // function types: the return type (void too); otherwise empty
       array<reflect_param> params;   // function types: the parameters, in order
   };
 

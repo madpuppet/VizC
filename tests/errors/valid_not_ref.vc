@@ -1,0 +1,2 @@
+// expect: '.valid' tests a reference, and this is a i32 value
+void f() { i32 x = 1; bool b = x.valid; };

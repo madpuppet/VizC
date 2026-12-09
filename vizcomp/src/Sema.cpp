@@ -479,7 +479,8 @@ void Sema::collect(Module& m) {
                 diag_.error(f.loc, "struct fields can't hold dynamic arrays yet; use a static array, array<T,N>");
             for (size_t j = 0; j < i; ++j)
                 if (s->fields[j].name == f.name) diag_.error(f.loc, "duplicate field '" + f.name + "'");
-            if (f.name == "reflect") diag_.error(f.loc, "a field can't be called 'reflect': x.reflect is built in");
+            if (f.name == "reflect" || f.name == "valid")
+                diag_.error(f.loc, "a field can't be called '" + f.name + "': x." + f.name + " is built in");
         }
         for (auto& meth : s->methods) {
             if (s->findField(meth->name) >= 0)
@@ -640,10 +641,7 @@ void Sema::checkGlobal(GlobalVarDecl& g) {
     }
     if (g.type.isRef) {
         // A global reference must refer to another global, whose address is fixed.
-        if (!g.init) {
-            diag_.error(g.loc, "reference '" + g.name + "' must be bound to an object with ':='");
-            return;
-        }
+        if (!g.init) return; // starts empty
         if (!g.initIsBind) {
             diag_.error(g.init->loc, "bind reference '" + g.name + "' with ':=', not '='");
             return;
@@ -761,9 +759,9 @@ void Sema::checkStmt(Stmt& s) {
         if (d.type.isRef) {
             // A reference is bound with ':=' and can be re-pointed later with ':='.
             // '=' always copies a value into the object it refers to.
-            if (!d.init)
-                diag_.error(d.loc, "reference '" + d.name + "' must be bound to an object with ':='");
-            else if (!d.initIsBind)
+            if (!d.init) {
+                // "T &r;" starts empty (its pointer is 0); test it with r.valid and bind it later with ':='.
+            } else if (!d.initIsBind)
                 diag_.error(d.init->loc, "bind reference '" + d.name + "' with ':=', not '='");
             else {
                 checkExpr(d.init);
@@ -1264,6 +1262,26 @@ void Sema::checkExpr(ExprPtr& e) {
         auto& m = static_cast<MemberExpr&>(*e);
         checkExpr(m.object);
         if (!m.object->type) break;
+        if (m.member == "valid") { // ref.valid: does the reference refer to something?
+            bool isRef = false;
+            if (m.object->kind == ExprKind::VarRef) {
+                auto* sym = static_cast<VarRefExpr&>(*m.object).sym;
+                isRef = sym && sym->isRef && sym->storage != VarSymbol::Storage::Capture;
+            } else if (m.object->kind == ExprKind::Member) {
+                auto& om = static_cast<MemberExpr&>(*m.object);
+                isRef = om.object->type && om.object->type->isStruct() && om.arrayProp < 0 &&
+                        om.object->type->structDecl->fields[om.fieldIndex].type.isRef;
+            }
+            if (!isRef) {
+                diag_.error(m.loc, "'.valid' tests a reference, and this is a " + m.object->type->name +
+                                       " value; declare a reference with " + m.object->type->name + " &name;");
+                break;
+            }
+            SourceLoc loc = m.loc;
+            e = std::make_unique<ValidExpr>(loc, std::move(m.object));
+            e->type = Type::boolean();
+            break;
+        }
         if (m.member == "reflect") { // x.reflect: the reflect_type of x's type; x is not evaluated
             const Type* t = m.object->type;
             seeType(t);
@@ -1632,7 +1650,8 @@ void Sema::checkExpr(ExprPtr& e) {
         break;
 
     case ExprKind::EnumValue: break; // made by Sema, already typed
-    case ExprKind::Reflect: break;
+    case ExprKind::Reflect:
+    case ExprKind::Valid: break;
 
     case ExprKind::Lambda:
         diag_.error(e->loc, "a lambda can only be stored in a variable of a function type, e.g. "

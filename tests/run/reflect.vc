@@ -80,8 +80,8 @@ void demo()
     showType(Callback.reflect);                   // Callback size 32
     bool flag = true;
     showType(flag.reflect);                       // bool size 1
-    // non-containers have itemType void
-    printString(a.reflect.itemType.name); printNewline();   // void
+    // itemType is empty for anything that isn't an array
+    printBool(a.reflect.itemType.valid); printBool(p.history.reflect.itemType.valid); printNewline();   // falsetrue
 
     // the expression isn't evaluated: this doesn't run off the end of the array
     showType(points[100].reflect);                // Vec2 size 8 struct
@@ -95,7 +95,7 @@ void demo()
     showEntries(col.reflect);                     // red = 0, green = 1, blue = 2
     showSignature(Mixer.reflect);                 // f64 Mixer(c:Colour&, amount:f64, :i32)
     showSignature(Callback.reflect);              // void Callback(:i32)
-    printI32(t.entries.size + t.params.size); printString(" "); printString(t.returnType.name); printNewline();   // 0 void
+    printI32(t.entries.size + t.params.size); printBool(t.returnType.valid); printNewline();   // 0false
     printI32(ReflectionType.reflect.entries.size); printNewline();   // 18
 
     // reflection of the reflection types

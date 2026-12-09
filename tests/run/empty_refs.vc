@@ -1,0 +1,59 @@
+// References can be empty: "T &r;" holds 0 until bound with ':='. Must print exactly empty_refs.expected.
+
+struct Node { i32 value; };
+
+i32 g = 7;
+i32 &gRef;              // a global reference can start empty too
+i32 &gBound := g;
+
+// passes on a reference, empty or not
+bool isSet(i32 &r) { return r.valid; };
+
+void demo()
+{
+    i32 pork;
+    i32 &porkRef;
+
+    if (porkRef.valid)
+    {
+        printString("1. pork ref is valid\n");
+    };
+
+    porkRef := pork;
+
+    if (porkRef.valid)
+    {
+        printString("2. pork ref is valid\n");
+    };
+    porkRef = 5;
+    printI32(pork); printNewline();                   // 5
+
+    Node n;
+    Node &nr;
+    printBool(nr.valid); printBool(!nr.valid); printNewline();   // falsetrue
+    nr := n;
+    nr.value = 3;
+    printI32(n.value); printNewline();                // 3
+
+    printBool(gRef.valid); printBool(gBound.valid); printNewline();   // falsetrue
+    gRef := g;
+    printI32(gRef); printNewline();                   // 7
+    printBool(isSet(gRef)); printNewline();           // true
+
+    // an empty reference can be passed on, and tested by the function
+    i32 &none;
+    printBool(isSet(none)); printNewline();          // false
+
+    // a reference in a loop can start empty and be bound to the element it's looking for
+    array<i32> values = { 4, 9, 16 };
+    i32 &found;
+    iterate<i, v&> values { if (v == 9) { found := v; }; };
+    if (found.valid) { found = 90; };
+    printI32(values[1]); printNewline();              // 90
+};
+
+i32 main()
+{
+    demo();
+    return 0;
+};

@@ -178,6 +178,7 @@ void IrGen::emitEntryPoint() {
 // ------------------------------------------------------------------- reflection
 
 std::string IrGen::reflectName(const Type* t) const {
+    if (!t) return "null"; // an empty reference
     auto it = reflectIds_.find(t);
     return "@vizc.rt." + std::to_string(it == reflectIds_.end() ? 0 : it->second);
 }
@@ -249,11 +250,11 @@ void IrGen::emitReflection(const Module& m) {
             entries = "%vizc.arr { i32 " + n + ", i32 " + n + ", ptr @vizc.rte." + sid + " }";
         }
         // Function types: the return type and parameters.
-        const Type* ret = Type::voidTy();
+        const Type* ret = nullptr; // empty unless a function type
         std::string params = "%vizc.arr zeroinitializer";
         if (t->isFunction()) {
             const FuncDecl& sig = t->funcDecl->sig;
-            if (sig.ret.type) ret = sig.ret.type;
+            ret = sig.ret.type ? sig.ret.type : Type::voidTy();
             if (!sig.params.empty()) {
                 std::string items;
                 for (size_t i = 0; i < sig.params.size(); ++i) {
@@ -268,7 +269,7 @@ void IrGen::emitReflection(const Module& m) {
                 params = "%vizc.arr { i32 " + n + ", i32 " + n + ", ptr @vizc.rtp." + sid + " }";
             }
         }
-        const Type* item = (t->isArray() || t->isDynArray()) ? t->elem : Type::voidTy();
+        const Type* item = (t->isArray() || t->isDynArray()) ? t->elem : nullptr; // empty unless an array
         out_ << "@vizc.rt." << sid << " = private constant %reflect_type { i32 " << sid << ", " << name << ", i32 "
              << reflectKind(t) << ", i32 " << typeSize(t) << ", i32 " << (t->isArray() ? t->count : 0) << ", ptr "
              << reflectName(item) << ", " << members << ", " << entries << ", ptr " << reflectName(ret) << ", "
@@ -289,8 +290,8 @@ void IrGen::emitStructType(const StructDecl& s) {
 void IrGen::emitGlobal(const GlobalVarDecl& g) {
     const Type* t = g.type.type;
     if (g.sym.isRef) { // holds the address of the global it refers to
-        out_ << g.sym.irName << " = dso_local global ptr " << static_cast<const VarRefExpr&>(*g.init).sym->irName
-             << ", align 8\n";
+        out_ << g.sym.irName << " = dso_local global ptr "
+             << (g.init ? static_cast<const VarRefExpr&>(*g.init).sym->irName : std::string("null")) << ", align 8\n";
         return;
     }
     std::string init = defaultValue(t);
@@ -363,9 +364,9 @@ void IrGen::emitStmt(const Stmt& s) {
     case StmtKind::VarDecl: {
         auto& d = static_cast<const VarDeclStmt&>(s);
         const Type* t = d.sym.type;
-        if (d.sym.isRef) { // the slot holds the address of the object it refers to
+        if (d.sym.isRef) { // the slot holds the address of the object it refers to, or 0 when empty
             allocas_ << "  " << d.sym.irName << " = alloca ptr, align 8\n";
-            std::string target = emitAddr(*d.init);
+            std::string target = d.init ? emitAddr(*d.init) : "null";
             body_ << "  store ptr " << target << ", ptr " << d.sym.irName << ", align 8\n";
             break;
         }
@@ -917,6 +918,12 @@ std::string IrGen::emitExpr(const Expr& e) {
     }
     case ExprKind::Lambda: break; // only stored into variables, by emitLambdaInto
     case ExprKind::EnumValue: return std::to_string(static_cast<const EnumValueExpr&>(e).value);
+    case ExprKind::Valid: {
+        std::string p = emitAddr(*static_cast<const ValidExpr&>(e).ref); // the address the reference holds
+        std::string t = tmp();
+        body_ << "  " << t << " = icmp ne ptr " << p << ", null\n";
+        return t;
+    }
     }
     return "undef";
 }

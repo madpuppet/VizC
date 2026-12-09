@@ -16,7 +16,7 @@ Colour size 4 enum
 string size 16
 Callback size 32
 bool size 1
-void
+falsetrue
 Vec2 size 8 struct
 Particle!
   low = -1
@@ -27,7 +27,7 @@ Particle!
   blue = 2
 f64 Mixer(c:Colour&, amount:f64, :i32)
 void Callback(:i32)
-0 void
+0false
 18
 reflect_type size 104 struct
   name: string at 0

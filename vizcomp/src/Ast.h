@@ -50,7 +50,7 @@ struct VarSymbol {
 
 // ---------------------------------------------------------------- expressions
 
-enum class ExprKind { IntLit, FloatLit, StringLit, BoolLit, Index, InitList, VarRef, This, Member, Unary, Binary, Call, MethodCall, Cast, Lambda, EnumValue, Reflect };
+enum class ExprKind { IntLit, FloatLit, StringLit, BoolLit, Index, InitList, VarRef, This, Member, Unary, Binary, Call, MethodCall, Cast, Lambda, EnumValue, Reflect, Valid };
 
 struct Expr {
     ExprKind kind;
@@ -95,6 +95,12 @@ struct ReflectExpr : Expr {
     ReflectExpr(SourceLoc l, const Type* t, const Type* reflectType) : Expr(ExprKind::Reflect, l), target(t) {
         type = reflectType;
     }
+};
+
+// ref.valid: true if the reference refers to something (its pointer isn't 0). Made by Sema.
+struct ValidExpr : Expr {
+    ExprPtr ref; // a reference variable, or a reference field of reflection data
+    ValidExpr(SourceLoc l, ExprPtr r) : Expr(ExprKind::Valid, l), ref(std::move(r)) {}
 };
 
 struct VarRefExpr : Expr {
