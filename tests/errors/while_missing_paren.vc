@@ -1,0 +1,2 @@
+// expect: after 'while', as in while (x > 0)
+void f() { i32 n = 3; while n > 0 { n -= 1; }; };

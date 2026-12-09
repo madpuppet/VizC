@@ -713,6 +713,17 @@ void Sema::checkStmt(Stmt& s) {
         scopes_.pop_back();
         break;
     }
+    case StmtKind::While: {
+        auto& w = static_cast<WhileStmt&>(s);
+        checkExpr(w.cond);
+        if (w.cond->type && !w.cond->type->isBool())
+            diag_.error(w.cond->loc, "a condition must be a bool, not " + w.cond->type->name + "; compare it, e.g. (x != 0)");
+        bool before = afterReturn_;
+        afterReturn_ = false;
+        checkBlock(*w.body, true);
+        afterReturn_ = before; // the body may run zero times
+        break;
+    }
     case StmtKind::Expr: {
         auto& e = static_cast<ExprStmt&>(s);
         checkExpr(e.expr);

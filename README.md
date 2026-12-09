@@ -242,6 +242,9 @@ i32 useIt()
   * Elements can be numbers, bools, structs or static arrays. Static arrays can be locals, globals (with a
     list of constants), struct fields, lambda captures and reference parameters. Dynamic arrays can be
     locals, references and reference parameters (`array<i32> &values`).
+* **While loops:** `while (condition) { ... };` tests the condition before every pass, so the body may run
+  zero times. Like `if`, the condition must be a `bool` (`while (n != 0)`, not `while (n)`), and the loop
+  ends with `};`. `return` works inside the body.
 * **Counting loops:** `countup<index> first..last step n { ... };` runs the body with `index` set to
   `first`, `first + n`, `first + 2n`, ... for as long as it is `<= last`. `countdown<index> first..last step n`
   counts the other way, for as long as `index >= last`. `step` is optional: countup's default is 1 and

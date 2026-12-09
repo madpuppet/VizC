@@ -296,6 +296,7 @@ StmtPtr Parser::parseStmt() {
     if (t.kind == Tok::KwIf) return parseIf();
     if (t.kind == Tok::KwIterate) return parseIterate();
     if (t.kind == Tok::KwCountUp || t.kind == Tok::KwCountDown) return parseLoop();
+    if (t.kind == Tok::KwWhile) return parseWhile();
     if (t.kind == Tok::KwElif || t.kind == Tok::KwElse)
         fail(t.loc, "'" + t.text + "' without an 'if' (did a ';' end the if statement early?)");
     if (t.kind == Tok::Semi) {
@@ -463,6 +464,18 @@ StmtPtr Parser::parseLoop() {
     if (!check(Tok::LBrace)) fail(peek().loc, "expected 'step' or '{' after the " + word + " range, found '" + peek().text + "'");
     s->body = parseBlock();
     expect(Tok::Semi, ("after " + word + " statement (it ends with '};')").c_str());
+    return s;
+}
+
+// while (cond) { ... };
+StmtPtr Parser::parseWhile() {
+    const Token& kw = expect(Tok::KwWhile, "");
+    auto s = std::make_unique<WhileStmt>(kw.loc);
+    expect(Tok::LParen, "after 'while', as in while (x > 0)");
+    s->cond = parseExpr();
+    expect(Tok::RParen, "to close the condition");
+    s->body = parseBlock();
+    expect(Tok::Semi, "after while statement (it ends with '};')");
     return s;
 }
 

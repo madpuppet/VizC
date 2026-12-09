@@ -181,7 +181,7 @@ struct LambdaExpr : Expr {
 
 // ----------------------------------------------------------------- statements
 
-enum class StmtKind { VarDecl, Assign, Return, Expr, Block, If, Iterate, Loop };
+enum class StmtKind { VarDecl, Assign, Return, Expr, Block, If, Iterate, Loop, While };
 
 struct Stmt {
     StmtKind kind;
@@ -266,6 +266,13 @@ struct LoopStmt : Stmt {
     // its size (step -2 becomes 2); a variable step stays negative and IrGen negates it after checking it.
     bool stepChecked = false;
     explicit LoopStmt(SourceLoc l) : Stmt(StmtKind::Loop, l) {}
+};
+
+// while (cond) { ... };   -- tests cond before every pass
+struct WhileStmt : Stmt {
+    ExprPtr cond;
+    std::unique_ptr<BlockStmt> body;
+    explicit WhileStmt(SourceLoc l) : Stmt(StmtKind::While, l) {}
 };
 
 // --------------------------------------------------------------- declarations

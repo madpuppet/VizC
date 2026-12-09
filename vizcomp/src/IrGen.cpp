@@ -531,6 +531,19 @@ void IrGen::emitStmt(const Stmt& s) {
         startBlock(end);
         break;
     }
+    case StmtKind::While: {
+        auto& w = static_cast<const WhileStmt&>(s);
+        std::string cond = newLabel("while.cond"), bodyL = newLabel("while.body"), end = newLabel("while.end");
+        body_ << "  br label %" << cond << "\n";
+        startBlock(cond);
+        std::string c = emitExpr(*w.cond);
+        body_ << "  br i1 " << c << ", label %" << bodyL << ", label %" << end << "\n";
+        startBlock(bodyL);
+        emitStmt(*w.body);
+        if (!terminated_) body_ << "  br label %" << cond << "\n";
+        startBlock(end);
+        break;
+    }
     case StmtKind::Expr: {
         const Expr& e = *static_cast<const ExprStmt&>(s).expr;
         if (e.type && e.type->isString() && e.kind != ExprKind::MethodCall && e.kind != ExprKind::Call) {

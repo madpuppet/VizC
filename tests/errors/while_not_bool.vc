@@ -1,0 +1,2 @@
+// expect: a condition must be a bool, not i32; compare it, e.g. (x != 0)
+void f() { i32 n = 3; while (n) { n -= 1; }; };
