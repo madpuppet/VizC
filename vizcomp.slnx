@@ -36,6 +36,7 @@
   </Folder>
   <Folder Name="/runtime/">
     <File Path="runtime/vizrt.c" />
+    <File Path="runtime/vizrt_fs_win32.c" />
   </Folder>
   <Project Path="vizcomp/vizcomp.vcxproj" Id="957fb63e-3838-4705-97c4-f3ba58fecebc" />
 </Solution>

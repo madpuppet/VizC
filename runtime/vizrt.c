@@ -942,3 +942,8 @@ void vizc_fn_assign(vizc_fn* dst, const vizc_fn* src) {
     vizc_fn_release(dst);
     vizc_fn_copy(dst, src);
 }
+
+/* ------------------------------------------------------------------- filesystem */
+/* file_open, dir_open and the rest depend on the operating system, so each one has its own file with the
+   same functions. Only Windows so far; another system would pick its file here. */
+#include "vizrt_fs_win32.c"

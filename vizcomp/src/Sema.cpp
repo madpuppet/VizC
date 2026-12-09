@@ -623,6 +623,35 @@ void Sema::collect(Module& m) {
         checkEnum(*en);
     }
 
+    // The filesystem functions' enums. A program's own enum with the same name hides one.
+    auto systemEnum = [&](const char* name, std::initializer_list<const char*> entries) -> const Type* {
+        auto en = std::make_unique<EnumDecl>();
+        en->name = name;
+        int64_t v = 0;
+        for (const char* e : entries) {
+            EnumEntry entry;
+            entry.name = e;
+            entry.value = v++;
+            en->entries.push_back(std::move(entry));
+        }
+        en->maxValue = v - 1;
+        en->type.kind = TypeKind::Enum;
+        en->type.name = name;
+        en->type.llvmName = "i32";
+        en->type.bits = 32;
+        en->type.align = 4;
+        en->type.isSigned = true;
+        en->type.enumDecl = en.get();
+        if (!structs_.count(name) && !funcTypes_.count(name)) enums_.emplace(name, en.get());
+        const Type* t = &en->type;
+        m.systemEnums.push_back(std::move(en));
+        return t;
+    };
+    const Type* openMode = systemEnum("file_open_mode", {"Read", "Create", "Append"});
+    const Type* seekMode = systemEnum("file_seek_mode", {"Start", "Current", "End"});
+    const Type* fileError = systemEnum("file_error_code", {"Success", "UnknownPath", "Failure"});
+    const Type* entryType = systemEnum("dir_entry_type", {"File", "Folder"});
+
     // Function types: "function i32 Callback(i32);"
     for (auto& f : m.funcTypes) {
         if (structs_.count(f->name) || enums_.count(f->name) || !funcTypes_.emplace(f->name, f.get()).second) {
@@ -737,6 +766,25 @@ void Sema::collect(Module& m) {
         {"heapAllocations", Type::i32(), {}},
         {"printString", Type::voidTy(), {{Type::string(), "msg", true}}},
         {"printBool", Type::voidTy(), {{Type::boolean(), "value"}}},
+        // The filesystem (runtime/vizrt_fs_<os>.c). Paths are string& so literals and temporaries work too.
+        {"file_open", fileError, {{Type::string(), "path", true}, {openMode, "mode"}, {Type::i64(), "handle", true}}},
+        {"file_size", fileError, {{Type::i64(), "handle"}, {Type::i64(), "size", true}}},
+        {"file_seek", fileError, {{Type::i64(), "handle"}, {seekMode, "mode"}, {Type::i64(), "offset"}}},
+        {"file_read", fileError,
+         {{Type::i64(), "handle"}, {Type::i64(), "length"}, {Type::array(Type::u8(), 0, true), "memory", true},
+          {Type::i64(), "bytesRead", true}}},
+        {"file_write", fileError, {{Type::i64(), "handle"}, {Type::array(Type::u8(), 0, true), "memory", true}}},
+        {"file_close", fileError, {{Type::i64(), "handle"}}},
+        {"file_erase", fileError, {{Type::string(), "path", true}}},
+        {"file_exists", fileError,
+         {{Type::string(), "path", true}, {Type::boolean(), "exists", true}, {Type::i64(), "size", true}}},
+        {"file_info", fileError,
+         {{Type::string(), "path", true}, {Type::boolean(), "exists", true}, {Type::i64(), "size", true},
+          {entryType, "type", true}}},
+        {"dir_open", fileError, {{Type::string(), "path", true}, {Type::i64(), "handle", true}}},
+        {"dir_getnext", fileError,
+         {{Type::i64(), "handle"}, {Type::string(), "name", true}, {entryType, "type", true}}},
+        {"dir_close", fileError, {{Type::i64(), "handle"}}},
     };
     for (const RuntimeFn& r : runtimeFns) {
         if (irNames_.count(r.name) || structs_.count(r.name) || funcTypes_.count(r.name)) continue;

@@ -1,0 +1,2 @@
+// expect: cannot implicitly convert i32 to file_open_mode
+i32 main() { i64 h; file_open("x.txt", 0, h); return 0; };

@@ -435,6 +435,9 @@ struct Module {
     // Reflection: the built-in ReflectionType enum and reflect_type / reflect_member structs, made by Sema.
     std::vector<std::unique_ptr<StructDecl>> builtinStructs;
     std::vector<std::unique_ptr<EnumDecl>> builtinEnums;
+    // file_open_mode, file_seek_mode, file_error_code and dir_entry_type, used by the filesystem functions.
+    // Like any enum, they get reflection data only when a program uses it (printing one by name, .reflect).
+    std::vector<std::unique_ptr<EnumDecl>> systemEnums;
     bool usesReflection = false;
     std::vector<const Type*> reflectTypes; // every known type, in id order (filled when usesReflection)
     std::vector<std::unique_ptr<GlobalVarDecl>> globals;

@@ -1,0 +1,14 @@
+exists true size 11 type File
+read 11 bytes: Hello, VIZC (buf.size 11)
+after seek: 4 bytes, first V
+end: 1 bytes C; at end: 0 bytes
+listed vizc_fs_test.tmp as a File
+found true dots 0 last name ''
+after erase: exists false size 0
+open missing: UnknownPath
+erase missing: UnknownPath
+dir missing: UnknownPath
+empty path: UnknownPath
+bad handle: Failure
+. is a Folder
+heap 0

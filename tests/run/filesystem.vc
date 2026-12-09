@@ -1,0 +1,82 @@
+// Files and folders: create, write, append, read, seek, info, list and erase, in the working folder.
+void check(file_error_code e, string &what)
+{
+    if (e != file_error_code.Success) { print("{} failed: {}\n", what, e); };
+};
+
+void run()
+{
+    string path = "vizc_fs_test.tmp";
+    i64 h;
+    check(file_open(path, file_open_mode.Create, h), "create");
+    array<u8> data = { 72, 101, 108, 108, 111 };      // "Hello"
+    check(file_write(h, data), "write");
+    check(file_close(h), "close");
+
+    check(file_open(path, file_open_mode.Append, h), "append");
+    array<u8> more = { 44, 32, 86, 73, 90, 67 };      // ", VIZC"
+    check(file_write(h, more), "write more");
+    check(file_close(h), "close");
+
+    bool exists;
+    i64 size;
+    dir_entry_type type;
+    check(file_info(path, exists, size, type), "info");
+    print("exists {} size {} type {}\n", exists, size, type);
+
+    check(file_open(path, file_open_mode.Read, h), "open");
+    i64 fileSize;
+    check(file_size(h, fileSize), "size");
+    array<u8> buf;
+    i64 got;
+    check(file_read(h, fileSize, buf, got), "read");
+    string text;
+    iterate<i, b> buf { text += string.format("{:c}", b); };
+    print("read {} bytes: {} (buf.size {})\n", got, text, buf.size);
+    check(file_seek(h, file_seek_mode.Start, 7), "seek");
+    check(file_read(h, 100, buf, got), "read rest");
+    print("after seek: {} bytes, first {:c}\n", got, buf[0]);
+    check(file_seek(h, file_seek_mode.End, -2), "seek end");
+    check(file_read(h, 10, buf, got), "read end");
+    check(file_seek(h, file_seek_mode.Current, -1), "seek back");
+    check(file_read(h, 10, buf, got), "read again");
+    print("end: {} bytes {:c}; at end: ", got, buf[0]);
+    check(file_read(h, 10, buf, got), "read past end");
+    print("{} bytes\n", got);
+    check(file_close(h), "close");
+
+    // list the folder and find the file
+    i64 dir;
+    check(dir_open(".", dir), "dir_open");
+    string name;
+    dir_entry_type kind;
+    bool found = false;
+    i32 dots = 0;
+    while (dir_getnext(dir, name, kind) == file_error_code.Success)
+    {
+        if (name.hash == "vizc_fs_test.tmp".hash) { found = true; print("listed {} as a {}\n", name, kind); };
+        if (name.hash == ".".hash || name.hash == "..".hash) { dots += 1; };
+    };
+    print("found {} dots {} last name '{}'\n", found, dots, name);
+    check(dir_close(dir), "dir_close");
+
+    check(file_erase(path), "erase");
+    bool still;
+    check(file_exists(path, still, size), "exists");
+    print("after erase: exists {} size {}\n", still, size);
+    print("open missing: {}\n", file_open("no_such_folder/x.txt", file_open_mode.Read, h));
+    print("erase missing: {}\n", file_erase(path));
+    print("dir missing: {}\n", dir_open("no_such_folder", dir));
+    print("empty path: {}\n", file_open("", file_open_mode.Read, h));
+    print("bad handle: {}\n", file_close(0));
+    i64 n;
+    check(file_info(".", exists, n, type), "info .");
+    print(". is a {}\n", type);
+};
+
+i32 main()
+{
+    run();
+    print("heap {}\n", heapAllocations());   // the strings, arrays and directory handle are all freed
+    return 0;
+};

@@ -92,6 +92,73 @@ These are available in every VIZC program without an `extern` declaration:
 | `printNewline()` | Print `\n` |
 | `exitProcess(i32)` | Exit immediately with a code |
 | `heapAllocations()` | Number of heap blocks (string buffers and lambda captures) currently allocated (returns `i32`; `0` when all are freed) |
+| `file_...`, `dir_...` | Files and folders (see *Filesystem* below) |
+
+### Filesystem
+
+These functions and enums are available in every program. They depend on the operating system, so each
+system has its own runtime file with the same functions: `runtime\vizrt_fs_win32.c` is the only one so far,
+and `runtime\vizrt.c` includes it.
+
+```c
+enum file_open_mode  { Read, Create, Append };
+enum file_seek_mode  { Start, Current, End };
+enum file_error_code { Success, UnknownPath, Failure };
+enum dir_entry_type  { File, Folder };
+
+file_error_code file_open(string &path, file_open_mode mode, i64 &handle);
+file_error_code file_size(i64 handle, i64 &size);
+file_error_code file_seek(i64 handle, file_seek_mode mode, i64 offset);
+file_error_code file_read(i64 handle, i64 length, array<u8> &memory, i64 &bytesRead);
+file_error_code file_write(i64 handle, array<u8> &memory);
+file_error_code file_close(i64 handle);
+file_error_code file_erase(string &path);
+file_error_code file_exists(string &path, bool &exists, i64 &size);
+file_error_code file_info(string &path, bool &exists, i64 &size, dir_entry_type &type);
+
+file_error_code dir_open(string &path, i64 &handle);
+file_error_code dir_getnext(i64 handle, string &name, dir_entry_type &type);
+file_error_code dir_close(i64 handle);
+```
+
+```c
+i64 h;
+if (file_open("notes.txt", file_open_mode.Read, h) == file_error_code.Success)
+{
+    i64 size;
+    file_size(h, size);
+    array<u8> bytes;
+    i64 got;
+    file_read(h, size, bytes, got);   // bytes now holds exactly the bytes read
+    file_close(h);
+};
+
+i64 dir;
+string name;
+dir_entry_type type;
+dir_open(".", dir);
+while (dir_getnext(dir, name, type) == file_error_code.Success) { print("{} {}\n", type, name); };
+dir_close(dir);
+```
+
+* Paths are UTF-8 strings, relative to the working folder or absolute. `\` and `/` both work. A literal or a
+  temporary can be passed as the path.
+* `UnknownPath` means the path, or a folder on it, doesn't exist or isn't a valid path (an empty path is one).
+  `Failure` is anything else, such as a file in use, a missing permission or a handle of 0.
+* `file_open` modes:
+  * `Read` opens an existing file for reading.
+  * `Create` makes a new file, or empties an existing one, for reading and writing.
+  * `Append` opens a file, making it if needed, for reading and writing, starting at its end.
+* `handle` is 0 when `file_open` or `dir_open` fails. Close every handle you open.
+* `file_read` reads up to `length` bytes (at most 2 GB at a time) from the current position. `memory` is
+  resized to the bytes read, which is fewer at the end of the file and 0 after it.
+* `file_write` writes all of `memory` at the current position. `file_seek` moves that position `offset` bytes
+  from the start, the current position or the end (the offset can be negative).
+* `file_exists` and `file_info` give `Success` with `exists` false when nothing is at the path. A folder has
+  size 0. `file_info` also says whether it's a `File` or a `Folder`.
+* `dir_getnext` gives the next entry's name (not its full path) and type, in the order the system gives
+  them, skipping `.` and `..`. After the last entry it returns `Failure` and an empty name, so a loop can run
+  until it doesn't return `Success`. A directory handle is a heap block until `dir_close` frees it.
 
 ### Formatting
 
@@ -505,3 +572,4 @@ to compile with the message on its first `// expect:` line.
 | `src/Types.*` | Built-in and struct types |
 | `src/main.cpp` | Command line, and running clang to build the exe |
 | `runtime/vizrt.c` | The VIZC runtime: output, exit, and the helpers LLVM code needs |
+| `runtime/vizrt_fs_win32.c` | The filesystem functions for Windows, included by `vizrt.c` |

@@ -176,6 +176,44 @@ if (!f.valid) { print("not an f64\n"); };
   or used in arithmetic.
 - It doesn't keep its object alive, just like a reference.
 
+## Files and folders
+
+Built in (Windows so far). Every function returns a `file_error_code` (`Success`, `UnknownPath`, `Failure`).
+
+```c
+i64 h;
+if (file_open("out.txt", file_open_mode.Create, h) == file_error_code.Success)   // Read, Create, Append
+{
+    array<u8> bytes = { 72, 105, 10 };
+    file_write(h, bytes);
+    file_close(h);
+};
+bool exists;
+i64 size;
+dir_entry_type type;                          // File or Folder
+file_info("out.txt", exists, size, type);     // file_exists(path, exists, size) leaves out the type
+if (file_open("out.txt", file_open_mode.Read, h) == file_error_code.Success)
+{
+    array<u8> got;
+    i64 n;
+    file_read(h, size, got, n);               // got is resized to the n bytes read
+    file_seek(h, file_seek_mode.Start, 0);    // Start, Current, End; the offset is an i64
+    file_close(h);
+};
+i64 dir;
+string name;
+if (dir_open(".", dir) == file_error_code.Success)
+{
+    while (dir_getnext(dir, name, type) == file_error_code.Success) { print("{} {}\n", type, name); };
+    dir_close(dir);                           // dir_getnext returns Failure after the last entry
+};
+file_erase("out.txt");
+```
+
+- Paths are UTF-8 strings, and literals work. Handles are `i64`, and 0 means the open failed.
+- A result can be ignored, as in `file_close(h);`.
+- There's no string comparison. Compare names with `name.hash == "x.txt".hash`.
+
 ## Output and formatting
 
 - `print("fmt", args...)` and `string.format("fmt", args...)` work like C++ `std::format`.
