@@ -1,0 +1,24 @@
+// A debug build checks every use of a reference: using an empty one reports its name and where, and exits
+// with code 3. (A release build doesn't check.)
+// flags: --debug
+// exit: 3
+
+struct Node { i32 value; };
+
+bool isSet(Node &n) { return n.valid; };
+
+i32 main()
+{
+    Node n;
+    Node &a;
+    Node &b := a;                   // binding to an empty reference copies it: not a use
+    printBool(isSet(b));            // passing one on isn't a use either: false
+    printNewline();
+    a := n;
+    a.value = 4;                    // fine
+    printI32(n.value); printNewline();
+    i32 &porkRef;
+    i32 x = porkRef + 1;            // reports porkRef
+    printI32(x);
+    return 0;
+};

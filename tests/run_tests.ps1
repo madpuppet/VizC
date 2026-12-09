@@ -1,6 +1,7 @@
 # Usage: tests\run_tests.ps1 [-VizComp <path>]
 # 1. Builds each tests\run\*.vc into its own exe, runs it, and checks that it prints exactly its
-#    .expected file and exits with the code on its "// exit: N" line (default 0).
+#    .expected file and exits with the code on its "// exit: N" line (default 0). A "// flags: ..." line
+#    adds vizcomp options, e.g. --debug.
 # 2. Checks that --list keeps the .ll file next to the exe, --map writes the linker map, and unused
 #    functions are stripped from the exe.
 # 3. Checks that every tests\errors\*.vc fails with the message on its "// expect:" line.
@@ -33,7 +34,9 @@ $fail = $false
 foreach ($f in Get-ChildItem "$PSScriptRoot\run\*.vc") {
     $name = $f.BaseName
     $exe = "$out\$name.exe"
-    $build = Invoke-Captured $VizComp @($f.FullName, "-o", $exe)
+    $flagsLine = Select-String -Path $f.FullName -Pattern '^// flags: (.*)' | Select-Object -First 1
+    $flags = if ($flagsLine) { @($flagsLine.Matches[0].Groups[1].Value.Trim() -split '\s+') } else { @() }
+    $build = Invoke-Captured $VizComp (@($f.FullName, "-o", $exe) + $flags)
     if ($build.ExitCode -ne 0) { Write-Host "FAIL run\$name (build):`n$($build.Out)$($build.Err)"; $fail = $true; continue }
 
     $expected = (Get-Content "$PSScriptRoot\run\$name.expected" -Raw) -replace "`r`n", "`n"

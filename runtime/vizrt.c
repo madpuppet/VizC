@@ -385,6 +385,14 @@ void vizc_loop_step_fail(i64 step, i32 down) {
     ExitProcess(3);
 }
 
+/* Debug builds: an empty reference was used. msg names it and where; exit with code 3. */
+void vizc_ref_fail(const char* msg) {
+    usize n = 0;
+    while (msg[n]) ++n;
+    rt_write(msg, n);
+    ExitProcess(3);
+}
+
 /* --------------------------------------------------------------- function values */
 /*
  * A value of a VIZC function type ("function i32 Callback(i32);") is 32 bytes:

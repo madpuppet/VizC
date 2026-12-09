@@ -44,6 +44,9 @@ static void usage() {
         "Options:\n"
         "  --list              keep the LLVM IR: writes <source>.ll next to the exe for each .vc file\n"
         "  --map               write the linker's map file, <exe>.map: sections, symbols, addresses, sizes\n"
+        "  --debug             debug build: checks every use of a reference and reports an empty one\n"
+        "                      by name and line (exit code 3); optimises with -O0 unless -O is given\n"
+        "  --release           release build, the default: no checks, -O2\n"
         "  -O0 -O1 -O2 -O3     optimisation level clang uses to compile the code (default -O2)\n"
         "  -Os -Oz             optimise for size (-Oz is smaller still)\n"
         "  -l<lib>, -L<dir>    extra libraries to link, e.g. -luser32 (.lib and .obj files work too)\n"
@@ -129,6 +132,8 @@ struct Timings {
 static Timings* gTimings; // set in main; lives until main returns
 
 // Compiles one .vc file to LLVM IR text. Returns false (after printing errors) on failure.
+static bool gDebug = false; // --debug: check every use of a reference
+
 static bool compileToIr(const std::string& input, std::string& ir) {
     Timings& t = *gTimings;
     std::string src;
@@ -146,7 +151,7 @@ static bool compileToIr(const std::string& input, std::string& ir) {
         std::fprintf(stderr, "%d error(s)\n", diag.errorCount());
         return false;
     }
-    IrGen gen(diag);
+    IrGen gen(diag, gDebug);
     ir = t.time(IrGen_, [&] { return gen.generate(module, fs::path(input).filename().string(), kTriple); });
     return true;
 }
@@ -232,7 +237,7 @@ int main(int argc, char** argv) {
     Timings timings; // prints the phase timings when main returns
     gTimings = &timings;
     std::vector<std::string> vcFiles, linkInputs;
-    std::string output, clangPath, runtimePath, optLevel = "-O2";
+    std::string output, clangPath, runtimePath, optLevel;
     struct ReportOpt {
         Timings& t; std::string& level;
         ~ReportOpt() { t.optLevel = level; }
@@ -255,6 +260,8 @@ int main(int argc, char** argv) {
         else if (a == "--list") list = true;
         else if (a == "--map") map = true;
         else if (a == "-v") verbose = true;
+        else if (a == "--debug") gDebug = true;
+        else if (a == "--release") gDebug = false;
         else if (a == "-O0" || a == "-O1" || a == "-O2" || a == "-O3" || a == "-Os" || a == "-Oz") optLevel = a;
         else if (a.rfind("-l", 0) == 0 || a.rfind("-L", 0) == 0) linkInputs.push_back(a);
         else if (a == "-h" || a == "--help") {
@@ -271,6 +278,7 @@ int main(int argc, char** argv) {
         usage();
         return 2;
     }
+    if (optLevel.empty()) optLevel = gDebug ? "-O0" : "-O2";
 
     if (dumpTokens) {
         std::string src;

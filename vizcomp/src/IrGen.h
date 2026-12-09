@@ -14,7 +14,8 @@ namespace viz {
 // `S.m(args)` becomes the C function `S_m(S* this, args)`.
 class IrGen {
 public:
-    IrGen(Diagnostics& diag) : diag_(diag) {}
+    // debug: check every use of a reference, and report an empty one by name and line instead of crashing.
+    IrGen(Diagnostics& diag, bool debug = false) : diag_(diag), debug_(debug) {}
     // A module that defines main also gets the exe's entry point, mainCRTStartup,
     // which calls main and passes its result to ExitProcess (VIZC never uses the C runtime).
     std::string generate(const Module& m, const std::string& sourceName, const std::string& triple);
@@ -52,6 +53,12 @@ private:
     std::string alignSuffix(const Type* t) const;
 
     Diagnostics& diag_;
+    bool debug_ = false;
+    bool skipRefCheck_ = false;            // the next emitAddr is a binding or .valid, not a use
+    std::string sourceName_;
+    std::vector<std::string> refMessages_; // debug: the message of each reference check
+    std::string addrNoRefCheck(const Expr& e);
+    void refCheck(const std::string& ptr, const Expr& e, const std::string& name);
     std::ostringstream out_;
     std::ostringstream allocas_; // hoisted into the entry block
     std::ostringstream body_;

@@ -35,6 +35,8 @@ with the VIZC runtime (`runtime\vizrt.c`) and link them against `kernel32.lib` o
 | `-o <file>` | `.exe` to build (default: first source name), or `.ll` for IR only. |
 | `--list` | Keep the LLVM IR: writes `<source>.ll` next to the exe for each `.vc` file. |
 | `--map` | Write the linker's map file, `<exe>.map`: every section in the exe with its size, and every function and data symbol with its address. The object column shows where each came from: `<source>.obj` for VIZC code, `vizc_runtime.obj` for the runtime, `kernel32` for imports. |
+| `--debug` | Debug build: checks every use of a reference and reports an empty one by name and line (exit code 3). Optimises with `-O0` unless an `-O` option is given. |
+| `--release` | Release build, the default: no checks, `-O2`. |
 | `-O0`…`-O3`, `-Os`, `-Oz` | Optimisation level clang uses to compile your code and the runtime (default `-O2`). `-Os` and `-Oz` optimise for size. |
 | `-l<lib>`, `-L<dir>` | Extra libraries to link; `.lib` and `.obj` files work too. |
 | `--clang <path>` | clang to use. Default: `VIZC_CLANG`, then `PATH`, then Visual Studio's clang (found with vswhere). |
@@ -185,8 +187,10 @@ i32 useIt()
   whatever `ref` refers to. A reference binds to a variable, field, `this` or another reference of exactly
   its type (no conversions).
   * A reference declared without `:=` (`i32 &r;`) is empty: its pointer is 0. `r.valid` is `true` once it
-    refers to something. Reading or writing through an empty reference isn't checked, and crashes the
-    program (like a null pointer in C), so test `.valid` first. An empty reference can be passed to a
+    refers to something. In a debug build (`--debug`), every use of a reference is checked, and using an
+    empty one prints `vizc: empty reference 'r' used at file.vc(line,col)` and exits with code 3. Binding
+    (`:=`), passing one on to a reference parameter and `.valid` aren't uses. A release build (the default)
+    doesn't check, so using an empty reference crashes, like a null pointer in C. An empty reference can be passed to a
     reference parameter, which can test it the same way. A field can't be called `valid`.
 
   Parameters can be references (`void bump(Counter &c)`), which
