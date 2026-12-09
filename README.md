@@ -270,7 +270,9 @@ i32 useIt()
   enum ReflectionType { i8, i16, i32, f32, f64, struct, enum, string, array, function,
                         u8, u16, u32, i64, u64, bool, dynarray, void };
 
-  struct reflect_member { string name; reflect_type &type; i32 offset; };   // offset in bytes
+  struct reflect_member     { string name; reflect_type &type; i32 offset; };   // offset in bytes
+  struct reflect_enum_entry { string name; i32 value; };
+  struct reflect_param      { string name; reflect_type &type; bool isRef; };   // name is "" if unnamed
 
   struct reflect_type
   {
@@ -281,6 +283,9 @@ i32 useIt()
       i32 count;                     // static arrays: the element count; otherwise 0
       reflect_type &itemType;        // arrays: the element type; otherwise the void type
       array<reflect_member> members; // structs: their fields, in order
+      array<reflect_enum_entry> entries; // enums: their entries, in order
+      reflect_type &returnType;      // function types: the return type; otherwise the void type
+      array<reflect_param> params;   // function types: the parameters, in order
   };
 
   Particle p;
@@ -289,7 +294,7 @@ i32 useIt()
   if (t.type == ReflectionType.struct) { ... };
   ```
   * Reflection data is read-only: it can't be assigned to or changed with array methods, and
-    `reflect_type` / `reflect_member` are only used by reference (`reflect_type &t`, `iterate<i, m&>`).
+    the `reflect_...` structs are only used by reference (`reflect_type &t`, `iterate<i, m&>`).
     Built-in functions such as `printString` can read its strings; to pass one to your own `string&`
     parameter, copy it first (`string name = t.name;`).
   * Ids: void and the built-in types first, then the reflection types, then structs, enums and function

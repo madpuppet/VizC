@@ -1,0 +1,3 @@
+// expect: reflect_param is read-only reflection data; iterate by reference: iterate<i, p&>
+function void F(i32);
+void f() { iterate<i, p> F.reflect.params { }; };

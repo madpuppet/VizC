@@ -293,9 +293,12 @@ bool Sema::typeMember(ExprPtr& e) {
 //
 // enum ReflectionType { i8, i16, i32, f32, f64, struct, enum, string, array, function,
 //                       u8, u16, u32, i64, u64, bool, dynarray, void };
-// struct reflect_member { string name; reflect_type &type; i32 offset; };
-// struct reflect_type   { i32 id; string name; ReflectionType type; i32 size; i32 count;
-//                         reflect_type &itemType; array<reflect_member> members; };
+// struct reflect_member     { string name; reflect_type &type; i32 offset; };
+// struct reflect_enum_entry { string name; i32 value; };
+// struct reflect_param      { string name; reflect_type &type; bool isRef; };
+// struct reflect_type       { i32 id; string name; ReflectionType type; i32 size; i32 count;
+//                             reflect_type &itemType; array<reflect_member> members;
+//                             array<reflect_enum_entry> entries; reflect_type &returnType; array<reflect_param> params; };
 // The compiler emits one constant reflect_type per known type; x.reflect refers to it. All of it is read-only.
 void Sema::makeReflectionTypes(Module& m) {
     static const char* kinds[] = {"i8", "i16", "i32", "f32", "f64", "struct", "enum", "string", "array",
@@ -335,6 +338,8 @@ void Sema::makeReflectionTypes(Module& m) {
     };
     StructDecl* rt = makeStruct("reflect_type");
     StructDecl* rm = makeStruct("reflect_member");
+    StructDecl* re = makeStruct("reflect_enum_entry");
+    StructDecl* rp = makeStruct("reflect_param");
     reflectType_ = &rt->type;
     reflectMember_ = &rm->type;
     auto field = [](StructDecl* sd, const char* name, const Type* t, bool isRef = false) {
@@ -346,6 +351,11 @@ void Sema::makeReflectionTypes(Module& m) {
     field(rm, "name", Type::string());
     field(rm, "type", reflectType_, true);
     field(rm, "offset", Type::i32());
+    field(re, "name", Type::string());
+    field(re, "value", Type::i32());
+    field(rp, "name", Type::string());
+    field(rp, "type", reflectType_, true);
+    field(rp, "isRef", Type::boolean());
     field(rt, "id", Type::i32());
     field(rt, "name", Type::string());
     field(rt, "type", kindType);
@@ -353,6 +363,9 @@ void Sema::makeReflectionTypes(Module& m) {
     field(rt, "count", Type::i32());
     field(rt, "itemType", reflectType_, true);
     field(rt, "members", Type::array(reflectMember_, 0, true));
+    field(rt, "entries", Type::array(&re->type, 0, true));
+    field(rt, "returnType", reflectType_, true);
+    field(rt, "params", Type::array(&rp->type, 0, true));
 }
 
 void Sema::seeType(const Type* t) {

@@ -19,7 +19,17 @@ bool size 1
 void
 Vec2 size 8 struct
 Particle!
-reflect_type size 64 struct
+  low = -1
+  mid = 5
+  high = 6
+  red = 0
+  green = 1
+  blue = 2
+f64 Mixer(c:Colour&, amount:f64, :i32)
+void Callback(:i32)
+0 void
+18
+reflect_type size 104 struct
   name: string at 0
   type: reflect_type at 16
   offset: i32 at 24

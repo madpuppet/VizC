@@ -1,0 +1,3 @@
+// expect: reflection data is read-only and can't be assigned to
+enum E { a };
+void f() { E e; reflect_type &t := e.reflect; t.entries[0].value = 3; };

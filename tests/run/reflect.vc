@@ -1,7 +1,9 @@
 // Reflection: x.reflect gives the read-only reflect_type of x's type. Must print exactly reflect.expected.
 
 enum Colour { red, green, blue };
+enum Level { low = -1, mid = 5, high };
 function void Callback(i32);
+function f64 Mixer(Colour &c, f64 amount, i32);
 
 struct Vec2 { f32 x; f32 y; };
 
@@ -31,6 +33,23 @@ void showMembers(reflect_type &t)
         printString("  "); printString(m.name); printString(": "); printString(m.type.name);
         printString(" at "); printI32(m.offset); printNewline();
     };
+};
+
+void showEntries(reflect_type &t)
+{
+    iterate<i, e&> t.entries { printString("  "); printString(e.name); printString(" = "); printI32(e.value); printNewline(); };
+};
+
+void showSignature(reflect_type &t)
+{
+    printString(t.returnType.name); printString(" "); printString(t.name); printString("(");
+    iterate<i, p&> t.params
+    {
+        if (i > 0) { printString(", "); };
+        printString(p.name); printString(":"); printString(p.type.name);   // an unnamed parameter's name is ""
+        if (p.isRef) { printString("&"); };
+    };
+    printString(")"); printNewline();
 };
 
 void demo()
@@ -70,6 +89,14 @@ void demo()
     // names can be copied into strings of your own
     string copy = t.name + "!";
     printString(copy); printNewline();            // Particle!
+
+    // enums list their entries, function types their return type and parameters
+    showEntries(Level.reflect);                   // low = -1, mid = 5, high = 6
+    showEntries(col.reflect);                     // red = 0, green = 1, blue = 2
+    showSignature(Mixer.reflect);                 // f64 Mixer(c:Colour&, amount:f64, :i32)
+    showSignature(Callback.reflect);              // void Callback(:i32)
+    printI32(t.entries.size + t.params.size); printString(" "); printString(t.returnType.name); printNewline();   // 0 void
+    printI32(ReflectionType.reflect.entries.size); printNewline();   // 18
 
     // reflection of the reflection types
     showType(t.reflect);                          // reflect_type size 56 struct

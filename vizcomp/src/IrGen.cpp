@@ -210,7 +210,8 @@ static int reflectKind(const Type* t) {
 // One constant reflect_type per known type, with its name and (for structs) its members.
 void IrGen::emitReflection(const Module& m) {
     for (size_t i = 0; i < m.reflectTypes.size(); ++i) reflectIds_[m.reflectTypes[i]] = i;
-    auto cstr = [&](const std::string& global, const std::string& text) {
+    auto cstr = [&](const std::string& global, const std::string& text) -> std::string {
+        if (text.empty()) return "%vizc.str zeroinitializer"; // the empty string: size 0, no buffer
         out_ << global << " = private unnamed_addr constant [" << text.size() + 1 << " x i8] c\"" << text
              << "\\00\", align 1\n";
         return "%vizc.str { i64 " + std::to_string(text.size() + 1) + ", ptr " + global + " }";
@@ -233,10 +234,45 @@ void IrGen::emitReflection(const Module& m) {
                  << "], align 8\n";
             members = "%vizc.arr { i32 " + n + ", i32 " + n + ", ptr @vizc.rtm." + sid + " }";
         }
+        // Enums: their entries.
+        std::string entries = "%vizc.arr zeroinitializer";
+        if (t->isEnum() && !t->enumDecl->entries.empty()) {
+            auto& list = t->enumDecl->entries;
+            std::string items;
+            for (size_t i = 0; i < list.size(); ++i)
+                items += (i ? ", " : "") + std::string("%reflect_enum_entry { ") +
+                         cstr("@vizc.rten." + sid + "." + std::to_string(i), list[i].name) + ", i32 " +
+                         std::to_string(list[i].value) + " }";
+            std::string n = std::to_string(list.size());
+            out_ << "@vizc.rte." << sid << " = private constant [" << n << " x %reflect_enum_entry] [" << items
+                 << "], align 8\n";
+            entries = "%vizc.arr { i32 " + n + ", i32 " + n + ", ptr @vizc.rte." + sid + " }";
+        }
+        // Function types: the return type and parameters.
+        const Type* ret = Type::voidTy();
+        std::string params = "%vizc.arr zeroinitializer";
+        if (t->isFunction()) {
+            const FuncDecl& sig = t->funcDecl->sig;
+            if (sig.ret.type) ret = sig.ret.type;
+            if (!sig.params.empty()) {
+                std::string items;
+                for (size_t i = 0; i < sig.params.size(); ++i) {
+                    const Param& p = sig.params[i];
+                    items += (i ? ", " : "") + std::string("%reflect_param { ") +
+                             cstr("@vizc.rtpn." + sid + "." + std::to_string(i), p.name) + ", ptr " +
+                             reflectName(p.type.type) + ", i1 " + (p.type.isRef ? "true" : "false") + " }";
+                }
+                std::string n = std::to_string(sig.params.size());
+                out_ << "@vizc.rtp." << sid << " = private constant [" << n << " x %reflect_param] [" << items
+                     << "], align 8\n";
+                params = "%vizc.arr { i32 " + n + ", i32 " + n + ", ptr @vizc.rtp." + sid + " }";
+            }
+        }
         const Type* item = (t->isArray() || t->isDynArray()) ? t->elem : Type::voidTy();
         out_ << "@vizc.rt." << sid << " = private constant %reflect_type { i32 " << sid << ", " << name << ", i32 "
              << reflectKind(t) << ", i32 " << typeSize(t) << ", i32 " << (t->isArray() ? t->count : 0) << ", ptr "
-             << reflectName(item) << ", " << members << " }, align 8\n";
+             << reflectName(item) << ", " << members << ", " << entries << ", ptr " << reflectName(ret) << ", "
+             << params << " }, align 8\n";
     }
     out_ << "\n";
 }
