@@ -1,0 +1,2 @@
+// expect: format string: '{}' needs argument 2, but only 1 argument(s) follow the format string
+void f() { print("{} {}", 1); };

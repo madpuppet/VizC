@@ -1,0 +1,2 @@
+// expect: print's first argument is the format string, not i32
+void f() { print(5); };

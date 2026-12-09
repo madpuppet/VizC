@@ -267,6 +267,242 @@ void printString(const vizc_str* s) {
     if (s->size > 1) rt_write(s->data, (usize)(s->size - 1));
 }
 
+/* ------------------------------------------------------------------- formatting */
+/*
+ * print(fmt, args...) and string.format(fmt, args...): vizcomp splits the format string when it compiles,
+ * then appends each piece to a string: text with vizc_str_append, and each {...} with one of these, given
+ * its spec: [[fill]align][sign][#][0][width][.precision][type], as in C++'s std::format.
+ */
+typedef struct vizc_fmtspec {
+    i32 width;
+    i32 precision; /* -1: not given */
+    char fill, align, sign, alt, zero, type;
+} vizc_fmtspec;
+
+static void str_add(vizc_str* dst, const char* bytes, usize n) {
+    char buf[256];
+    while (n > 0) { /* vizc_str_append wants a size that includes a terminator */
+        usize chunk = n < 255 ? n : 255;
+        memcpy(buf, bytes, chunk);
+        buf[chunk] = 0;
+        vizc_str_append(dst, buf, chunk + 1);
+        bytes += chunk;
+        n -= chunk;
+    }
+}
+
+static void str_fill(vizc_str* dst, char ch, i32 n) {
+    char buf[64];
+    for (int i = 0; i < 64; ++i) buf[i] = ch;
+    while (n > 0) {
+        i32 chunk = n < 64 ? n : 64;
+        str_add(dst, buf, (usize)chunk);
+        n -= chunk;
+    }
+}
+
+/* Appends body (len bytes) padded to the spec's width. prefixLen bytes (sign, 0x) stay in front of any
+   zero padding. Numbers align right by default, text left. */
+static void fmt_pad(vizc_str* dst, const char* body, usize len, const vizc_fmtspec* s, int numeric, usize prefixLen) {
+    i32 pad = s->width > (i32)len ? s->width - (i32)len : 0;
+    if (pad && numeric && s->zero && !s->align) {
+        str_add(dst, body, prefixLen);
+        str_fill(dst, '0', pad);
+        str_add(dst, body + prefixLen, len - prefixLen);
+        return;
+    }
+    char align = s->align ? s->align : (numeric ? '>' : '<');
+    i32 before = align == '>' ? pad : align == '^' ? pad / 2 : 0;
+    str_fill(dst, s->fill, before);
+    str_add(dst, body, len);
+    str_fill(dst, s->fill, pad - before);
+}
+
+/* An integer: bits is its value widened to 64 bits; isSigned says how to read it. */
+void vizc_fmt_int(vizc_str* dst, u64 bits, i32 isSigned, const vizc_fmtspec* s) {
+    char buf[96];
+    usize n = 0;
+    if (s->type == 'c') {
+        buf[0] = (char)bits;
+        fmt_pad(dst, buf, 1, s, 0, 0);
+        return;
+    }
+    int negative = isSigned && (i64)bits < 0;
+    u64 v = negative ? (u64)0 - bits : bits;
+    if (negative) buf[n++] = '-';
+    else if (s->sign == '+') buf[n++] = '+';
+    else if (s->sign == ' ') buf[n++] = ' ';
+    u32 base = 10;
+    const char* digits = "0123456789abcdef";
+    switch (s->type) {
+    case 'x': base = 16; break;
+    case 'X': base = 16; digits = "0123456789ABCDEF"; break;
+    case 'b': case 'B': base = 2; break;
+    case 'o': base = 8; break;
+    }
+    if (s->alt) {
+        if (base == 16) { buf[n++] = '0'; buf[n++] = s->type == 'X' ? 'X' : 'x'; }
+        else if (base == 2) { buf[n++] = '0'; buf[n++] = s->type == 'B' ? 'B' : 'b'; }
+        else if (base == 8 && v != 0) buf[n++] = '0';
+    }
+    usize prefix = n;
+    char tmp[64];
+    int t = 0;
+    do {
+        tmp[t++] = digits[v % base];
+        v /= base;
+    } while (v);
+    while (t) buf[n++] = tmp[--t];
+    fmt_pad(dst, buf, n, s, 1, prefix);
+}
+
+/* Writes v >= 0 with `decimals` digits after the point into buf; returns the length. Values too big for
+   a 64-bit integer once scaled return 0, and the caller uses scientific notation instead. */
+static usize fmt_fixed(char* buf, double v, int decimals, int keepPoint) {
+    if (decimals > 17) { /* digits past the 17th of a double are noise: write zeros */
+        usize n = fmt_fixed(buf, v, 17, 1);
+        for (int i = 17; i < decimals; ++i) buf[n++] = '0';
+        return n;
+    }
+    double scale = 1.0;
+    for (int i = 0; i < decimals; ++i) scale *= 10.0;
+    if (v * scale >= 1.8e19) return 0;
+    u64 whole = (u64)v;
+    double rest = (v - (double)whole) * scale + 0.5;
+    u64 frac = (u64)rest;
+    if (decimals > 0 && (double)frac >= scale) { ++whole; frac -= (u64)scale; }
+    if (decimals == 0) whole = (u64)(v + 0.5);
+    char tmp[32];
+    int t = 0;
+    usize n = 0;
+    do { tmp[t++] = (char)('0' + whole % 10); whole /= 10; } while (whole);
+    while (t) buf[n++] = tmp[--t];
+    if (decimals > 0 || keepPoint) buf[n++] = '.';
+    for (int i = decimals - 1; i >= 0; --i) { buf[n + (usize)i] = (char)('0' + frac % 10); frac /= 10; }
+    n += (usize)decimals;
+    return n;
+}
+
+/* v >= 0 as d.ddde+XX with `decimals` digits after the point; returns the length. */
+static usize fmt_sci(char* buf, double v, int decimals, int upper, int keepPoint) {
+    int exp10 = 0;
+    if (v != 0.0) {
+        while (v >= 10.0) { v /= 10.0; ++exp10; }
+        while (v < 1.0) { v *= 10.0; --exp10; }
+        double scale = 1.0;
+        for (int i = 0; i < decimals; ++i) scale *= 10.0;
+        if ((u64)(v * scale + 0.5) >= (u64)(10.0 * scale)) { v /= 10.0; ++exp10; } /* 9.99.. rounds up to 10 */
+    }
+    usize n = fmt_fixed(buf, v, decimals, keepPoint);
+    buf[n++] = upper ? 'E' : 'e';
+    buf[n++] = exp10 < 0 ? '-' : '+';
+    int e = exp10 < 0 ? -exp10 : exp10;
+    if (e >= 100) buf[n++] = (char)('0' + e / 100);
+    buf[n++] = (char)('0' + e / 10 % 10);
+    buf[n++] = (char)('0' + e % 10);
+    return n;
+}
+
+/* Removes trailing zeros after the point (and the point itself, if nothing follows it) from buf[start..n). */
+static usize strip_zeros(char* buf, usize start, usize n) {
+    usize point = n, exp = n;
+    for (usize i = start; i < n; ++i) {
+        if (buf[i] == '.') point = i;
+        if (buf[i] == 'e' || buf[i] == 'E') { exp = i; break; }
+    }
+    if (point == n) return n;
+    usize end = exp;
+    while (end > point + 1 && buf[end - 1] == '0') --end;
+    if (end == point + 1) end = point;
+    usize tail = n - exp;
+    for (usize i = 0; i < tail; ++i) buf[end + i] = buf[exp + i];
+    return end + tail;
+}
+
+void vizc_fmt_float(vizc_str* dst, double v, const vizc_fmtspec* s) {
+    char buf[160];
+    usize n = 0;
+    union { double d; u64 u; } bits;
+    bits.d = v;
+    int negative = (int)(bits.u >> 63);
+    if (negative) { buf[n++] = '-'; v = -v; }
+    else if (s->sign == '+') buf[n++] = '+';
+    else if (s->sign == ' ') buf[n++] = ' ';
+    usize prefix = n;
+    int upper = s->type == 'F' || s->type == 'E' || s->type == 'G';
+    u64 expBits = (bits.u >> 52) & 0x7FF;
+    if (expBits == 0x7FF) {
+        const char* word = (bits.u & 0xFFFFFFFFFFFFFull) ? (upper ? "NAN" : "nan") : (upper ? "INF" : "inf");
+        for (int i = 0; i < 3; ++i) buf[n++] = word[i];
+        vizc_fmtspec plain = *s;
+        plain.zero = 0; /* no zero padding for nan and inf */
+        fmt_pad(dst, buf, n, &plain, 1, prefix);
+        return;
+    }
+    char type = s->type;
+    int prec = s->precision;
+    if (type == 0 && prec < 0) {
+        /* {}: like printF64: up to 6 decimals without trailing zeros (keeping one), scientific when huge or tiny */
+        if (v != 0.0 && (v >= 1e15 || v < 1e-4)) {
+            usize m = fmt_sci(buf + n, v, 6, 0, 0);
+            n = strip_zeros(buf, prefix, n + m);
+        } else {
+            n += fmt_fixed(buf + n, v, 6, 0);
+            n = strip_zeros(buf, prefix, n);
+            int hasPoint = 0;
+            for (usize i = prefix; i < n; ++i) hasPoint |= buf[i] == '.';
+            if (!hasPoint) { buf[n++] = '.'; buf[n++] = '0'; }
+        }
+    } else if (type == 'f' || type == 'F') {
+        usize m = fmt_fixed(buf + n, v, prec < 0 ? 6 : prec, s->alt);
+        n += m ? m : fmt_sci(buf + n, v, prec < 0 ? 6 : prec, upper, s->alt);
+    } else if (type == 'e' || type == 'E') {
+        n += fmt_sci(buf + n, v, prec < 0 ? 6 : prec, upper, s->alt);
+    } else { /* g, G, or a precision with no type: P significant digits, fixed or scientific by exponent */
+        int p = prec < 0 ? 6 : prec == 0 ? 1 : prec;
+        int x = 0;
+        if (v != 0.0) {
+            char probe[64];
+            usize m = fmt_sci(probe, v, p - 1, 0, 0);
+            /* read the exponent back from probe, after the 'e' */
+            usize i = 0;
+            while (i < m && probe[i] != 'e') ++i;
+            int sign = probe[i + 1] == '-' ? -1 : 1;
+            for (i += 2; i < m; ++i) x = x * 10 + (probe[i] - '0');
+            x *= sign;
+        }
+        if (x >= -4 && x < p) {
+            usize m = fmt_fixed(buf + n, v, p - 1 - x, s->alt);
+            n += m ? m : fmt_sci(buf + n, v, p - 1, upper, s->alt);
+        } else n += fmt_sci(buf + n, v, p - 1, upper, s->alt);
+        if (!s->alt) n = strip_zeros(buf, prefix, n);
+    }
+    fmt_pad(dst, buf, n, s, 1, prefix);
+}
+
+/* A string; a precision keeps at most that many bytes. */
+void vizc_fmt_str(vizc_str* dst, const vizc_str* str, const vizc_fmtspec* s) {
+    usize len = str->size > 1 ? (usize)(str->size - 1) : 0;
+    if (s->precision >= 0 && (usize)s->precision < len) len = (usize)s->precision;
+    fmt_pad(dst, str->data, len, s, 0, 0);
+}
+
+/* true / false, or 1 / 0 with an integer type such as {:d}. */
+void vizc_fmt_bool(vizc_str* dst, i32 b, const vizc_fmtspec* s) {
+    if (s->type != 0 && s->type != 's') {
+        vizc_fmt_int(dst, (u64)(b != 0), 0, s);
+        return;
+    }
+    if (b) fmt_pad(dst, "true", 4, s, 0, 0);
+    else fmt_pad(dst, "false", 5, s, 0, 0);
+}
+
+/* print(...): writes the built text and frees it. */
+void vizc_fmt_print(vizc_str* s) {
+    printString(s);
+    vizc_str_release(s);
+}
+
 /* ------------------------------------------------------------------------ arrays */
 /*
  * A dynamic array, array<T>, is 16 bytes: bytes 0..3 the size (number of elements), 4..7 the capacity,

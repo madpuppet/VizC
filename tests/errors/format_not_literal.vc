@@ -1,0 +1,2 @@
+// expect: the format string must be a string literal
+void f() { string s = "{}"; print(s, 1); };

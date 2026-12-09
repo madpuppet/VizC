@@ -1,0 +1,2 @@
+// expect: format string: '{:5q2}' has an unknown format spec '5q2'
+void f() { print("{:5q2}", 1); };

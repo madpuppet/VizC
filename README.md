@@ -86,10 +86,43 @@ These are available in every VIZC program without an `extern` declaration:
 | `printF32(f32)`, `printF64(f64)` | Print a float, up to 6 decimal places (`10239.0`, `0.333333`, `1.5e+20`) |
 | `printBool(bool)` | Print `true` or `false` |
 | `printString(string &msg)` | Print a string (also takes a temporary: `printString("hi " + name);`) |
+| `print(fmt, args...)` | Print a formatted string, like C++'s `std::format` (see *Formatting* below). `print(s)` with a string variable prints it as is |
+| `string.format(fmt, args...)` | The same text as a new `string` |
 | `printChar(i32)` | Print one character code |
 | `printNewline()` | Print `\n` |
 | `exitProcess(i32)` | Exit immediately with a code |
 | `heapAllocations()` | Number of heap blocks (string buffers and lambda captures) currently allocated (returns `i32`; `0` when all are freed) |
+
+### Formatting
+
+```
+string name = "hello";
+i32 value = 127;
+print("this is a string {} a 4 digit hex {:04x}  a number {}\n", name, value, value);
+string str = string.format("{:>8}|{:<6.2f}|{:#b}", name, 3.14159, 5);   // "   hello|3.14  |0b101"
+```
+
+Each `{}` takes the next argument; `{0}`, `{1}` pick one by number (the two styles can't be mixed).
+`{{` and `}}` print a brace. After a `:` comes a spec, `[[fill]align][sign][#][0][width][.precision][type]`:
+
+| Part | Meaning |
+| --- | --- |
+| fill, align | `<` left, `>` right, `^` centre, padded with the fill character (default space). Numbers align right and text left by default. |
+| sign | `+` always show a sign, `-` only for negatives (the default), space: a space for positives |
+| `#` | Prefix `0x`, `0b` or `0` for hex, binary and octal; keep the `.` in floats |
+| `0` | Pad numbers with zeros after the sign and prefix (`{:04x}` gives `007f`) |
+| width | Minimum number of characters |
+| .precision | Floats: digits after the point (`f`, `e`) or significant digits (`g`). Strings: the most characters to show |
+| type | Integers: `d` (default) `x` `X` `b` `B` `o` `c` (a character). Floats: `f` `F` `e` `E` `g` `G`. Strings: `s`. Bools: `s` (default, `true`/`false`) or an integer type (`1`/`0`) |
+
+* The format string must be a string literal, so vizcomp checks every `{}` against its argument when it
+  compiles: a missing argument, a spec that doesn't fit the type, or a value that can't be formatted is
+  an error, and an argument nothing uses is a warning. Numbers, bools and strings can be formatted;
+  enums need `cast<i32>(value)` first.
+* `{}` on a float prints like `printF64`: up to 6 decimals (`3.141593`, `100.0`, `1.5e+20`), not C++'s
+  shortest round-trip form. Fixed notation rounds halves up (`{:.0f}` of 2.5 is `3`), and digits past the
+  17th are written as zeros.
+* A user function or variable named `print` hides the built-in one.
 
 ## The language so far
 

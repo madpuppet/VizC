@@ -1,0 +1,2 @@
+// expect: format string: a '}' must be written '}}'
+void f() { print("oops }"); };

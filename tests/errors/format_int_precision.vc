@@ -1,0 +1,2 @@
+// expect: format string: '{:.2}' (argument 1, i32): integers have no precision
+void f() { print("{:.2}", 1); };

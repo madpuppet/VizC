@@ -1,0 +1,53 @@
+// print(fmt, args...) and string.format(fmt, args...), like C++'s std::format. Must print exactly format.expected.
+
+void demo()
+{
+    // your example
+    string name = "hello";
+    i32 value = 127;
+    print("this is a string {} a 4 digit hex {:04x}  a number {}\n", name, value, value);
+    string str = string.format("this is a string {} a 4 digit hex {:04x}  a number {}\n", name, value, value);
+    print(str);
+
+    // integers: bases, '#', sign, zero padding, every width of type
+    print("[{}] [{:x}] [{:X}] [{:#x}] [{:b}] [{:#b}] [{:o}] [{:#o}]\n", 255, 255, 255, 255, 5, 5, 8, 8);
+    print("[{:+}] [{: }] [{:+}] [{:05}] [{:+05}] [{:#06x}]\n", 7, 7, -7, -42, 42, 255);
+    i8 small = -128;
+    u8 byte = 200;
+    i64 big = -9223372036854775807 - 1;
+    u64 huge = 18446744073709551615;
+    print("{} {} {} {} {:x}\n", small, byte, big, huge, huge);
+    print("{:c}{:c}{:c}\n", 72, 105, 33);                     // Hi!
+
+    // width, fill and alignment
+    print("[{:6}] [{:<6}] [{:^6}] [{:>6}]\n", 42, 42, 42, 42);
+    print("[{:*^9}] [{:-<5}] [{:.>5}]\n", "mid", "ab", "cd");
+    print("[{:8}] [{:>8}] [{:.3}]\n", name, name, name);
+
+    // floats
+    f64 pi = 3.14159265358979;
+    f32 third = cast<f32>(1.0 / 3.0);
+    print("{} {} {} {} {}\n", pi, 2.5, 100.0, 0.000012, 1.5e20);
+    print("{:.2f} {:.0f} {:f} {:8.3f} {:<8.1f}| {:+.1f}\n", pi, 2.7, pi, pi, pi, pi);
+    print("{:e} {:.2E} {:g} {:g} {:.3g} {:g}\n", 1234.5, 0.000123, 1234.5, 0.0000123, pi, 100000000.0);
+    print("{:08.2f} {:#.0f} {:.25f}\n", -pi, 3.0, 0.5);
+    print("{}\n", third);
+
+    // bools, {{ }}, numbered arguments
+    print("{} {:>6} {:d}\n", true, false, true);
+    print("{{literal}} {{{}}}\n", 5);
+    print("{1} {0} {1}\n", "a", "b");
+
+    // strings built from expressions, passed to functions and joined
+    string joined = string.format("{}-{}", name + "!", value * 2) + "/end";
+    print("{}\n", joined);                                    // hello!-254/end
+    print("no arguments\n");
+    print(string.format("{:>4}|\n", 1));
+};
+
+i32 main()
+{
+    demo();
+    print("{}\n", heapAllocations());   // 0
+    return 0;
+};

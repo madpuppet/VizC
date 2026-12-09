@@ -19,6 +19,7 @@ private:
     void checkStructCycles(Module& m);
     void checkEnum(EnumDecl& e);
     bool typeMember(ExprPtr& e);
+    bool checkFormat(ExprPtr& e);
     void makeReflectionTypes(Module& m);
     void assignReflectIds(Module& m);
     bool isReflectionPart(const Expr& e) const;

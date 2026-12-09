@@ -1,0 +1,2 @@
+// expect: format string: '{:x}' (argument 1, f64): type 'x' needs f, F, e, E, g or G
+void f() { print("{:x}", 1.5); };

@@ -1,0 +1,2 @@
+// expect: format string: a '{' has no closing '}' (write '{{' for a '{')
+void f() { print("{ oops"); };

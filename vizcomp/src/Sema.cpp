@@ -407,6 +407,158 @@ bool Sema::isReflectionPart(const Expr& e) const {
     return false;
 }
 
+// ------------------------------------------------------------------- formatting
+
+// print(fmt, args...) prints, and string.format(fmt, args...) returns, the format string with each {...}
+// replaced by an argument, as in C++'s std::format. The format must be a string literal; Sema splits it
+// into pieces and checks each argument against its spec. print(s) with one non-literal string prints s as is.
+// A user function or variable called print hides the built-in one.
+bool Sema::checkFormat(ExprPtr& e) {
+    auto& c = static_cast<CallExpr&>(*e);
+    bool toString = c.callee == "string.format";
+    if (!toString && (c.callee != "print" || lookupVar("print") || (funcs_.count("print") && !funcs_["print"]->isRuntime)))
+        return false;
+    std::string what = toString ? "string.format" : "print";
+    if (c.args.empty()) {
+        diag_.error(c.loc, what + " needs a format string, as in " + what + "(\"x = {}\\n\", x)");
+        return true;
+    }
+    for (auto& a : c.args) checkExpr(a);
+    for (auto& a : c.args)
+        if (!a->type) return true;
+    if (c.args[0]->kind != ExprKind::StringLit) {
+        if (!c.args[0]->type->isString()) {
+            diag_.error(c.args[0]->loc, what + "'s first argument is the format string, not " + c.args[0]->type->name);
+            return true;
+        }
+        if (c.args.size() == 1) { // print(s) / string.format(s): s as is
+            if (toString) {
+                e = std::move(c.args[0]);
+                return true;
+            }
+            auto call = std::make_unique<CallExpr>(c.loc, "printString");
+            call->args.push_back(std::move(c.args[0]));
+            e = std::move(call);
+            checkExpr(e);
+            return true;
+        }
+        diag_.error(c.args[0]->loc, "the format string must be a string literal, so its {} can be checked when compiling");
+        return true;
+    }
+    auto f = std::make_unique<FormatExpr>(c.loc, toString);
+    const std::string fmt = static_cast<StringLitExpr&>(*c.args[0]).value;
+    SourceLoc floc = c.args[0]->loc;
+    for (size_t i = 1; i < c.args.size(); ++i) f->args.push_back(std::move(c.args[i]));
+    f->format = std::move(c.args[0]);
+    size_t nargs = f->args.size();
+    std::vector<bool> used(nargs, false);
+    std::string text;
+    int nextArg = 0;
+    bool manual = false, automatic = false, ok = true;
+    auto fail = [&](const std::string& msg) {
+        diag_.error(floc, "format string: " + msg);
+        ok = false;
+    };
+    auto flushText = [&] {
+        if (text.empty()) return;
+        FormatExpr::Piece p;
+        p.text = std::make_unique<StringLitExpr>(floc, text);
+        p.text->type = Type::string();
+        p.text->irName = "@.str." + std::to_string(module_->strings.size());
+        module_->strings.push_back(p.text.get());
+        f->pieces.push_back(std::move(p));
+        text.clear();
+    };
+    for (size_t i = 0; i < fmt.size() && ok; ++i) {
+        char ch = fmt[i];
+        if (ch == '}') {
+            if (i + 1 < fmt.size() && fmt[i + 1] == '}') { text += '}'; ++i; continue; }
+            fail("a '}' must be written '}}'");
+            break;
+        }
+        if (ch != '{') { text += ch; continue; }
+        if (i + 1 < fmt.size() && fmt[i + 1] == '{') { text += '{'; ++i; continue; }
+        size_t close = fmt.find('}', i);
+        if (close == std::string::npos) { fail("a '{' has no closing '}' (write '{{' for a '{')"); break; }
+        std::string field = fmt.substr(i + 1, close - i - 1);
+        std::string spec;
+        size_t colon = field.find(':');
+        std::string index = field.substr(0, colon);
+        if (colon != std::string::npos) spec = field.substr(colon + 1);
+        FormatExpr::Piece p;
+        if (index.empty()) {
+            automatic = true;
+            p.arg = nextArg++;
+        } else {
+            manual = true;
+            for (char d : index)
+                if (d < '0' || d > '9') { fail("'{" + field + "}' needs an argument number or nothing before ':'"); break; }
+            if (!ok) break;
+            p.arg = std::atoi(index.c_str());
+        }
+        if (manual && automatic) { fail("'{}' and '{N}' can't be mixed in one format string"); break; }
+        if (p.arg >= static_cast<int>(nargs)) {
+            fail("'{" + field + "}' needs argument " + std::to_string(p.arg + 1) + ", but only " + std::to_string(nargs) +
+                 " argument(s) follow the format string");
+            break;
+        }
+        // [[fill]align][sign][#][0][width][.precision][type]
+        FormatSpec& s = p.spec;
+        size_t k = 0;
+        auto isAlign = [](char a) { return a == '<' || a == '>' || a == '^'; };
+        if (spec.size() >= 2 && isAlign(spec[1])) { s.fill = spec[0]; s.align = spec[1]; k = 2; }
+        else if (!spec.empty() && isAlign(spec[0])) { s.align = spec[0]; k = 1; }
+        if (k < spec.size() && (spec[k] == '+' || spec[k] == '-' || spec[k] == ' ')) s.sign = spec[k++];
+        if (k < spec.size() && spec[k] == '#') { s.alt = 1; ++k; }
+        if (k < spec.size() && spec[k] == '0') { s.zero = 1; ++k; }
+        int width = 0;
+        while (k < spec.size() && spec[k] >= '0' && spec[k] <= '9' && width < 10000) width = width * 10 + (spec[k++] - '0');
+        s.width = width;
+        if (k < spec.size() && spec[k] == '.') {
+            ++k;
+            int prec = 0;
+            bool digits = false;
+            while (k < spec.size() && spec[k] >= '0' && spec[k] <= '9' && prec < 10000) { prec = prec * 10 + (spec[k++] - '0'); digits = true; }
+            if (!digits) { fail("'{" + field + "}': '.' must be followed by a precision, as in {:.2f}"); break; }
+            s.precision = prec;
+        }
+        if (k < spec.size()) s.type = spec[k++];
+        if (k < spec.size()) { fail("'{" + field + "}' has an unknown format spec '" + spec + "'"); break; }
+        // Check the spec against the argument's type.
+        const Type* at = f->args[p.arg]->type;
+        std::string where = "'{" + field + "}' (argument " + std::to_string(p.arg + 1) + ", " + at->name + ")";
+        auto allowed = [&](const char* types) { return s.type == 0 || std::string(types).find(s.type) != std::string::npos; };
+        if (at->isInteger() || at->isBool()) {
+            const char* types = at->isBool() ? "sdxXbBo" : "dxXbBoc";
+            if (!allowed(types)) { fail(where + ": type '" + std::string(1, s.type) + "' needs " + (at->isBool() ? "s, d, x, X, b, B or o" : "d, x, X, b, B, o or c")); break; }
+            if (s.precision >= 0) { fail(where + ": integers have no precision"); break; }
+            if ((at->isBool() && (s.type == 0 || s.type == 's')) && (s.sign || s.alt || s.zero)) { fail(where + ": a bool shown as text can't have a sign, '#' or '0'"); break; }
+        } else if (at->isFloat()) {
+            if (!allowed("fFeEgG")) { fail(where + ": type '" + std::string(1, s.type) + "' needs f, F, e, E, g or G"); break; }
+            if (s.precision > 30) { fail(where + ": the precision can be at most 30"); break; }
+        } else if (at->isString()) {
+            if (!allowed("s")) { fail(where + ": type '" + std::string(1, s.type) + "' needs s"); break; }
+            if (s.sign || s.alt || s.zero) { fail(where + ": strings can't have a sign, '#' or '0'"); break; }
+        } else {
+            std::string hint = at->isEnum() ? "; use cast<i32>(value)" : "";
+            fail(where + ": values of type " + at->name + " can't be formatted" + hint);
+            break;
+        }
+        used[p.arg] = true;
+        flushText();
+        f->pieces.push_back(std::move(p));
+        i = close;
+    }
+    if (!ok) return true;
+    flushText();
+    for (size_t i = 0; i < nargs; ++i)
+        if (!used[i]) diag_.warning(f->args[i]->loc, "argument " + std::to_string(i + 1) + " isn't used by the format string");
+    module_->usesStrings = true;
+    f->type = toString ? Type::string() : Type::voidTy();
+    e = std::move(f);
+    return true;
+}
+
 void Sema::collect(Module& m) {
     auto claimIrName = [&](const std::string& ir, SourceLoc loc, const std::string& what) {
         auto [it, inserted] = irNames_.emplace(ir, loc);
@@ -1018,7 +1170,8 @@ void Sema::checkStmt(Stmt& s) {
     case StmtKind::Expr: {
         auto& e = static_cast<ExprStmt&>(s);
         checkExpr(e.expr);
-        if (e.expr->kind != ExprKind::Call && e.expr->kind != ExprKind::MethodCall)
+        bool isPrint = e.expr->kind == ExprKind::Format && !static_cast<FormatExpr&>(*e.expr).toString;
+        if (e.expr->kind != ExprKind::Call && e.expr->kind != ExprKind::MethodCall && !isPrint)
             diag_.warning(e.loc, "expression result is unused");
         break;
     }
@@ -1467,6 +1620,7 @@ void Sema::checkExpr(ExprPtr& e) {
     }
 
     case ExprKind::Call: {
+        if (checkFormat(e)) break; // print(fmt, args...) and string.format(fmt, args...)
         auto& c = static_cast<CallExpr&>(*e);
         // name(args) where name is a variable: only function values can be called this way.
         auto callValue = [&](ExprPtr object) {
@@ -1651,7 +1805,8 @@ void Sema::checkExpr(ExprPtr& e) {
 
     case ExprKind::EnumValue: break; // made by Sema, already typed
     case ExprKind::Reflect:
-    case ExprKind::Valid: break;
+    case ExprKind::Valid:
+    case ExprKind::Format: break;
 
     case ExprKind::Lambda:
         diag_.error(e->loc, "a lambda can only be stored in a variable of a function type, e.g. "

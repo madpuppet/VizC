@@ -712,6 +712,17 @@ ExprPtr Parser::parsePrimary() {
     case Tok::StringLit:
         advance();
         return std::make_unique<StringLitExpr>(t.loc, t.strValue);
+    case Tok::KwString: // string.format(fmt, args...)
+        if (peek(1).kind == Tok::Dot && peek(2).kind == Tok::Ident && peek(2).text == "format" &&
+            peek(3).kind == Tok::LParen) {
+            advance();
+            advance();
+            advance();
+            auto call = std::make_unique<CallExpr>(t.loc, "string.format");
+            call->args = parseArgs();
+            return call;
+        }
+        fail(t.loc, "expected an expression, found 'string' (did you mean string.format(...)?)");
     case Tok::LBracket:
         return parseLambda();
     case Tok::KwCast: { // cast<T>(value): the only way to convert a value to another type

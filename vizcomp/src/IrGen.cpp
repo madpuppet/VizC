@@ -118,7 +118,13 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
                 "declare void @vizc_str_copy(ptr, ptr)\n"
                 "declare void @vizc_str_append(ptr, ptr, i64)\n"
                 "declare void @vizc_str_append_str(ptr, ptr)\n"
-                "declare void @vizc_str_release(ptr)\n\n";
+                "declare void @vizc_str_release(ptr)\n"
+                "%vizc.fmtspec = type { i32, i32, i8, i8, i8, i8, i8, i8 } ; width, precision, fill, align, sign, #, 0, type\n"
+                "declare void @vizc_fmt_int(ptr, i64, i32, ptr)\n"
+                "declare void @vizc_fmt_float(ptr, double, ptr)\n"
+                "declare void @vizc_fmt_str(ptr, ptr, ptr)\n"
+                "declare void @vizc_fmt_bool(ptr, i32, ptr)\n"
+                "declare void @vizc_fmt_print(ptr)\n\n";
     }
 
     if (m.usesReflection) emitReflection(m);
@@ -163,6 +169,13 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
         hasMain |= fn->name == "main";
     }
     if (hasMain) emitEntryPoint();
+    for (size_t i = 0; i < fmtSpecs_.size(); ++i) {
+        const FormatSpec& s = fmtSpecs_[i];
+        out_ << "@.fmtspec." << i << " = private unnamed_addr constant %vizc.fmtspec { i32 " << s.width << ", i32 "
+             << s.precision << ", i8 " << static_cast<int>(static_cast<signed char>(s.fill)) << ", i8 " << int(s.align)
+             << ", i8 " << int(s.sign) << ", i8 " << int(s.alt) << ", i8 " << int(s.zero) << ", i8 " << int(s.type)
+             << " }, align 4\n";
+    }
     for (size_t i = 0; i < refMessages_.size(); ++i) {
         const std::string& msg = refMessages_[i];
         out_ << "@.refmsg." << i << " = private unnamed_addr constant [" << msg.size() + 1 << " x i8] c\"";
@@ -961,6 +974,12 @@ std::string IrGen::emitExpr(const Expr& e) {
     }
     case ExprKind::Lambda: break; // only stored into variables, by emitLambdaInto
     case ExprKind::EnumValue: return std::to_string(static_cast<const EnumValueExpr&>(e).value);
+    case ExprKind::Format: { // print(fmt, args...): build the text, then print and free it
+        std::string t = tempString();
+        emitFormatInto(static_cast<const FormatExpr&>(e), t);
+        body_ << "  call void @vizc_fmt_print(ptr " << t << ")\n";
+        return "";
+    }
     case ExprKind::Valid: {
         std::string p = addrNoRefCheck(*static_cast<const ValidExpr&>(e).ref); // the address the reference holds
         std::string t = tmp();
@@ -1199,6 +1218,7 @@ void IrGen::emitStringInto(const Expr& e, const std::string& dst) {
         appendString(dst, *b.rhs);
         return;
     }
+    case ExprKind::Format: emitFormatInto(static_cast<const FormatExpr&>(e), dst); return;
     default: { // a variable, field or reference: copy it
         std::string src = emitAddr(e);
         body_ << "  call void @vizc_str_copy(ptr " << dst << ", ptr " << src << ")\n";
@@ -1207,12 +1227,58 @@ void IrGen::emitStringInto(const Expr& e, const std::string& dst) {
     }
 }
 
+// The arguments are evaluated once each, left to right, then the pieces are appended to dst (which holds nothing).
+void IrGen::emitFormatInto(const FormatExpr& f, const std::string& dst) {
+    std::vector<std::string> vals, temps;
+    for (auto& a : f.args) {
+        const Type* t = a->type;
+        if (t->isString()) {
+            bool lvalue = a->kind == ExprKind::VarRef || a->kind == ExprKind::Member || a->kind == ExprKind::Index ||
+                          a->kind == ExprKind::This;
+            if (lvalue) vals.push_back(emitAddr(*a));
+            else {
+                std::string s = tempString();
+                emitStringInto(*a, s);
+                temps.push_back(s);
+                vals.push_back(s);
+            }
+            continue;
+        }
+        std::string v = emitExpr(*a);
+        if (t->isFloat()) vals.push_back(emitCast(v, t, Type::f64()));
+        else if (t->isBool()) {
+            std::string w = tmp();
+            body_ << "  " << w << " = zext i1 " << v << " to i32\n";
+            vals.push_back(w);
+        } else vals.push_back(t->bits < 64 ? emitCast(v, t, t->isSigned ? Type::i64() : Type::u64()) : v);
+    }
+    body_ << "  store %vizc.str zeroinitializer, ptr " << dst << ", align 8\n";
+    for (auto& p : f.pieces) {
+        if (p.text) {
+            body_ << "  call void @vizc_str_append(ptr " << dst << ", ptr " << p.text->irName << ", i64 "
+                  << p.text->value.size() + 1 << ")\n";
+            continue;
+        }
+        std::string spec = "@.fmtspec." + std::to_string(fmtSpecs_.size());
+        fmtSpecs_.push_back(p.spec);
+        const Type* t = f.args[p.arg]->type;
+        const std::string& v = vals[p.arg];
+        if (t->isString()) body_ << "  call void @vizc_fmt_str(ptr " << dst << ", ptr " << v << ", ptr " << spec << ")\n";
+        else if (t->isFloat()) body_ << "  call void @vizc_fmt_float(ptr " << dst << ", double " << v << ", ptr " << spec << ")\n";
+        else if (t->isBool()) body_ << "  call void @vizc_fmt_bool(ptr " << dst << ", i32 " << v << ", ptr " << spec << ")\n";
+        else
+            body_ << "  call void @vizc_fmt_int(ptr " << dst << ", i64 " << v << ", i32 " << (t->isSigned ? 1 : 0)
+                  << ", ptr " << spec << ")\n";
+    }
+    for (auto& s : temps) body_ << "  call void @vizc_str_release(ptr " << s << ")\n";
+}
+
 void IrGen::appendString(const std::string& dst, const Expr& e) {
     if (e.kind == ExprKind::StringLit) {
         auto& s = static_cast<const StringLitExpr&>(e);
         body_ << "  call void @vizc_str_append(ptr " << dst << ", ptr " << s.irName << ", i64 " << s.value.size() + 1
               << ")\n";
-    } else if (e.kind == ExprKind::Binary) { // s + ("b" + t): build the right side, append it, free it
+    } else if (e.kind == ExprKind::Binary || e.kind == ExprKind::Format) { // s + ("b" + t): build it aside, append, free
         std::string t = tempString();
         emitStringInto(e, t);
         body_ << "  call void @vizc_str_append_str(ptr " << dst << ", ptr " << t << ")\n";

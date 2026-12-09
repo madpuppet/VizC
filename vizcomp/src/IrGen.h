@@ -41,6 +41,7 @@ private:
     std::string bytePtr(const std::string& base, int offset);
     void releaseScopes(size_t downTo);
     void emitStringInto(const Expr& e, const std::string& dst);
+    void emitFormatInto(const FormatExpr& f, const std::string& dst);
     void appendString(const std::string& dst, const Expr& e);
     std::string tempString();
     std::string tempSlot(const Type* t);
@@ -56,7 +57,8 @@ private:
     bool debug_ = false;
     bool skipRefCheck_ = false;            // the next emitAddr is a binding or .valid, not a use
     std::string sourceName_;
-    std::vector<std::string> refMessages_; // debug: the message of each reference check
+    std::vector<std::string> refMessages_;
+    std::vector<FormatSpec> fmtSpecs_;     // each {...} spec, emitted as a constant // debug: the message of each reference check
     std::string addrNoRefCheck(const Expr& e);
     void refCheck(const std::string& ptr, const Expr& e, const std::string& name);
     std::ostringstream out_;

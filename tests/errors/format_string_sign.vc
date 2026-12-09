@@ -1,0 +1,2 @@
+// expect: format string: '{:+}' (argument 1, string): strings can't have a sign, '#' or '0'
+void f() { string s = "a"; print("{:+}", s); };

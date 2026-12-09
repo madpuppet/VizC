@@ -1,0 +1,2 @@
+// expect: format string: '{}' and '{N}' can't be mixed in one format string
+void f() { print("{} {0}", 1); };

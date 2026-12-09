@@ -50,7 +50,7 @@ struct VarSymbol {
 
 // ---------------------------------------------------------------- expressions
 
-enum class ExprKind { IntLit, FloatLit, StringLit, BoolLit, Index, InitList, VarRef, This, Member, Unary, Binary, Call, MethodCall, Cast, Lambda, EnumValue, Reflect, Valid };
+enum class ExprKind { IntLit, FloatLit, StringLit, BoolLit, Index, InitList, VarRef, This, Member, Unary, Binary, Call, MethodCall, Cast, Lambda, EnumValue, Reflect, Valid, Format };
 
 struct Expr {
     ExprKind kind;
@@ -101,6 +101,33 @@ struct ReflectExpr : Expr {
 struct ValidExpr : Expr {
     ExprPtr ref; // a reference variable, or a reference field of reflection data
     ValidExpr(SourceLoc l, ExprPtr r) : Expr(ExprKind::Valid, l), ref(std::move(r)) {}
+};
+
+// One {...} in a format string: [[fill]align][sign][#][0][width][.precision][type], as in std::format.
+struct FormatSpec {
+    int32_t width = 0;
+    int32_t precision = -1; // -1: not given
+    char fill = ' ';
+    char align = 0;         // '<', '>', '^', or 0 for the type's default
+    char sign = 0;          // '+', '-', ' ', or 0
+    char alt = 0;           // '#'
+    char zero = 0;          // '0': pad numbers with zeros after the sign
+    char type = 0;          // d x X b B o c, f F e E g G, s, or 0
+};
+
+// print(fmt, args...) or string.format(fmt, args...). Sema splits the literal format string into pieces:
+// text, or an argument with its spec.
+struct FormatExpr : Expr {
+    bool toString = false; // string.format: the result is a string; print: void
+    ExprPtr format;        // the literal format string (kept: the module's string list points at it)
+    std::vector<ExprPtr> args;
+    struct Piece {
+        std::unique_ptr<StringLitExpr> text; // literal text, or null for an argument
+        int arg = -1;
+        FormatSpec spec;
+    };
+    std::vector<Piece> pieces;
+    FormatExpr(SourceLoc l, bool str) : Expr(ExprKind::Format, l), toString(str) {}
 };
 
 struct VarRefExpr : Expr {
