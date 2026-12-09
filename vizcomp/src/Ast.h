@@ -181,7 +181,7 @@ struct LambdaExpr : Expr {
 
 // ----------------------------------------------------------------- statements
 
-enum class StmtKind { VarDecl, Assign, Return, Expr, Block, If, Iterate };
+enum class StmtKind { VarDecl, Assign, Return, Expr, Block, If, Iterate, Loop };
 
 struct Stmt {
     StmtKind kind;
@@ -251,6 +251,17 @@ struct IterateStmt : Stmt {
     ExprPtr callback;
     VarSymbol indexSym, itemSym; // set by Sema
     explicit IterateStmt(SourceLoc l) : Stmt(StmtKind::Iterate, l) {}
+};
+
+// loop<index> first..last step n { ... };   -- index runs first, first+n, ... while <= last; step is optional (1)
+struct LoopStmt : Stmt {
+    std::string indexName;
+    SourceLoc indexLoc;
+    ExprPtr first, last, step; // step may be null
+    std::unique_ptr<BlockStmt> body;
+    VarSymbol indexSym;        // set by Sema; its type is the bounds' integer type
+    bool stepChecked = false;  // Sema proved a constant step is above 0
+    explicit LoopStmt(SourceLoc l) : Stmt(StmtKind::Loop, l) {}
 };
 
 // --------------------------------------------------------------- declarations

@@ -41,6 +41,7 @@ private:
     ExprPtr parseRelational();
     StmtPtr parseIf();
     StmtPtr parseIterate();
+    StmtPtr parseLoop();
     ExprPtr parseOr();
     ExprPtr parseXor();
     ExprPtr parseAnd();

@@ -652,6 +652,49 @@ void Sema::checkStmt(Stmt& s) {
         scopes_.pop_back();
         break;
     }
+    case StmtKind::Loop: {
+        auto& lp = static_cast<LoopStmt&>(s);
+        // The index takes the type of whichever bound or step isn't a literal (literals adapt); all literals: i32.
+        ExprPtr* parts[3] = {&lp.first, &lp.last, lp.step ? &lp.step : nullptr};
+        const char* names[3] = {"loop start", "loop end", "loop step"};
+        const Type* t = nullptr;
+        bool typed = true;
+        for (auto* p : parts) {
+            if (!p) continue;
+            checkExpr(*p);
+            if (!(*p)->type) typed = false;
+            else if (!t && !isLiteral(**p)) t = (*p)->type;
+        }
+        if (!t) t = Type::i32();
+        if (typed && !t->isInteger()) {
+            diag_.error(lp.first->loc, "loop bounds must be integers, not " + t->name);
+            typed = false;
+        }
+        if (typed)
+            for (int i = 0; i < 3; ++i)
+                if (parts[i]) coerce(*parts[i], t, names[i]);
+        if (typed && lp.step) {
+            ConstValue cv;
+            if (evalConstant(*lp.step, cv, nullptr)) {
+                bool positive = t->isSigned ? cv.i > 0 : cv.i != 0;
+                if (!positive) diag_.error(lp.step->loc, "loop step must be above 0");
+                lp.stepChecked = true;
+            }
+        } else
+            lp.stepChecked = true; // the default step, 1
+        scopes_.emplace_back();
+        lp.indexSym.name = lp.indexName;
+        lp.indexSym.type = t;
+        lp.indexSym.storage = VarSymbol::Storage::Local;
+        lp.indexSym.irName = uniqueLocalName(lp.indexName);
+        scopes_.back()[lp.indexName] = &lp.indexSym;
+        bool before = afterReturn_;
+        afterReturn_ = false;
+        checkBlock(*lp.body, false);
+        afterReturn_ = before; // the body may run zero times
+        scopes_.pop_back();
+        break;
+    }
     case StmtKind::Expr: {
         auto& e = static_cast<ExprStmt&>(s);
         checkExpr(e.expr);

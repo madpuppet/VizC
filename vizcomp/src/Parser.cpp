@@ -295,6 +295,7 @@ StmtPtr Parser::parseStmt() {
     if (t.kind == Tok::LBrace) return parseBlock();
     if (t.kind == Tok::KwIf) return parseIf();
     if (t.kind == Tok::KwIterate) return parseIterate();
+    if (t.kind == Tok::KwLoop) return parseLoop();
     if (t.kind == Tok::KwElif || t.kind == Tok::KwElse)
         fail(t.loc, "'" + t.text + "' without an 'if' (did a ';' end the if statement early?)");
     if (t.kind == Tok::Semi) {
@@ -437,6 +438,28 @@ StmtPtr Parser::parseIterate() {
     s->array = parseExpr();
     s->body = parseBlock();
     expect(Tok::Semi, "after iterate statement (it ends with '};')");
+    return s;
+}
+
+// loop<index> first..last { ... };  or  loop<index> first..last step n { ... };
+StmtPtr Parser::parseLoop() {
+    const Token& kw = expect(Tok::KwLoop, "");
+    auto s = std::make_unique<LoopStmt>(kw.loc);
+    expect(Tok::Less, "after 'loop', as in loop<index> 1..10 { ... };");
+    const Token& idx = expect(Tok::Ident, "for the index name (loop<index>)");
+    s->indexName = idx.text;
+    s->indexLoc = idx.loc;
+    expect(Tok::Greater, "to close loop<index>");
+    s->first = parseExpr();
+    expect(Tok::DotDot, "between the first and last values, as in loop<index> 1..10");
+    s->last = parseExpr();
+    if (check(Tok::Ident) && peek().text == "step") {
+        advance();
+        s->step = parseExpr();
+    }
+    if (!check(Tok::LBrace)) fail(peek().loc, "expected 'step' or '{' after the loop's range, found '" + peek().text + "'");
+    s->body = parseBlock();
+    expect(Tok::Semi, "after loop statement (it ends with '};')");
     return s;
 }
 

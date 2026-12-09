@@ -21,6 +21,8 @@
     <File Path="tests/run/insert_bounds.vc" />
     <File Path="tests/run/iterate.vc" />
     <File Path="tests/run/iterate_fn.vc" />
+    <File Path="tests/run/loop.vc" />
+    <File Path="tests/run/loop_step.vc" />
     <File Path="tests/run_tests.ps1" />
   </Folder>
   <Folder Name="/runtime/">

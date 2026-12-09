@@ -375,6 +375,14 @@ void vizc_bounds_fail(i64 index, i64 size) {
     ExitProcess(3);
 }
 
+/* A loop step, known only when the loop starts, that is not above 0: report it and exit with code 3. */
+void vizc_loop_step_fail(i64 step) {
+    rt_write("vizc: loop step ", 16);
+    print_i64(step);
+    rt_write(" must be above 0\n", 17);
+    ExitProcess(3);
+}
+
 /* --------------------------------------------------------------- function values */
 /*
  * A value of a VIZC function type ("function i32 Callback(i32);") is 32 bytes:

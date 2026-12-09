@@ -40,6 +40,8 @@ const char* tokName(Tok t) {
     case Tok::KwBool: return "'bool'";
     case Tok::KwArray: return "'array'";
     case Tok::KwIterate: return "'iterate'";
+    case Tok::KwLoop: return "'loop'";
+    case Tok::DotDot: return "'..'";
     case Tok::LParen: return "'('";
     case Tok::RParen: return "')'";
     case Tok::LBrace: return "'{'";
@@ -136,6 +138,7 @@ Token Lexer::next() {
     static const struct { char a, b; Tok kind; } twoChar[] = {
         {'=', '=', Tok::EqEq}, {'!', '=', Tok::NotEq}, {'<', '=', Tok::LessEq},
         {'>', '=', Tok::GreaterEq}, {'&', '&', Tok::AndAnd}, {'|', '|', Tok::OrOr},
+        {'.', '.', Tok::DotDot},
     };
     for (auto& op : twoChar) {
         if (c == op.a && peek() == op.b) {
@@ -228,8 +231,8 @@ Token Lexer::lexNumber() {
         isFloat = true;
         advance();
         while (std::isdigit(static_cast<unsigned char>(peek())) || peek() == '_') advance();
-    } else if (peek() == '.' && !std::isalpha(static_cast<unsigned char>(peek(1))) && peek(1) != '_') {
-        // "10." is accepted as a float; "s.x" style member access is left for the parser.
+    } else if (peek() == '.' && !std::isalpha(static_cast<unsigned char>(peek(1))) && peek(1) != '_' && peek(1) != '.') {
+        // "10." is accepted as a float; "s.x" style member access and "1..10" ranges are left for the parser.
         isFloat = true;
         advance();
     }
@@ -323,7 +326,7 @@ Token Lexer::lexIdentOrKeyword() {
         {"extern", Tok::KwExtern}, {"this", Tok::KwThis},     {"function", Tok::KwFunction}, {"string", Tok::KwString},
         {"if", Tok::KwIf},         {"elif", Tok::KwElif},     {"else", Tok::KwElse},     {"true", Tok::KwTrue},
         {"false", Tok::KwFalse},   {"bool", Tok::KwBool},     {"array", Tok::KwArray}, {"cast", Tok::KwCast},
-        {"iterate", Tok::KwIterate},
+        {"iterate", Tok::KwIterate}, {"loop", Tok::KwLoop},
     };
     Token t;
     t.loc = loc_;

@@ -79,6 +79,7 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
 
     for (auto& s : m.structs) emitStructType(*s);
     if (!m.structs.empty()) out_ << "\n";
+    out_ << "declare void @vizc_loop_step_fail(i64) noreturn\n\n";
 
     // Dynamic arrays and the runtime functions arrays use.
     if (m.usesArrays) {
@@ -467,6 +468,56 @@ void IrGen::emitStmt(const Stmt& s) {
         body_ << "  " << i3 << " = add i64 " << i2 << ", 1\n";
         body_ << "  store i64 " << i3 << ", ptr " << ctr << ", align 8\n";
         body_ << "  br label %" << cond << "\n";
+        startBlock(end);
+        break;
+    }
+    case StmtKind::Loop: {
+        // first, last and step are evaluated once. A hidden counter drives the loop and is copied into the
+        // index each pass. The loop stops when last - counter < step, so it never steps past the type's max.
+        auto& lp = static_cast<const LoopStmt&>(s);
+        const Type* t = lp.indexSym.type;
+        std::string ty = t->llvmName, al = alignSuffix(t);
+        std::string first = emitExpr(*lp.first);
+        std::string last = emitExpr(*lp.last);
+        std::string step = lp.step ? emitExpr(*lp.step) : "1";
+        if (!lp.stepChecked) { // a step known only when it runs must be above 0
+            std::string ok = tmp(), wide = tmp();
+            std::string good = newLabel("loop.step.ok"), bad = newLabel("loop.step.fail");
+            body_ << "  " << ok << " = icmp " << (t->isSigned ? "sgt " : "ne ") << ty << " " << step << ", 0\n";
+            body_ << "  br i1 " << ok << ", label %" << good << ", label %" << bad << "\n";
+            startBlock(bad);
+            if (t->bits < 64)
+                body_ << "  " << wide << " = " << (t->isSigned ? "sext " : "zext ") << ty << " " << step << " to i64\n";
+            else
+                wide = step;
+            body_ << "  call void @vizc_loop_step_fail(i64 " << wide << ")\n  unreachable\n";
+            startBlock(good);
+        }
+        std::string ctr = "%.loop" + std::to_string(++labelCounter_);
+        allocas_ << "  " << ctr << " = alloca " << ty << al << "\n";
+        allocas_ << "  " << lp.indexSym.irName << " = alloca " << ty << al << "\n";
+        std::string bodyL = newLabel("loop.body"), next = newLabel("loop.next"), end = newLabel("loop.end");
+        std::string any = tmp();
+        body_ << "  store " << ty << " " << first << ", ptr " << ctr << al << "\n";
+        body_ << "  " << any << " = icmp " << (t->isSigned ? "sle " : "ule ") << ty << " " << first << ", " << last << "\n";
+        body_ << "  br i1 " << any << ", label %" << bodyL << ", label %" << end << "\n";
+        startBlock(bodyL);
+        std::string i = tmp();
+        body_ << "  " << i << " = load " << ty << ", ptr " << ctr << al << "\n";
+        body_ << "  store " << ty << " " << i << ", ptr " << lp.indexSym.irName << al << "\n";
+        emitStmt(*lp.body);
+        if (!terminated_) body_ << "  br label %" << next << "\n";
+        startBlock(next);
+        std::string i2 = tmp(), left = tmp(), done = tmp(), i3 = tmp();
+        body_ << "  " << i2 << " = load " << ty << ", ptr " << ctr << al << "\n";
+        body_ << "  " << left << " = sub " << ty << " " << last << ", " << i2 << "\n"; // fits unsigned: counter <= last
+        body_ << "  " << done << " = icmp ult " << ty << " " << left << ", " << step << "\n";
+        std::string more = newLabel("loop.more");
+        body_ << "  br i1 " << done << ", label %" << end << ", label %" << more << "\n";
+        startBlock(more);
+        body_ << "  " << i3 << " = add " << ty << " " << i2 << ", " << step << "\n";
+        body_ << "  store " << ty << " " << i3 << ", ptr " << ctr << al << "\n";
+        body_ << "  br label %" << bodyL << "\n";
         startBlock(end);
         break;
     }

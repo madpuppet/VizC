@@ -1,0 +1,2 @@
+// expect: after loop statement (it ends with '};')
+void f() { loop<i> 1..5 { } };

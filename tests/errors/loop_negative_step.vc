@@ -1,0 +1,2 @@
+// expect: loop step must be above 0
+void f() { loop<i> 5..1 step -1 { }; };
