@@ -1,0 +1,2 @@
+// expect: countdown step must be below 0, as in step -2
+void f() { countdown<i> 10..1 step 2 { }; };

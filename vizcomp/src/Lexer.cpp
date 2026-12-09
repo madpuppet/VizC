@@ -40,7 +40,8 @@ const char* tokName(Tok t) {
     case Tok::KwBool: return "'bool'";
     case Tok::KwArray: return "'array'";
     case Tok::KwIterate: return "'iterate'";
-    case Tok::KwLoop: return "'loop'";
+    case Tok::KwCountUp: return "'countup'";
+    case Tok::KwCountDown: return "'countdown'";
     case Tok::DotDot: return "'..'";
     case Tok::LParen: return "'('";
     case Tok::RParen: return "')'";
@@ -326,7 +327,7 @@ Token Lexer::lexIdentOrKeyword() {
         {"extern", Tok::KwExtern}, {"this", Tok::KwThis},     {"function", Tok::KwFunction}, {"string", Tok::KwString},
         {"if", Tok::KwIf},         {"elif", Tok::KwElif},     {"else", Tok::KwElse},     {"true", Tok::KwTrue},
         {"false", Tok::KwFalse},   {"bool", Tok::KwBool},     {"array", Tok::KwArray}, {"cast", Tok::KwCast},
-        {"iterate", Tok::KwIterate}, {"loop", Tok::KwLoop},
+        {"iterate", Tok::KwIterate}, {"countup", Tok::KwCountUp}, {"countdown", Tok::KwCountDown},
     };
     Token t;
     t.loc = loc_;

@@ -1,0 +1,2 @@
+// expect: countdown step must be below 0, and a u32 can't be; use a constant such as step -2
+void f() { u32 s = 2; countdown<i> cast<u32>(10)..1 step s { }; };

@@ -1,0 +1,2 @@
+// expect: expected 'step' or '{' after the countup range, found 'by'
+void f() { countup<i> 1..5 by 2 { }; };

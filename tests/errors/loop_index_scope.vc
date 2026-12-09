@@ -1,2 +1,0 @@
-// expect: unknown variable 'i'
-void f() { loop<i> 1..5 { }; i32 x = i; };

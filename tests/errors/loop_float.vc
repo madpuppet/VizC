@@ -1,2 +1,0 @@
-// expect: loop bounds must be integers, not f64
-void f() { f64 a = 1.0; loop<i> a..3 { }; };

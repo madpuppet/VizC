@@ -1,0 +1,61 @@
+// countdown<index> first..last step n { ... }; Must print exactly countdown.expected.
+
+i32 lastMultiple(i32 of, i32 from, i32 to)
+{
+    countdown<n> from..to
+    {
+        if (n / of * of == n) { return n; };
+    };
+    return -1;
+};
+
+void demo()
+{
+    // the default step is -1, and the end is included
+    countdown<i> 3..0 { printI32(i); };
+    printNewline();                                     // 3210
+    i32 a = 7;
+    i32 b = 1;
+    countdown<index> a..b step -2 { printI32(index); printString(" "); };
+    printNewline();                                     // 7 5 3 1
+    // a step that jumps past the end stops before it
+    countdown<i> 10..0 step -4 { printI32(i); printString(" "); };
+    printNewline();                                     // 10 6 2
+    // first < last runs zero times; first == last runs once
+    countdown<i> 4..5 { printString("never"); };
+    countdown<i> 5..5 { printI32(i); };
+    printNewline();                                     // 5
+    countdown<i> 1..-2 { printI32(i); printString(" "); };
+    printNewline();                                     // 1 0 -1 -2
+
+    printI32(lastMultiple(7, 40, 20)); printNewline();  // 35
+    printI32(lastMultiple(7, 6, 1)); printNewline();    // -1
+
+    // unsigned indexes stop at 0 without wrapping round
+    u8 hi = 4;
+    countdown<i> hi..0 { printU8(i); printString(" "); };
+    printNewline();                                     // 4 3 2 1 0
+    u32 top = 10;
+    countdown<i> top..0 step -3 { printU32(i); printString(" "); };
+    printNewline();                                     // 10 7 4 1
+    i64 low = -9223372036854775807;
+    countdown<i> low + 1..-9223372036854775807 - 1 step -5 { printI64(i); };
+    printNewline();                                     // -9223372036854775806
+
+    // a variable step, read once
+    i32 s = -3;
+    countdown<i> 9..0 step s { printI32(i); s = -1; i = 100; };
+    printNewline();                                     // 9630
+
+    // walking an array backwards
+    array<i32> v = { 10, 20, 30 };
+    countdown<i> v.size - 1..0 { printI32(v[i]); printString(" "); };
+    printNewline();                                     // 30 20 10
+};
+
+i32 main()
+{
+    demo();
+    printI32(heapAllocations()); printNewline();   // 0
+    return 0;
+};

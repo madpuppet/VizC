@@ -1,2 +1,2 @@
 // expect: expected '..' between the first and last values
-void f() { loop<i> 1 5 { }; };
+void f() { countup<i> 1 5 { }; };

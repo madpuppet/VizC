@@ -1,0 +1,2 @@
+// expect: after countup statement (it ends with '};')
+void f() { countup<i> 1..5 { } };

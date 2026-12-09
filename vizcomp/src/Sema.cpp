@@ -654,34 +654,52 @@ void Sema::checkStmt(Stmt& s) {
     }
     case StmtKind::Loop: {
         auto& lp = static_cast<LoopStmt&>(s);
+        std::string word = lp.down ? "countdown" : "countup";
         // The index takes the type of whichever bound or step isn't a literal (literals adapt); all literals: i32.
-        ExprPtr* parts[3] = {&lp.first, &lp.last, lp.step ? &lp.step : nullptr};
-        const char* names[3] = {"loop start", "loop end", "loop step"};
+        std::string names[3] = {word + " start", word + " end", word + " step"};
         const Type* t = nullptr;
         bool typed = true;
-        for (auto* p : parts) {
-            if (!p) continue;
+        for (ExprPtr* p : {&lp.first, &lp.last, &lp.step}) {
+            if (!*p) continue;
             checkExpr(*p);
             if (!(*p)->type) typed = false;
             else if (!t && !isLiteral(**p)) t = (*p)->type;
         }
         if (!t) t = Type::i32();
         if (typed && !t->isInteger()) {
-            diag_.error(lp.first->loc, "loop bounds must be integers, not " + t->name);
+            diag_.error(lp.first->loc, word + " bounds must be integers, not " + t->name);
             typed = false;
         }
-        if (typed)
-            for (int i = 0; i < 3; ++i)
-                if (parts[i]) coerce(*parts[i], t, names[i]);
-        if (typed && lp.step) {
-            ConstValue cv;
-            if (evalConstant(*lp.step, cv, nullptr)) {
-                bool positive = t->isSigned ? cv.i > 0 : cv.i != 0;
-                if (!positive) diag_.error(lp.step->loc, "loop step must be above 0");
-                lp.stepChecked = true;
+        ConstValue cv;
+        bool constStep = typed && lp.step && isLiteral(*lp.step) && evalConstant(*lp.step, cv, nullptr) && !cv.isFloat;
+        if (constStep && lp.down) {
+            // countdown's constant step is negative; keep its size, so it also works with unsigned indexes.
+            if (cv.i >= 0) {
+                diag_.error(lp.step->loc, "countdown step must be below 0, as in step -2");
+            } else {
+                SourceLoc l = lp.step->loc;
+                auto size = std::make_unique<IntLitExpr>(l, static_cast<int64_t>(0ull - static_cast<uint64_t>(cv.i)));
+                size->isU64Bits = size->value < 0; // the size of INT64_MIN
+                lp.step = std::move(size);
+                checkExpr(lp.step);
             }
-        } else
-            lp.stepChecked = true; // the default step, 1
+            lp.stepChecked = true;
+        } else if (constStep) {
+            bool positive = t->isSigned ? cv.i > 0 : cv.i != 0;
+            if (!positive) diag_.error(lp.step->loc, "countup step must be above 0");
+            lp.stepChecked = true;
+        } else if (!lp.step) {
+            lp.stepChecked = true; // the default step, 1 or -1
+        } else if (typed && lp.down && !t->isSigned) {
+            diag_.error(lp.step->loc, "countdown step must be below 0, and a " + t->name +
+                                          " can't be; use a constant such as step -2");
+            typed = false;
+        }
+        if (typed) {
+            ExprPtr* parts[3] = {&lp.first, &lp.last, &lp.step};
+            for (int i = 0; i < 3; ++i)
+                if (*parts[i]) coerce(*parts[i], t, names[i]);
+        }
         scopes_.emplace_back();
         lp.indexSym.name = lp.indexName;
         lp.indexSym.type = t;

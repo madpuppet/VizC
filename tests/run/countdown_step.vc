@@ -1,0 +1,10 @@
+// A countdown step known only when the loop runs must be below 0, or the program reports it and exits with code 3.
+// exit: 3
+i32 main()
+{
+    i32 s = 1;
+    countdown<i> 3..1 { printI32(i); };
+    printNewline();
+    countdown<i> 3..1 step s { printI32(i); };
+    return 0;
+};

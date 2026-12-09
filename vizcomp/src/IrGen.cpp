@@ -79,7 +79,7 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
 
     for (auto& s : m.structs) emitStructType(*s);
     if (!m.structs.empty()) out_ << "\n";
-    out_ << "declare void @vizc_loop_step_fail(i64) noreturn\n\n";
+    out_ << "declare void @vizc_loop_step_fail(i64, i32) noreturn\n\n";
 
     // Dynamic arrays and the runtime functions arrays use.
     if (m.usesArrays) {
@@ -472,34 +472,42 @@ void IrGen::emitStmt(const Stmt& s) {
         break;
     }
     case StmtKind::Loop: {
-        // first, last and step are evaluated once. A hidden counter drives the loop and is copied into the
-        // index each pass. The loop stops when last - counter < step, so it never steps past the type's max.
+        // first, last and step are evaluated once. `step` is the size of each step (countdown's step negated),
+        // and a hidden counter drives the loop and is copied into the index each pass. The loop stops when the
+        // distance left to `last` is less than a step, so it never steps past the type's max or min.
         auto& lp = static_cast<const LoopStmt&>(s);
         const Type* t = lp.indexSym.type;
         std::string ty = t->llvmName, al = alignSuffix(t);
         std::string first = emitExpr(*lp.first);
         std::string last = emitExpr(*lp.last);
         std::string step = lp.step ? emitExpr(*lp.step) : "1";
-        if (!lp.stepChecked) { // a step known only when it runs must be above 0
+        if (!lp.stepChecked) { // a step known only when it runs: above 0 for countup, below 0 for countdown
             std::string ok = tmp(), wide = tmp();
             std::string good = newLabel("loop.step.ok"), bad = newLabel("loop.step.fail");
-            body_ << "  " << ok << " = icmp " << (t->isSigned ? "sgt " : "ne ") << ty << " " << step << ", 0\n";
+            const char* cmp = lp.down ? "slt " : t->isSigned ? "sgt " : "ne ";
+            body_ << "  " << ok << " = icmp " << cmp << ty << " " << step << ", 0\n";
             body_ << "  br i1 " << ok << ", label %" << good << ", label %" << bad << "\n";
             startBlock(bad);
             if (t->bits < 64)
                 body_ << "  " << wide << " = " << (t->isSigned ? "sext " : "zext ") << ty << " " << step << " to i64\n";
             else
                 wide = step;
-            body_ << "  call void @vizc_loop_step_fail(i64 " << wide << ")\n  unreachable\n";
+            body_ << "  call void @vizc_loop_step_fail(i64 " << wide << ", i32 " << (lp.down ? 1 : 0) << ")\n  unreachable\n";
             startBlock(good);
+            if (lp.down) { // its size; INT_MIN's size, 2^(N-1), is right when compared unsigned
+                std::string size = tmp();
+                body_ << "  " << size << " = sub " << ty << " 0, " << step << "\n";
+                step = size;
+            }
         }
         std::string ctr = "%.loop" + std::to_string(++labelCounter_);
         allocas_ << "  " << ctr << " = alloca " << ty << al << "\n";
         allocas_ << "  " << lp.indexSym.irName << " = alloca " << ty << al << "\n";
         std::string bodyL = newLabel("loop.body"), next = newLabel("loop.next"), end = newLabel("loop.end");
         std::string any = tmp();
+        const char* inRange = lp.down ? (t->isSigned ? "sge " : "uge ") : (t->isSigned ? "sle " : "ule ");
         body_ << "  store " << ty << " " << first << ", ptr " << ctr << al << "\n";
-        body_ << "  " << any << " = icmp " << (t->isSigned ? "sle " : "ule ") << ty << " " << first << ", " << last << "\n";
+        body_ << "  " << any << " = icmp " << inRange << ty << " " << first << ", " << last << "\n";
         body_ << "  br i1 " << any << ", label %" << bodyL << ", label %" << end << "\n";
         startBlock(bodyL);
         std::string i = tmp();
@@ -510,12 +518,14 @@ void IrGen::emitStmt(const Stmt& s) {
         startBlock(next);
         std::string i2 = tmp(), left = tmp(), done = tmp(), i3 = tmp();
         body_ << "  " << i2 << " = load " << ty << ", ptr " << ctr << al << "\n";
-        body_ << "  " << left << " = sub " << ty << " " << last << ", " << i2 << "\n"; // fits unsigned: counter <= last
+        // The distance left fits unsigned, since the counter never passes last.
+        if (lp.down) body_ << "  " << left << " = sub " << ty << " " << i2 << ", " << last << "\n";
+        else body_ << "  " << left << " = sub " << ty << " " << last << ", " << i2 << "\n";
         body_ << "  " << done << " = icmp ult " << ty << " " << left << ", " << step << "\n";
         std::string more = newLabel("loop.more");
         body_ << "  br i1 " << done << ", label %" << end << ", label %" << more << "\n";
         startBlock(more);
-        body_ << "  " << i3 << " = add " << ty << " " << i2 << ", " << step << "\n";
+        body_ << "  " << i3 << " = " << (lp.down ? "sub " : "add ") << ty << " " << i2 << ", " << step << "\n";
         body_ << "  store " << ty << " " << i3 << ", ptr " << ctr << al << "\n";
         body_ << "  br label %" << bodyL << "\n";
         startBlock(end);

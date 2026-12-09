@@ -1,0 +1,2 @@
+// expect: cannot implicitly convert i64 to i32 in countup end
+void f() { i32 a = 1; i64 b = 5; countup<i> a..b { }; };

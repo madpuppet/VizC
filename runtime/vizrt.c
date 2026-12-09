@@ -375,11 +375,13 @@ void vizc_bounds_fail(i64 index, i64 size) {
     ExitProcess(3);
 }
 
-/* A loop step, known only when the loop starts, that is not above 0: report it and exit with code 3. */
-void vizc_loop_step_fail(i64 step) {
-    rt_write("vizc: loop step ", 16);
+/* A countup step known only when the loop starts that is not above 0 (down = 0), or a countdown step
+   that is not below 0 (down = 1): report it and exit with code 3. */
+void vizc_loop_step_fail(i64 step, i32 down) {
+    rt_write(down ? "vizc: countdown step " : "vizc: countup step ", down ? 21 : 19);
     print_i64(step);
-    rt_write(" must be above 0\n", 17);
+    if (down) rt_write(" must be below 0\n", 17);
+    else rt_write(" must be above 0\n", 17);
     ExitProcess(3);
 }
 

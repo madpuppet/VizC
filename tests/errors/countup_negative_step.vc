@@ -1,0 +1,2 @@
+// expect: countup step must be above 0
+void f() { countup<i> 5..1 step -1 { }; };

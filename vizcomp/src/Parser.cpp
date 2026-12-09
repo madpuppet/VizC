@@ -295,7 +295,7 @@ StmtPtr Parser::parseStmt() {
     if (t.kind == Tok::LBrace) return parseBlock();
     if (t.kind == Tok::KwIf) return parseIf();
     if (t.kind == Tok::KwIterate) return parseIterate();
-    if (t.kind == Tok::KwLoop) return parseLoop();
+    if (t.kind == Tok::KwCountUp || t.kind == Tok::KwCountDown) return parseLoop();
     if (t.kind == Tok::KwElif || t.kind == Tok::KwElse)
         fail(t.loc, "'" + t.text + "' without an 'if' (did a ';' end the if statement early?)");
     if (t.kind == Tok::Semi) {
@@ -441,25 +441,28 @@ StmtPtr Parser::parseIterate() {
     return s;
 }
 
-// loop<index> first..last { ... };  or  loop<index> first..last step n { ... };
+// countup<index> first..last { ... };  countdown<index> first..last step n { ... };  (step is optional)
 StmtPtr Parser::parseLoop() {
-    const Token& kw = expect(Tok::KwLoop, "");
+    const Token& kw = advance();
     auto s = std::make_unique<LoopStmt>(kw.loc);
-    expect(Tok::Less, "after 'loop', as in loop<index> 1..10 { ... };");
-    const Token& idx = expect(Tok::Ident, "for the index name (loop<index>)");
+    s->down = kw.kind == Tok::KwCountDown;
+    std::string word = s->down ? "countdown" : "countup";
+    std::string example = s->down ? "countdown<index> 10..1" : "countup<index> 1..10";
+    expect(Tok::Less, ("after '" + word + "', as in " + example + " { ... };").c_str());
+    const Token& idx = expect(Tok::Ident, ("for the index name (" + word + "<index>)").c_str());
     s->indexName = idx.text;
     s->indexLoc = idx.loc;
-    expect(Tok::Greater, "to close loop<index>");
+    expect(Tok::Greater, ("to close " + word + "<index>").c_str());
     s->first = parseExpr();
-    expect(Tok::DotDot, "between the first and last values, as in loop<index> 1..10");
+    expect(Tok::DotDot, ("between the first and last values, as in " + example).c_str());
     s->last = parseExpr();
     if (check(Tok::Ident) && peek().text == "step") {
         advance();
         s->step = parseExpr();
     }
-    if (!check(Tok::LBrace)) fail(peek().loc, "expected 'step' or '{' after the loop's range, found '" + peek().text + "'");
+    if (!check(Tok::LBrace)) fail(peek().loc, "expected 'step' or '{' after the " + word + " range, found '" + peek().text + "'");
     s->body = parseBlock();
-    expect(Tok::Semi, "after loop statement (it ends with '};')");
+    expect(Tok::Semi, ("after " + word + " statement (it ends with '};')").c_str());
     return s;
 }
 

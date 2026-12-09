@@ -253,14 +253,18 @@ struct IterateStmt : Stmt {
     explicit IterateStmt(SourceLoc l) : Stmt(StmtKind::Iterate, l) {}
 };
 
-// loop<index> first..last step n { ... };   -- index runs first, first+n, ... while <= last; step is optional (1)
+// countup<index> first..last step n { ... };    -- index = first, first+n, ... while <= last; n > 0, default 1
+// countdown<index> first..last step n { ... };  -- index = first, first+n, ... while >= last; n < 0, default -1
 struct LoopStmt : Stmt {
+    bool down = false;         // countdown
     std::string indexName;
     SourceLoc indexLoc;
     ExprPtr first, last, step; // step may be null
     std::unique_ptr<BlockStmt> body;
     VarSymbol indexSym;        // set by Sema; its type is the bounds' integer type
-    bool stepChecked = false;  // Sema proved a constant step is above 0
+    // Sema proved a constant step has the right sign. For countdown, Sema replaces a constant step with
+    // its size (step -2 becomes 2); a variable step stays negative and IrGen negates it after checking it.
+    bool stepChecked = false;
     explicit LoopStmt(SourceLoc l) : Stmt(StmtKind::Loop, l) {}
 };
 

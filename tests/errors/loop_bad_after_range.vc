@@ -1,2 +1,0 @@
-// expect: expected 'step' or '{' after the loop's range
-void f() { loop<i> 1..5 by 2 { }; };

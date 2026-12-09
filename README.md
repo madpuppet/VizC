@@ -242,21 +242,26 @@ i32 useIt()
   * Elements can be numbers, bools, structs or static arrays. Static arrays can be locals, globals (with a
     list of constants), struct fields, lambda captures and reference parameters. Dynamic arrays can be
     locals, references and reference parameters (`array<i32> &values`).
-* **Loops:** `loop<index> first..last step n { ... };` runs the body with `index` set to `first`,
-  `first + n`, `first + 2n`, ... for as long as it is `<= last`. `step n` is optional, and the default is 1.
+* **Counting loops:** `countup<index> first..last step n { ... };` runs the body with `index` set to
+  `first`, `first + n`, `first + 2n`, ... for as long as it is `<= last`. `countdown<index> first..last step n`
+  counts the other way, for as long as `index >= last`. `step` is optional: countup's default is 1 and
+  countdown's is -1.
   ```
-  i32 a = 1;
-  i32 b = 7;
-  loop<index> a..b step 2 { printI32(index); printNewline(); };   // 1 3 5 7
+  countup<index> 1..7 step 2 { printI32(index); printNewline(); };    // 1 3 5 7
+  countdown<index> 7..1 step -2 { printI32(index); printNewline(); }; // 7 5 3 1
+  countdown<i> v.size - 1..0 { printI32(v[i]); };                     // an array, backwards
   ```
   * `index` takes the type of the bounds, which must be integers of one type. Literals adapt, so
-    `loop<i> 0..count` with a `u8 count` gives a `u8` index, and all literals give an `i32`.
+    `countup<i> 0..count` with a `u8 count` gives a `u8` index, and all literals give an `i32`.
   * `first`, `last` and `step` are read once, before the first pass. Changing `index` (or the variables
     the bounds came from) inside the body doesn't change the next value.
-  * If `first > last`, the body never runs. Counting stops at `last` without overflowing, so
-    `loop<i> lo..255` with a `u8` ends at 255.
-  * The step must be above 0. A constant step that isn't is an error; a step known only at run time
-    is checked when the loop starts, and a bad one reports it and exits with code 3.
+  * The body never runs if `first` is already past `last` (`first > last` for countup, `first < last` for
+    countdown). Counting stops at `last` without wrapping round, so `countup<i> lo..255` with a `u8` ends at
+    255 and `countdown<i> hi..0` with a `u8` ends at 0.
+  * countup's step must be above 0 and countdown's below 0. A constant step with the wrong sign is an
+    error; a variable step is checked when the loop starts, and a bad one reports it and exits with code 3.
+    With an unsigned index, countdown's step has to be a constant (`step -2`), since the index type can't
+    hold a negative number.
   * `index` belongs to the loop. `return` works inside the body.
 * **Strings:** `string msg = "hello\n";` A string is 16 bytes: bytes 0..7 hold the size including the 0
   terminator (so the buffer works as a C string), bytes 8..15 point to a heap buffer of that size. The empty
