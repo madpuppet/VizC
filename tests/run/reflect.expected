@@ -1,0 +1,26 @@
+Particle size 48 struct
+  pos: Vec2 at 0
+  flags: u8 at 8
+  mass: f64 at 16
+  colour: Colour at 24
+  history: array<i32,4> at 28
+5
+truetrue
+true
+truetrue
+array<i32,4> size 16 array of 4 i32
+array<Vec2> size 16 dynamic array of Vec2
+Vec2 size 8 struct
+Colour size 4 enum
+Colour size 4 enum
+string size 16
+Callback size 32
+bool size 1
+void
+Vec2 size 8 struct
+Particle!
+reflect_type size 64 struct
+  name: string at 0
+  type: reflect_type at 16
+  offset: i32 at 24
+0

@@ -73,5 +73,7 @@ uint64_t intMax(const Type* t);
 // Size and alignment in bytes, laid out like C (and like LLVM's x86-64 data layout).
 unsigned typeSize(const Type* t);
 unsigned typeAlign(const Type* t);
+// Byte offset of a struct's field `index`.
+unsigned fieldOffset(const Type* t, size_t index);
 
 } // namespace viz

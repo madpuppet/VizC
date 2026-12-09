@@ -50,7 +50,7 @@ struct VarSymbol {
 
 // ---------------------------------------------------------------- expressions
 
-enum class ExprKind { IntLit, FloatLit, StringLit, BoolLit, Index, InitList, VarRef, This, Member, Unary, Binary, Call, MethodCall, Cast, Lambda, EnumValue };
+enum class ExprKind { IntLit, FloatLit, StringLit, BoolLit, Index, InitList, VarRef, This, Member, Unary, Binary, Call, MethodCall, Cast, Lambda, EnumValue, Reflect };
 
 struct Expr {
     ExprKind kind;
@@ -87,6 +87,14 @@ struct StringLitExpr : Expr {
 struct EnumValueExpr : Expr {
     int64_t value;
     EnumValueExpr(SourceLoc l, int64_t v, const Type* t) : Expr(ExprKind::EnumValue, l), value(v) { type = t; }
+};
+
+// x.reflect or MyStruct.reflect: the read-only reflect_type of a type (x itself is not evaluated).
+struct ReflectExpr : Expr {
+    const Type* target;
+    ReflectExpr(SourceLoc l, const Type* t, const Type* reflectType) : Expr(ExprKind::Reflect, l), target(t) {
+        type = reflectType;
+    }
 };
 
 struct VarRefExpr : Expr {
@@ -313,6 +321,7 @@ struct FieldDecl {
 };
 
 struct StructDecl {
+    bool builtin = false; // reflect_type and reflect_member: made by the compiler, read-only
     std::string name;
     SourceLoc loc;
     std::vector<FieldDecl> fields;
@@ -377,6 +386,11 @@ struct Module {
     std::vector<std::unique_ptr<StructDecl>> structs;
     std::vector<std::unique_ptr<FuncTypeDecl>> funcTypes;
     std::vector<std::unique_ptr<EnumDecl>> enums;
+    // Reflection: the built-in ReflectionType enum and reflect_type / reflect_member structs, made by Sema.
+    std::vector<std::unique_ptr<StructDecl>> builtinStructs;
+    std::vector<std::unique_ptr<EnumDecl>> builtinEnums;
+    bool usesReflection = false;
+    std::vector<const Type*> reflectTypes; // every known type, in id order (filled when usesReflection)
     std::vector<std::unique_ptr<GlobalVarDecl>> globals;
     std::vector<std::unique_ptr<FuncDecl>> funcs;
     std::vector<LambdaExpr*> lambdas; // filled in by Sema; owned by the expressions

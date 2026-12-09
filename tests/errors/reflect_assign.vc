@@ -1,0 +1,2 @@
+// expect: reflection data is read-only and can't be assigned to
+void f() { i32 a = 1; reflect_type &t := a.reflect; t.size = 3; };

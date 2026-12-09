@@ -1,0 +1,2 @@
+// expect: struct 'reflect_type' is already declared
+struct reflect_type { i32 x; };

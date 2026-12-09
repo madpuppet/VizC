@@ -78,7 +78,9 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
     out_ << "\n";
 
     for (auto& s : m.structs) emitStructType(*s);
-    if (!m.structs.empty()) out_ << "\n";
+    if (m.usesReflection)
+        for (auto& s : m.builtinStructs) emitStructType(*s);
+    if (!m.structs.empty() || m.usesReflection) out_ << "\n";
     out_ << "declare void @vizc_loop_step_fail(i64, i32) noreturn\n\n";
 
     // Dynamic arrays and the runtime functions arrays use.
@@ -115,6 +117,8 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
                 "declare void @vizc_str_append_str(ptr, ptr)\n"
                 "declare void @vizc_str_release(ptr)\n\n";
     }
+
+    if (m.usesReflection) emitReflection(m);
 
     // Function values and the capture blocks of lambdas.
     if (!m.funcTypes.empty()) {
@@ -171,11 +175,77 @@ void IrGen::emitEntryPoint() {
             "}\n";
 }
 
+// ------------------------------------------------------------------- reflection
+
+std::string IrGen::reflectName(const Type* t) const {
+    auto it = reflectIds_.find(t);
+    return "@vizc.rt." + std::to_string(it == reflectIds_.end() ? 0 : it->second);
+}
+
+// ReflectionType's value for a type (see Sema::makeReflectionTypes).
+static int reflectKind(const Type* t) {
+    switch (t->kind) {
+    case TypeKind::I8: return 0;
+    case TypeKind::I16: return 1;
+    case TypeKind::I32: return 2;
+    case TypeKind::F32: return 3;
+    case TypeKind::F64: return 4;
+    case TypeKind::Struct: return 5;
+    case TypeKind::Enum: return 6;
+    case TypeKind::String: return 7;
+    case TypeKind::Array: return 8;
+    case TypeKind::Function: return 9;
+    case TypeKind::U8: return 10;
+    case TypeKind::U16: return 11;
+    case TypeKind::U32: return 12;
+    case TypeKind::I64: return 13;
+    case TypeKind::U64: return 14;
+    case TypeKind::Bool: return 15;
+    case TypeKind::DynArray: return 16;
+    case TypeKind::Void: return 17;
+    }
+    return 17;
+}
+
+// One constant reflect_type per known type, with its name and (for structs) its members.
+void IrGen::emitReflection(const Module& m) {
+    for (size_t i = 0; i < m.reflectTypes.size(); ++i) reflectIds_[m.reflectTypes[i]] = i;
+    auto cstr = [&](const std::string& global, const std::string& text) {
+        out_ << global << " = private unnamed_addr constant [" << text.size() + 1 << " x i8] c\"" << text
+             << "\\00\", align 1\n";
+        return "%vizc.str { i64 " + std::to_string(text.size() + 1) + ", ptr " + global + " }";
+    };
+    for (size_t id = 0; id < m.reflectTypes.size(); ++id) {
+        const Type* t = m.reflectTypes[id];
+        std::string sid = std::to_string(id);
+        std::string name = cstr("@vizc.rtn." + sid, t->name);
+        std::string members = "%vizc.arr zeroinitializer";
+        if (t->isStruct() && !t->structDecl->fields.empty()) {
+            auto& fields = t->structDecl->fields;
+            std::string list;
+            for (size_t i = 0; i < fields.size(); ++i) {
+                std::string fname = cstr("@vizc.rtmn." + sid + "." + std::to_string(i), fields[i].name);
+                list += (i ? ", " : "") + std::string("%reflect_member { ") + fname + ", ptr " +
+                        reflectName(fields[i].type.type) + ", i32 " + std::to_string(fieldOffset(t, i)) + " }";
+            }
+            std::string n = std::to_string(fields.size());
+            out_ << "@vizc.rtm." << sid << " = private constant [" << n << " x %reflect_member] [" << list
+                 << "], align 8\n";
+            members = "%vizc.arr { i32 " + n + ", i32 " + n + ", ptr @vizc.rtm." + sid + " }";
+        }
+        const Type* item = (t->isArray() || t->isDynArray()) ? t->elem : Type::voidTy();
+        out_ << "@vizc.rt." << sid << " = private constant %reflect_type { i32 " << sid << ", " << name << ", i32 "
+             << reflectKind(t) << ", i32 " << typeSize(t) << ", i32 " << (t->isArray() ? t->count : 0) << ", ptr "
+             << reflectName(item) << ", " << members << " }, align 8\n";
+    }
+    out_ << "\n";
+}
+
 void IrGen::emitStructType(const StructDecl& s) {
     out_ << s.type.llvmName << " = type { ";
     for (size_t i = 0; i < s.fields.size(); ++i) {
         if (i) out_ << ", ";
-        out_ << s.fields[i].type.type->llvmName;
+        out_ << (s.fields[i].type.isRef ? std::string("ptr") : s.fields[i].type.type->llvmName); // a reference is a pointer
     }
     out_ << (s.fields.empty() ? "}" : " }") << "\n";
 }
@@ -611,8 +681,14 @@ std::string IrGen::emitAddr(const Expr& e) {
         std::string t = tmp();
         body_ << "  " << t << " = getelementptr inbounds " << m.object->type->llvmName << ", ptr " << base
               << ", i32 0, i32 " << m.fieldIndex << "\n";
+        if (m.object->type->isStruct() && m.object->type->structDecl->fields[m.fieldIndex].type.isRef) {
+            std::string p = tmp(); // a reference field (reflection data only) holds the address it refers to
+            body_ << "  " << p << " = load ptr, ptr " << t << ", align 8\n";
+            return p;
+        }
         return t;
     }
+    case ExprKind::Reflect: return reflectName(static_cast<const ReflectExpr&>(e).target);
     default: return "undef"; // Sema guarantees lvalues
     }
 }
@@ -675,7 +751,7 @@ std::string IrGen::emitCall(const FuncDecl& fn, const std::string* thisPtr, cons
 std::string IrGen::callArg(const Param& p, const Expr& arg, std::vector<std::string>& temps) {
     if (!p.type.isRef) return emitExpr(arg);
     bool lvalue = arg.kind == ExprKind::VarRef || arg.kind == ExprKind::Member || arg.kind == ExprKind::This ||
-                  arg.kind == ExprKind::Index;
+                  arg.kind == ExprKind::Index || arg.kind == ExprKind::Reflect;
     if (lvalue) return emitAddr(arg);
     std::string t = tempString();
     emitStringInto(arg, t);
@@ -694,6 +770,7 @@ std::string IrGen::emitExpr(const Expr& e) {
     case ExprKind::VarRef:
     case ExprKind::This:
     case ExprKind::Index:
+    case ExprKind::Reflect:
     case ExprKind::Member: {
         if (e.kind == ExprKind::Member && static_cast<const MemberExpr&>(e).arrayProp >= 0) {
             auto& m = static_cast<const MemberExpr&>(e);

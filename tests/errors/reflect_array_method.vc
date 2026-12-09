@@ -1,0 +1,3 @@
+// expect: reflection data is read-only; '.clear()' can't change it
+struct S { i32 x; };
+void f() { S s; s.reflect.members.clear(); };

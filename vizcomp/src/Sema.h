@@ -18,7 +18,11 @@ private:
     bool resolveType(TypeRef& t, const char* context, bool allowVoid, bool allowStruct);
     void checkStructCycles(Module& m);
     void checkEnum(EnumDecl& e);
-    bool enumMember(ExprPtr& e);
+    bool typeMember(ExprPtr& e);
+    void makeReflectionTypes(Module& m);
+    void assignReflectIds(Module& m);
+    bool isReflectionPart(const Expr& e) const;
+    void seeType(const Type* t);
     void declareFunction(FuncDecl& fn);
     void checkFunction(FuncDecl& fn, std::vector<Capture>* captures = nullptr);
     void checkLambda(LambdaExpr& l, const Type* fnType);
@@ -43,6 +47,10 @@ private:
     std::unordered_map<std::string, StructDecl*> structs_;
     std::unordered_map<std::string, FuncTypeDecl*> funcTypes_;
     std::unordered_map<std::string, EnumDecl*> enums_;
+    const Type* reflectType_ = nullptr;   // reflect_type
+    const Type* reflectMember_ = nullptr; // reflect_member
+    bool bindingForRuntime_ = false;      // checking the arguments of a runtime function (e.g. printString)
+    std::vector<const Type*> seenTypes_;  // arrays and other types met while checking, for reflection ids
     std::unordered_map<std::string, VarSymbol*> globals_;
     std::unordered_map<std::string, FuncDecl*> funcs_;
     std::unordered_map<std::string, SourceLoc> irNames_; // every top-level IR symbol

@@ -1,4 +1,5 @@
 #include "Parser.h"
+#include <cctype>
 #include <limits>
 
 namespace viz {
@@ -661,7 +662,11 @@ ExprPtr Parser::parsePostfix() {
             continue;
         }
         advance();
-        const Token& member = expect(Tok::Ident, "after '.'");
+        // A member name can also be a keyword, as in ReflectionType.struct or ReflectionType.i32.
+        const Token& member = (!check(Tok::Ident) && !peek().text.empty() &&
+                               std::isalpha(static_cast<unsigned char>(peek().text[0])))
+                                  ? advance()
+                                  : expect(Tok::Ident, "after '.'");
         if (check(Tok::LParen)) {
             auto call = std::make_unique<MethodCallExpr>(member.loc, std::move(e), member.text);
             call->args = parseArgs();

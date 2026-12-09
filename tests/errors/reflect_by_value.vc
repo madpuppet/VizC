@@ -1,0 +1,2 @@
+// expect: reflect_type is read-only reflection data and can only be used by reference
+void f() { i32 a = 1; reflect_type t = a.reflect; };

@@ -1,0 +1,3 @@
+// expect: would refer to reflection data, which is read-only; copy it first
+void change(string &s) { s = "x"; };
+void f() { i32 a = 1; change(a.reflect.name); };

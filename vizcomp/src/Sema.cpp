@@ -1,5 +1,7 @@
 #include "Sema.h"
+#include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <functional>
 #include <limits>
 
@@ -86,6 +88,7 @@ void Sema::run(Module& m) {
         if (!fn->isExtern) checkFunction(*fn);
     for (auto& s : m.structs)
         for (auto& meth : s->methods) checkFunction(*meth);
+    if (m.usesReflection) assignReflectIds(m);
 }
 
 // allowStruct also covers function types: both are passed by reference, never by value.
@@ -137,6 +140,15 @@ bool Sema::resolveType(TypeRef& t, const char* context, bool allowVoid, bool all
         }
     }
     if (t.type->isString()) module_->usesStrings = true;
+    if (t.type->isArray() || t.type->isDynArray()) seeType(t.type);
+    if (t.type->isStruct() && t.type->structDecl->builtin) {
+        module_->usesReflection = module_->usesStrings = module_->usesArrays = true;
+        if (!t.isRef) {
+            diag_.error(t.loc, t.type->name + " is read-only reflection data and can only be used by reference, as in " +
+                                   t.type->name + " &t := x.reflect;");
+            return false;
+        }
+    }
     if ((t.type->isString() || t.type->isDynArray() || t.type->isArray()) && !allowStruct && !t.isRef) {
         diag_.error(t.loc, t.type->name + " is not supported as " + context + " yet (pass it by reference: " +
                                t.type->name + " &name)");
@@ -174,7 +186,7 @@ void Sema::checkEnum(EnumDecl& en) {
     bool first = true;
     for (size_t i = 0; i < en.entries.size(); ++i) {
         auto& entry = en.entries[i];
-        if (entry.name == "count" || entry.name == "max")
+        if (entry.name == "count" || entry.name == "max" || entry.name == "reflect")
             diag_.error(entry.loc, "an enum entry can't be called '" + entry.name + "': " + en.name + "." + entry.name +
                                        " is built in");
         for (size_t j = 0; j < i; ++j)
@@ -238,16 +250,28 @@ void Sema::checkEnum(EnumDecl& en) {
 
 // MyEnum.entry is a constant of type MyEnum; MyEnum.count (number of entries) and MyEnum.max (largest
 // entry value) are i32 constants. A variable, global or field with the enum's name hides it.
-bool Sema::enumMember(ExprPtr& e) {
+// Also MyType.reflect for a struct, enum or function type name.
+bool Sema::typeMember(ExprPtr& e) {
     auto& m = static_cast<MemberExpr&>(*e);
     if (m.object->kind != ExprKind::VarRef) return false;
     const std::string& name = static_cast<VarRefExpr&>(*m.object).name;
-    auto it = enums_.find(name);
-    if (it == enums_.end() || lookupVar(name) || globals_.count(name) ||
-        (curFn_ && curFn_->owner && curFn_->owner->findField(name) >= 0))
+    if (lookupVar(name) || globals_.count(name) || (curFn_ && curFn_->owner && curFn_->owner->findField(name) >= 0))
         return false;
-    EnumDecl& en = *it->second;
     SourceLoc loc = m.loc;
+    if (m.member == "reflect") {
+        const Type* t = nullptr;
+        if (auto st = structs_.find(name); st != structs_.end()) t = &st->second->type;
+        else if (auto en = enums_.find(name); en != enums_.end()) t = &en->second->type;
+        else if (auto ft = funcTypes_.find(name); ft != funcTypes_.end()) t = &ft->second->type;
+        if (!t) return false;
+        seeType(t);
+        e = std::make_unique<ReflectExpr>(loc, t, reflectType_);
+        module_->usesReflection = module_->usesStrings = module_->usesArrays = true;
+        return true;
+    }
+    auto it = enums_.find(name);
+    if (it == enums_.end()) return false;
+    EnumDecl& en = *it->second;
     if (m.member == "count") {
         e = std::make_unique<EnumValueExpr>(loc, static_cast<int64_t>(en.entries.size()), Type::i32());
         return true;
@@ -265,6 +289,111 @@ bool Sema::enumMember(ExprPtr& e) {
     return true;
 }
 
+// ------------------------------------------------------------------- reflection
+//
+// enum ReflectionType { i8, i16, i32, f32, f64, struct, enum, string, array, function,
+//                       u8, u16, u32, i64, u64, bool, dynarray, void };
+// struct reflect_member { string name; reflect_type &type; i32 offset; };
+// struct reflect_type   { i32 id; string name; ReflectionType type; i32 size; i32 count;
+//                         reflect_type &itemType; array<reflect_member> members; };
+// The compiler emits one constant reflect_type per known type; x.reflect refers to it. All of it is read-only.
+void Sema::makeReflectionTypes(Module& m) {
+    static const char* kinds[] = {"i8", "i16", "i32", "f32", "f64", "struct", "enum", "string", "array",
+                                  "function", "u8", "u16", "u32", "i64", "u64", "bool", "dynarray", "void"};
+    auto en = std::make_unique<EnumDecl>();
+    en->name = "ReflectionType";
+    for (size_t i = 0; i < std::size(kinds); ++i) {
+        EnumEntry e;
+        e.name = kinds[i];
+        e.value = static_cast<int64_t>(i);
+        en->entries.push_back(std::move(e));
+    }
+    en->maxValue = static_cast<int64_t>(std::size(kinds)) - 1;
+    en->type.kind = TypeKind::Enum;
+    en->type.name = en->name;
+    en->type.llvmName = "i32";
+    en->type.bits = 32;
+    en->type.align = 4;
+    en->type.isSigned = true;
+    en->type.enumDecl = en.get();
+    enums_[en->name] = en.get();
+    const Type* kindType = &en->type;
+    m.builtinEnums.push_back(std::move(en));
+
+    auto makeStruct = [&](const char* name) {
+        auto sd = std::make_unique<StructDecl>();
+        sd->builtin = true;
+        sd->name = name;
+        sd->type.kind = TypeKind::Struct;
+        sd->type.name = name;
+        sd->type.llvmName = std::string("%") + name;
+        sd->type.structDecl = sd.get();
+        structs_[name] = sd.get();
+        StructDecl* p = sd.get();
+        m.builtinStructs.push_back(std::move(sd));
+        return p;
+    };
+    StructDecl* rt = makeStruct("reflect_type");
+    StructDecl* rm = makeStruct("reflect_member");
+    reflectType_ = &rt->type;
+    reflectMember_ = &rm->type;
+    auto field = [](StructDecl* sd, const char* name, const Type* t, bool isRef = false) {
+        FieldDecl f;
+        f.name = name;
+        f.type = typeRefOf(t, {}, isRef);
+        sd->fields.push_back(std::move(f));
+    };
+    field(rm, "name", Type::string());
+    field(rm, "type", reflectType_, true);
+    field(rm, "offset", Type::i32());
+    field(rt, "id", Type::i32());
+    field(rt, "name", Type::string());
+    field(rt, "type", kindType);
+    field(rt, "size", Type::i32());
+    field(rt, "count", Type::i32());
+    field(rt, "itemType", reflectType_, true);
+    field(rt, "members", Type::array(reflectMember_, 0, true));
+}
+
+void Sema::seeType(const Type* t) {
+    if (std::find(seenTypes_.begin(), seenTypes_.end(), t) == seenTypes_.end()) seenTypes_.push_back(t);
+}
+
+// Ids: void and the built-in types first, then the reflection types, then structs, enums and function
+// types in declaration order, then every array type in the order it was met.
+void Sema::assignReflectIds(Module& m) {
+    std::vector<const Type*>& list = m.reflectTypes;
+    auto add = [&](const Type* t) {
+        if (std::find(list.begin(), list.end(), t) == list.end()) list.push_back(t);
+    };
+    for (const Type* t : {Type::voidTy(), Type::i8(), Type::u8(), Type::i16(), Type::u16(), Type::i32(), Type::u32(),
+                          Type::i64(), Type::u64(), Type::f32(), Type::f64(), Type::boolean(), Type::string()})
+        add(t);
+    for (auto& e : m.builtinEnums) add(&e->type);
+    for (auto& s : m.builtinStructs) add(&s->type);
+    for (auto& s : m.structs) add(&s->type);
+    for (auto& e : m.enums) add(&e->type);
+    for (auto& f : m.funcTypes) add(&f->type);
+    // Arrays met while checking, plus the element types they lead to (which may be arrays too).
+    for (size_t i = 0; i < seenTypes_.size(); ++i) {
+        const Type* t = seenTypes_[i];
+        if (t->elem) seeType(t->elem);
+        if (t->isStruct())
+            for (auto& f : t->structDecl->fields) seeType(f.type.type);
+    }
+    for (auto& s : m.builtinStructs)
+        for (auto& f : s->fields) seeType(f.type.type);
+    for (const Type* t : seenTypes_) add(t);
+}
+
+// True if e is reflection data or part of it: a reflect_type / reflect_member, or a field or element of one.
+bool Sema::isReflectionPart(const Expr& e) const {
+    if (e.type && e.type->isStruct() && e.type->structDecl->builtin) return true;
+    if (e.kind == ExprKind::Member) return isReflectionPart(*static_cast<const MemberExpr&>(e).object);
+    if (e.kind == ExprKind::Index) return isReflectionPart(*static_cast<const IndexExpr&>(e).object);
+    return false;
+}
+
 void Sema::collect(Module& m) {
     auto claimIrName = [&](const std::string& ir, SourceLoc loc, const std::string& what) {
         auto [it, inserted] = irNames_.emplace(ir, loc);
@@ -276,6 +405,7 @@ void Sema::collect(Module& m) {
         return true;
     };
 
+    makeReflectionTypes(m);
     for (auto& s : m.structs) {
         if (!structs_.emplace(s->name, s.get()).second) {
             diag_.error(s->loc, "struct '" + s->name + "' is already declared");
@@ -336,6 +466,7 @@ void Sema::collect(Module& m) {
                 diag_.error(f.loc, "struct fields can't hold dynamic arrays yet; use a static array, array<T,N>");
             for (size_t j = 0; j < i; ++j)
                 if (s->fields[j].name == f.name) diag_.error(f.loc, "duplicate field '" + f.name + "'");
+            if (f.name == "reflect") diag_.error(f.loc, "a field can't be called 'reflect': x.reflect is built in");
         }
         for (auto& meth : s->methods) {
             if (s->findField(meth->name) >= 0)
@@ -646,6 +777,10 @@ void Sema::checkStmt(Stmt& s) {
     case StmtKind::Assign: {
         auto& a = static_cast<AssignStmt&>(s);
         checkExpr(a.target);
+        if (!a.isBind && a.target->type && isReflectionPart(*a.target)) {
+            diag_.error(a.loc, "reflection data is read-only and can't be assigned to");
+            break;
+        }
         if (a.value->kind == ExprKind::Lambda && !a.isBind) {
             if (!a.target->type) break;
             if (!isLValue(*a.target)) {
@@ -734,6 +869,9 @@ void Sema::checkStmt(Stmt& s) {
             diag_.error(it.array->loc, "iterate needs an array variable, field or element; store this array in a variable first");
         else if (at) {
             elem = at->elem;
+            if (elem->isStruct() && elem->structDecl->builtin && !it.itemIsRef && !it.callback)
+                diag_.error(it.itemLoc, elem->name + " is read-only reflection data; iterate by reference: iterate<" +
+                                            it.indexName + ", " + it.itemName + "&>");
             if (at->isArray() && at->count > 0x7fffffffull)
                 diag_.error(it.array->loc, "array is too big to iterate: its index is an i32");
         }
@@ -881,6 +1019,7 @@ void Sema::checkStmt(Stmt& s) {
 bool Sema::isLValue(const Expr& e) const {
     switch (e.kind) {
     case ExprKind::VarRef:
+    case ExprKind::Reflect:
     case ExprKind::This: return true;
     case ExprKind::Member: {
         auto& m = static_cast<const MemberExpr&>(e);
@@ -1007,6 +1146,13 @@ bool Sema::bindReference(ExprPtr& e, const Type* to, const std::string& context)
                                 e->type->name);
         return false;
     }
+    // Reflection data is read-only. A reflect_type& or reflect_member& can't change it, and runtime functions
+    // such as printString only read; any other reference could.
+    if (isReflectionPart(*e) && !(to->isStruct() && to->structDecl->builtin) && !bindingForRuntime_) {
+        diag_.error(e->loc, context + " would refer to reflection data, which is read-only; copy it first, as in "
+                                      "string name = t.name;");
+        return false;
+    }
     return true;
 }
 
@@ -1024,8 +1170,10 @@ void Sema::checkArgs(std::vector<ExprPtr>& args, FuncDecl& fn, SourceLoc loc) {
         if (fn.params[i].type.isRef && fn.params[i].type.type->isString() && args[i]->type &&
             args[i]->type->isString() && !isLValue(*args[i]))
             continue;
+        bindingForRuntime_ = fn.isRuntime;
         if (fn.params[i].type.isRef) bindReference(args[i], fn.params[i].type.type, what);
         else coerce(args[i], fn.params[i].type.type, what);
+        bindingForRuntime_ = false;
     }
 }
 
@@ -1099,10 +1247,17 @@ void Sema::checkExpr(ExprPtr& e) {
         break;
 
     case ExprKind::Member: {
-        if (enumMember(e)) break; // MyEnum.entry, MyEnum.count, MyEnum.max
+        if (typeMember(e)) break; // MyEnum.entry, MyEnum.count, MyEnum.max, MyType.reflect
         auto& m = static_cast<MemberExpr&>(*e);
         checkExpr(m.object);
         if (!m.object->type) break;
+        if (m.member == "reflect") { // x.reflect: the reflect_type of x's type; x is not evaluated
+            const Type* t = m.object->type;
+            seeType(t);
+            e = std::make_unique<ReflectExpr>(m.loc, t, reflectType_);
+            module_->usesReflection = module_->usesStrings = module_->usesArrays = true;
+            break;
+        }
         if (m.object->type->isArray() || m.object->type->isDynArray()) {
             // .size on any array; .capacity on dynamic arrays. Both are i32 and read-only.
             if (m.member == "size") m.arrayProp = 0;
@@ -1338,6 +1493,11 @@ void Sema::checkExpr(ExprPtr& e) {
             for (auto& a : c.args) checkExpr(a);
             break;
         }
+        if ((c.object->type->isArray() || c.object->type->isDynArray()) && isReflectionPart(*c.object)) {
+            for (auto& a : c.args) checkExpr(a);
+            diag_.error(c.loc, "reflection data is read-only; '." + c.method + "()' can't change it");
+            break;
+        }
         if (c.object->type->isArray() || c.object->type->isDynArray()) {
             // Dynamic arrays have built-in methods; their counts and indexes are i32 like .size.
             using AM = MethodCallExpr::ArrayMethod;
@@ -1459,6 +1619,7 @@ void Sema::checkExpr(ExprPtr& e) {
         break;
 
     case ExprKind::EnumValue: break; // made by Sema, already typed
+    case ExprKind::Reflect: break;
 
     case ExprKind::Lambda:
         diag_.error(e->loc, "a lambda can only be stored in a variable of a function type, e.g. "

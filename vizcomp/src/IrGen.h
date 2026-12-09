@@ -2,6 +2,7 @@
 #include "Ast.h"
 #include <sstream>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace viz {
@@ -20,6 +21,8 @@ public:
 
 private:
     void emitStructType(const StructDecl& s);
+    void emitReflection(const Module& m);
+    std::string reflectName(const Type* t) const;
     void emitGlobal(const GlobalVarDecl& g);
     void emitFunction(const FuncDecl& fn);
     void emitDeclaration(const FuncDecl& fn);
@@ -53,6 +56,7 @@ private:
     std::ostringstream allocas_; // hoisted into the entry block
     std::ostringstream body_;
     int tmpCounter_ = 0;
+    std::unordered_map<const Type*, size_t> reflectIds_; // type -> its reflection id
     int labelCounter_ = 0;
     std::string curBlock_; // label of the basic block being emitted (for phi)
     std::string newLabel(const char* prefix);

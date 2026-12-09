@@ -1,0 +1,84 @@
+// Reflection: x.reflect gives the read-only reflect_type of x's type. Must print exactly reflect.expected.
+
+enum Colour { red, green, blue };
+function void Callback(i32);
+
+struct Vec2 { f32 x; f32 y; };
+
+struct Particle
+{
+    Vec2 pos;
+    u8 flags;
+    f64 mass;
+    Colour colour;
+    array<i32,4> history;
+};
+
+void showType(reflect_type &t)
+{
+    printString(t.name); printString(" size "); printI32(t.size);
+    if (t.type == ReflectionType.struct) { printString(" struct"); }
+    elif (t.type == ReflectionType.array) { printString(" array of "); printI32(t.count); printString(" "); printString(t.itemType.name); }
+    elif (t.type == ReflectionType.dynarray) { printString(" dynamic array of "); printString(t.itemType.name); }
+    elif (t.type == ReflectionType.enum) { printString(" enum"); };
+    printNewline();
+};
+
+void showMembers(reflect_type &t)
+{
+    iterate<i, m&> t.members
+    {
+        printString("  "); printString(m.name); printString(": "); printString(m.type.name);
+        printString(" at "); printI32(m.offset); printNewline();
+    };
+};
+
+void demo()
+{
+    Particle p;
+    reflect_type &t := p.reflect;
+    showType(t);                                  // Particle size 48 struct
+    showMembers(t);
+    printI32(t.members.size); printNewline();     // 5
+
+    // every type has its own id; the same type always gives the same one
+    i32 a = 1;
+    i32 b = 2;
+    u32 c = 3;
+    printBool(a.reflect.id == b.reflect.id); printBool(a.reflect.id != c.reflect.id); printNewline();   // truetrue
+    printBool(p.pos.reflect.id == Vec2.reflect.id); printNewline();                                     // true
+    printBool(t.id == Particle.reflect.id); printBool(t.id != Vec2.reflect.id); printNewline();         // truetrue
+
+    showType(p.history.reflect);                  // array<i32,4> size 16 array of 4 i32
+    array<Vec2> points = { };
+    showType(points.reflect);                     // array<Vec2> size 16 dynamic array of Vec2
+    showType(points.reflect.itemType);            // Vec2 size 8 struct
+    Colour col = Colour.blue;
+    showType(col.reflect);                        // Colour size 4 enum
+    showType(Colour.reflect);                     // Colour size 4 enum
+    string s = "hi";
+    showType(s.reflect);                          // string size 16
+    showType(Callback.reflect);                   // Callback size 32
+    bool flag = true;
+    showType(flag.reflect);                       // bool size 1
+    // non-containers have itemType void
+    printString(a.reflect.itemType.name); printNewline();   // void
+
+    // the expression isn't evaluated: this doesn't run off the end of the array
+    showType(points[100].reflect);                // Vec2 size 8 struct
+
+    // names can be copied into strings of your own
+    string copy = t.name + "!";
+    printString(copy); printNewline();            // Particle!
+
+    // reflection of the reflection types
+    showType(t.reflect);                          // reflect_type size 56 struct
+    showMembers(reflect_member.reflect);
+};
+
+i32 main()
+{
+    demo();
+    printI32(heapAllocations()); printNewline();   // 0
+    return 0;
+};

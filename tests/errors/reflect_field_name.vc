@@ -1,0 +1,2 @@
+// expect: a field can't be called 'reflect': x.reflect is built in
+struct S { i32 reflect; };

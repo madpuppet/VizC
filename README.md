@@ -263,6 +263,40 @@ i32 useIt()
   * Enums can be compared with `== != < > <= >=` against the same enum, but not used in arithmetic.
     They work as variables, parameters, return values, struct fields (with defaults), globals and
     array elements. One that isn't initialised starts at 0, even if no entry is 0.
+* **Reflection:** `x.reflect` gives the `reflect_type` of x's type, and so does `MyStruct.reflect` (for
+  any struct, enum or function type name). The expression isn't evaluated, so `arr[100].reflect` is fine.
+  Every type the compiler knows has a unique `i32` id, and the compiler builds the data as constants:
+  ```
+  enum ReflectionType { i8, i16, i32, f32, f64, struct, enum, string, array, function,
+                        u8, u16, u32, i64, u64, bool, dynarray, void };
+
+  struct reflect_member { string name; reflect_type &type; i32 offset; };   // offset in bytes
+
+  struct reflect_type
+  {
+      i32 id;
+      string name;                   // "Particle", "u8", "array<i32,4>", ...
+      ReflectionType type;
+      i32 size;                      // bytes
+      i32 count;                     // static arrays: the element count; otherwise 0
+      reflect_type &itemType;        // arrays: the element type; otherwise the void type
+      array<reflect_member> members; // structs: their fields, in order
+  };
+
+  Particle p;
+  reflect_type &t := p.reflect;
+  iterate<i, m&> t.members { printString(m.name); printString(": "); printString(m.type.name); printNewline(); };
+  if (t.type == ReflectionType.struct) { ... };
+  ```
+  * Reflection data is read-only: it can't be assigned to or changed with array methods, and
+    `reflect_type` / `reflect_member` are only used by reference (`reflect_type &t`, `iterate<i, m&>`).
+    Built-in functions such as `printString` can read its strings; to pass one to your own `string&`
+    parameter, copy it first (`string name = t.name;`).
+  * Ids: void and the built-in types first, then the reflection types, then structs, enums and function
+    types in declaration order, then array types. The table is only built into programs that use
+    reflection, so other programs stay the same size.
+  * `ReflectionType.struct`: keywords can be used as member names after `.`. Fields and enum entries
+    can't be called `reflect`.
 * **While loops:** `while (condition) { ... };` tests the condition before every pass, so the body may run
   zero times. Like `if`, the condition must be a `bool` (`while (n != 0)`, not `while (n)`), and the loop
   ends with `};`. `return` works inside the body.
