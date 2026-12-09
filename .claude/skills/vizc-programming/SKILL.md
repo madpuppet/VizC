@@ -191,7 +191,7 @@ if (file_open("out.txt", file_open_mode.Create, h) == file_error_code.Success)  
 bool exists;
 i64 size;
 dir_entry_type type;                          // File or Folder
-file_info("out.txt", exists, size, type);     // file_exists(path, exists, size) leaves out the type
+file_exists("out.txt", exists, size, type);   // exists false if nothing's there; a folder has size 0
 if (file_open("out.txt", file_open_mode.Read, h) == file_error_code.Success)
 {
     array<u8> got;

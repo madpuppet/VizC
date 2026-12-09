@@ -113,8 +113,7 @@ file_error_code file_read(i64 handle, i64 length, array<u8> &memory, i64 &bytesR
 file_error_code file_write(i64 handle, array<u8> &memory);
 file_error_code file_close(i64 handle);
 file_error_code file_erase(string &path);
-file_error_code file_exists(string &path, bool &exists, i64 &size);
-file_error_code file_info(string &path, bool &exists, i64 &size, dir_entry_type &type);
+file_error_code file_exists(string &path, bool &exists, i64 &size, dir_entry_type &type);
 
 file_error_code dir_open(string &path, i64 &handle);
 file_error_code dir_getnext(i64 handle, string &name, dir_entry_type &type);
@@ -154,8 +153,8 @@ dir_close(dir);
   resized to the bytes read, which is fewer at the end of the file and 0 after it.
 * `file_write` writes all of `memory` at the current position. `file_seek` moves that position `offset` bytes
   from the start, the current position or the end (the offset can be negative).
-* `file_exists` and `file_info` give `Success` with `exists` false when nothing is at the path. A folder has
-  size 0. `file_info` also says whether it's a `File` or a `Folder`.
+* `file_exists` gives `Success` with `exists` false when nothing is at the path. Otherwise `type` says
+  whether it's a `File` or a `Folder`, and a folder has size 0.
 * `dir_getnext` gives the next entry's name (not its full path) and type, in the order the system gives
   them, skipping `.` and `..`. After the last entry it returns `Failure` and an empty name, so a loop can run
   until it doesn't return `Success`. A directory handle is a heap block until `dir_close` frees it.

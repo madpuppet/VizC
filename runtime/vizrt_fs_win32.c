@@ -186,9 +186,9 @@ i32 file_erase(const vizc_str* path) {
     return result;
 }
 
-/* file_info: whether something is at path, its size (0 for a folder) and whether it's a file or a folder.
-   Nothing there is Success with exists false; only a path that can't be a path is UnknownPath. */
-i32 file_info(const vizc_str* path, _Bool* exists, i64* size, i32* type) {
+/* Whether something is at path, its size (0 for a folder) and whether it's a file or a folder. Nothing
+   there is Success with exists false; only a path that can't be a path is UnknownPath. */
+i32 file_exists(const vizc_str* path, _Bool* exists, i64* size, i32* type) {
     *exists = 0;
     *size = 0;
     *type = FS_ENTRY_FILE;
@@ -206,12 +206,6 @@ i32 file_info(const vizc_str* path, _Bool* exists, i64* size, i32* type) {
     }
     rt_free(wide);
     return result;
-}
-
-/* file_exists: file_info without the type. */
-i32 file_exists(const vizc_str* path, _Bool* exists, i64* size) {
-    i32 type;
-    return file_info(path, exists, size, &type);
 }
 
 /* ------------------------------------------------------------- directories */

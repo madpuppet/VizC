@@ -21,7 +21,7 @@ void run()
     bool exists;
     i64 size;
     dir_entry_type type;
-    check(file_info(path, exists, size, type), "info");
+    check(file_exists(path, exists, size, type), "exists");
     print("exists {} size {} type {}\n", exists, size, type);
 
     check(file_open(path, file_open_mode.Read, h), "open");
@@ -62,7 +62,7 @@ void run()
 
     check(file_erase(path), "erase");
     bool still;
-    check(file_exists(path, still, size), "exists");
+    check(file_exists(path, still, size, type), "exists after erase");
     print("after erase: exists {} size {}\n", still, size);
     print("open missing: {}\n", file_open("no_such_folder/x.txt", file_open_mode.Read, h));
     print("erase missing: {}\n", file_erase(path));
@@ -70,7 +70,7 @@ void run()
     print("empty path: {}\n", file_open("", file_open_mode.Read, h));
     print("bad handle: {}\n", file_close(0));
     i64 n;
-    check(file_info(".", exists, n, type), "info .");
+    check(file_exists(".", exists, n, type), "exists .");
     print(". is a {}\n", type);
 };
 

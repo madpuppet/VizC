@@ -777,8 +777,6 @@ void Sema::collect(Module& m) {
         {"file_close", fileError, {{Type::i64(), "handle"}}},
         {"file_erase", fileError, {{Type::string(), "path", true}}},
         {"file_exists", fileError,
-         {{Type::string(), "path", true}, {Type::boolean(), "exists", true}, {Type::i64(), "size", true}}},
-        {"file_info", fileError,
          {{Type::string(), "path", true}, {Type::boolean(), "exists", true}, {Type::i64(), "size", true},
           {entryType, "type", true}}},
         {"dir_open", fileError, {{Type::string(), "path", true}, {Type::i64(), "handle", true}}},
