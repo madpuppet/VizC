@@ -406,8 +406,13 @@ i32 useIt()
   `S_m(S* this, args)`, and struct layout matches the
   equivalent C struct.
 
-Not there yet: loops, pointers, struct and array parameters by value and
-return values, real destroy functions for captured values, and the reflection and visualisation features themselves.
+Not there yet: pointers, `break`/`continue`, struct, string and array parameters by value and return values,
+real destroy functions for captured values, and the visualisation features.
+
+## Writing VIZC with Claude
+
+`docs/skill/SKILL.md` is a Claude skill that summarises the language, its rules and how to build and test
+programs, with a complete example in `docs/skill/example.vc`.
 
 ## Tests
 

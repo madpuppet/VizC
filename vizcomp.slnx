@@ -31,6 +31,7 @@
     <File Path="tests/run/empty_refs.vc" />
     <File Path="tests/run/ref_check.vc" />
     <File Path="tests/run/format.vc" />
+    <File Path="tests/run/skill_example.vc" />
     <File Path="tests/run_tests.ps1" />
   </Folder>
   <Folder Name="/runtime/">

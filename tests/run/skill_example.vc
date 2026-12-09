@@ -1,0 +1,62 @@
+// The example program from docs/skill/SKILL.md (kept compiling). Must print exactly skill_example.expected.
+enum Shape { circle, square, triangle };
+
+struct Item
+{
+    Shape shape;
+    f64 size = 1.0;
+    i32 count;
+
+    f64 area()
+    {
+        if (shape == Shape.circle) { return 3.14159 * size * size; }
+        elif (shape == Shape.square) { return size * size; }
+        else { return size * size * 0.5; };
+    };
+};
+
+function void ItemVisitor(Item &, i32);
+
+// Structs, strings and dynamic arrays are passed by reference.
+f64 totalArea(array<Item> &items)
+{
+    f64 total = 0.0;
+    iterate<i, it&> items { total += it.area() * cast<f64>(it.count); };
+    return total;
+};
+
+i32 main()
+{
+    array<Item> items;
+    countup<i> 0..5
+    {
+        Item it;
+        it.shape = cast<Shape>(i % Shape.count);
+        it.size = cast<f64>(i + 1);
+        it.count = i * 2;
+        items.append(it);
+    };
+
+    i32 shown = 0;
+    ItemVisitor show = [shown] (Item &it, i32 index)
+    {
+        shown += 1;   // a capture is the lambda's own copy
+        print("{:>2}: {:<8} size {:4.1f} area {:7.2f}\n", index, it.shape, it.size, it.area());
+    };
+    iterate items show;
+
+    string summary = string.format("{} items, total area {:.1f}", items.size, totalArea(items));
+    print("{}\n", summary);
+
+    Item &biggest;                       // an empty reference
+    countdown<i> items.size - 1..0
+    {
+        if (!biggest.valid) { biggest := items[i]; }
+        elif (items[i].area() > biggest.area()) { biggest := items[i]; };
+    };
+    if (biggest.valid) { print("biggest: {} ({})\n", biggest.shape, biggest.reflect.name); };
+
+    i32 n = 0;
+    while (n < 3) { n += 1; };
+    return n - 3;                        // exit code 0
+};

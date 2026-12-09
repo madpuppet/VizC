@@ -1,0 +1,8 @@
+ 0: circle   size  1.0 area    3.14
+ 1: square   size  2.0 area    4.00
+ 2: triangle size  3.0 area    4.50
+ 3: circle   size  4.0 area   50.27
+ 4: square   size  5.0 area   25.00
+ 5: triangle size  6.0 area   18.00
+6 items, total area 707.6
+biggest: circle (Item)

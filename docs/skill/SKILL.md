@@ -1,0 +1,180 @@
+---
+name: vizc-programming
+description: Write, fix and build VIZC (.vc) programs for the vizcomp compiler. Use whenever code in the VIZC language is written, read or debugged.
+---
+
+# Programming in VIZC
+
+VIZC is a small C-style language. `vizcomp` compiles `.vc` files to LLVM IR and links a Windows exe
+with no C runtime (only `kernel32.dll`). The repo is `madpuppet/VizC`. `README.md` is the full reference,
+and `tests/run/*.vc` are working examples. Check them when this skill doesn't cover something.
+
+## Rules that catch people out
+
+1. **Every statement and declaration ends with `;`.** That includes `};` after a struct, a function, a
+   method, an enum, and after the block of `if`, `while`, `iterate`, `countup` and `countdown`.
+   Plain `{ ... }` blocks inside a body don't need one.
+2. **There are no implicit conversions.** Write `cast<T>(v)` for every conversion, even `u8 → i32` or
+   `f32 → f64`. Both sides of an operator, and every assignment, argument and return value, must have
+   exactly the target type. A literal is the only exception: it adapts if it fits (`u8 b = 10; x += 1;`).
+   The C-style cast `(u8)x` is an error.
+3. **Conditions must be `bool`.** Write `if (n != 0)`, not `if (n)`. `&&`, `||` and `!` only take bools.
+4. **Bind references with `:=`.** `=` copies a value through a reference. `T &r;` starts empty;
+   test it with `r.valid`.
+5. **Pass and keep structs, strings, arrays and function values by reference.**
+   - They can't be by-value parameters or return values (`void f(Item &it)`, `void g(string &s)`).
+   - Strings, dynamic arrays and function values also can't be globals, struct fields or lambda captures.
+   - Functions return numbers, bools and enums only.
+6. **The language is missing several C features.** There are no pointers, `for`, `break`, `continue`
+   or `switch`. Use `countup`/`countdown`/`while`/`iterate`, plus a flag or an early `return`.
+7. **Declaration order doesn't matter, and there are no headers.** Every `.vc` file stands alone.
+
+## Types
+
+| Type | Notes |
+| --- | --- |
+| `i8 u8 i16 u16 i32 u32 i64 u64` | Wrap in their own width; `/ %` are signed or unsigned to match |
+| `f32 f64` | IEEE floats; float to integer truncates |
+| `bool` | `true`/`false`, 1 byte; `cast<i32>(b)`, `cast<bool>(n)` |
+| `string` | Owns a heap buffer; `+` joins, `+=` appends, copies duplicate, freed at scope exit |
+| `array<T,N>` | Static array: N packed elements; `{ ... }` must have exactly N values |
+| `array<T>` | Dynamic array: `.size`, `.capacity`, and methods (see below) |
+| `enum E { a, b = 5, c };` | 4-byte values written `E.a`; `E.count`, `E.max`; only comparisons |
+| `struct S { ... };` | Fields with constant defaults, and methods |
+| `function R Name(params);` | A function type; values are lambdas |
+
+On its own, an integer literal is `i32`, or `i64`/`u64` if it's too big for `i32`. A float literal is `f64`.
+Hex literals look like `0xFF`. String escapes are `\n \t \r \0 \\ \" \'` and `\xHH`.
+
+## Syntax by example
+
+```c
+extern i32 MulDiv(i32 a, i32 b, i32 c);      // any kernel32 function; -luser32 etc. for others
+i32 gCount = 3;                               // globals need constant initialisers
+
+struct Counter
+{
+    i32 count = 5;
+    void bump(i32 by) { count += by; };       // bare field names mean this.field
+    i32 get() { return count; };
+};
+
+enum Colour { red, green, blue = green * 4 }; // entries can use earlier entries
+
+function i32 Callback(i32);                   // a function type
+
+i32 main()
+{
+    Counter c;                                // structs start at their field defaults
+    c.bump(2);
+    Counter &r := c;                          // reference: := binds, = copies through it
+    i32 &maybe;                               // empty reference
+    if (!maybe.valid) { maybe := c.count; };
+
+    i32 base = 10;
+    Callback add = [base] (i32 x) { return x + base; };   // captures are copies
+    i32 v = add(5);                           // 15
+
+    f64 ratio = cast<f64>(v) / 4.0;           // explicit conversion
+    u8 small = cast<u8>(v);
+
+    string name = "James";
+    string msg = "hello " + name + "\n";
+    print("{} has {} items, ratio {:.2f}, hex {:#06x}\n", name, r.get(), ratio, v);
+    string s = string.format("{:>8}|{:<5}|", name, Colour.blue);   // enums print by name
+
+    array<i32,3> fixed = { 1, 2, 3 };
+    array<i32> list = { 4, 5 };
+    list.append(6);
+    iterate<i, x&> list { x *= 2; };          // index first, then the item (& = by reference)
+    countup<i> 0..fixed.size - 1 { fixed[i] += 1; };   // inclusive end; "step 2" optional
+    countdown<i> 10..0 step -5 { print("{} ", i); };  // 10 5 0
+    while (v > 0) { v -= 4; };
+
+    if (v < 0) { print("neg\n"); } elif (v == 0) { print("zero\n"); } else { print("pos\n"); };
+    return 0;
+};
+```
+
+## Statements
+
+- `if (c) { } elif (c) { } else { };`: `elif` and `else` are optional.
+- `while (c) { };`
+- `countup<i> first..last step n { };` counts up while `i <= last`; `n > 0`, default 1.
+  `countdown<i> first..last step n { };` counts down while `i >= last`; `n < 0`, default -1.
+  - The index takes the bounds' integer type, and the bounds and step are read once.
+  - Neither wraps past the type's min or max.
+- `iterate<index, item> arr { };` gives copies, and `iterate<index, item&> arr { };` gives references.
+  `iterate arr fn;` calls `fn(item, index)`, so note that the order is reversed. The function type must
+  take `(T &item, i32 index)` or `(T item, i32 index)`.
+- `x += v; -= *= /=` work on variables, fields, elements and references.
+
+## Arrays
+
+- `a[i]` takes any integer index, and every index is bounds-checked. A bad one prints an error and exits
+  with code 3.
+- Dynamic array methods take `i32` counts and indexes:
+  - `append(v)` and `insert(i, v)` double the capacity when the array is full, to at least 4.
+  - `setsize(n)` zeroes any new elements.
+  - `setcapacity(n)`, `clear()` (keeps the buffer) and `free()`.
+- Elements can be numbers, bools, enums, structs or static arrays, but not strings or dynamic arrays.
+- `heapAllocations()` returns the number of live heap blocks. Tests end with it, to show that nothing
+  leaked.
+
+## Output and formatting
+
+- `print("fmt", args...)` and `string.format("fmt", args...)` work like C++ `std::format`.
+  - `{}` takes the next argument, and `{0}` picks one by number. `{{ }}` print braces.
+  - A spec is written `{:[[fill]align][sign][#][0][width][.precision][type]}`.
+  - Integers take the types `d x X b B o c`, floats `f e g`, strings `s`, and bools `s` or an integer type.
+  - Enums print their entry name, or the number with `{:d}`.
+  - The format string must be a literal. Mismatched specs or argument counts are compile errors.
+  - `print(str)` with a single string variable prints it as it is.
+- Older helpers: `printI32` (and the other integer types), `printF64`, `printBool`, `printString(string&)`,
+  `printChar`, `printNewline`, and `exitProcess(code)`.
+
+## Reflection
+
+- `x.reflect`, or `MyStruct.reflect` on a type name, gives a read-only `reflect_type &`. The expression
+  isn't evaluated.
+- Its fields are `id`, `name`, `type` (a `ReflectionType` enum, e.g. `ReflectionType.struct`), `size`
+  and `count`. The rest depend on the kind of type:
+  - Arrays: `itemType` (a `reflect_type&`, empty for non-arrays).
+  - Structs: `members`, each with `name`, `type` and `offset`.
+  - Enums: `entries`, each with `name` and `value`.
+  - Function types: `returnType` and `params`, each with `name`, `type` and `isRef`.
+- Use reflection structs only by reference, as in `reflect_type &t := x.reflect;` and `iterate<i, m&> t.members`.
+  - Copy a name before passing it to your own `string&` parameter. `printString` can read it directly.
+  - Fields and enum entries can't be called `reflect` or `valid`.
+
+## Building and running
+
+```
+vizcomp app.vc                    # release build (default): -O2, no checks -> app.exe
+vizcomp app.vc --debug            # debug build: -O0, every reference use checked
+vizcomp a.vc b.vc -o build\app.exe
+vizcomp app.vc -o app.ll          # IR only: a quick compile check that works anywhere
+vizcomp app.vc --list --map       # keep the .ll and write the linker map
+```
+
+- Errors look like `file(line,col): error: ...`.
+- At run time, a bad index, a bad loop step, an empty reference (debug builds only) or a call to an
+  empty function value prints `vizc: ...` and exits with code 3.
+- Tests: `tests\run_tests.ps1`.
+  - A `tests\run\X.vc` must print exactly `X.expected`. Put `// exit: N` on a line for a non-zero exit
+    code, and `// flags: --debug` to pass options.
+  - A `tests\errors\X.vc` starts with `// expect: <message>`.
+- On a non-Windows machine, build vizcomp with `g++ -std=c++20 vizcomp/src/*.cpp -o vizcomp`, then use
+  `-o file.ll` to check that a program compiles.
+
+## Writing a program
+
+1. Put `i32 main() { ...; return 0; };` in one file. Its return value is the exit code.
+2. Declare structs, enums and function types anywhere in the file.
+3. Use `print` with `{}` for output.
+4. Add a `cast<T>()` wherever two types differ.
+5. Add the trailing `;` after every `}` that closes a declaration or statement.
+6. Compile with `--debug` while developing.
+
+A complete program that uses most of the language is in `docs/skill/example.vc`, and it is also tested
+as `tests/run/skill_example.vc`.
