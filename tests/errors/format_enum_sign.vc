@@ -1,0 +1,3 @@
+// expect: format string: '{:+}' (argument 1, E): an enum shown by name can't have a sign, '#' or '0'
+enum E { a };
+void f() { print("{:+}", E.a); };

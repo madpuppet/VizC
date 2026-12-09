@@ -539,9 +539,16 @@ bool Sema::checkFormat(ExprPtr& e) {
         } else if (at->isString()) {
             if (!allowed("s")) { fail(where + ": type '" + std::string(1, s.type) + "' needs s"); break; }
             if (s.sign || s.alt || s.zero) { fail(where + ": strings can't have a sign, '#' or '0'"); break; }
+        } else if (at->isEnum()) {
+            // {} prints the entry's name, found in the reflection data; an integer type prints its value.
+            if (!allowed("sdxXbBo")) { fail(where + ": type '" + std::string(1, s.type) + "' needs s, d, x, X, b, B or o"); break; }
+            bool asText = s.type == 0 || s.type == 's';
+            if (asText && (s.sign || s.alt || s.zero)) { fail(where + ": an enum shown by name can't have a sign, '#' or '0'"); break; }
+            if (!asText && s.precision >= 0) { fail(where + ": integers have no precision"); break; }
+            seeType(at);
+            module_->usesReflection = module_->usesArrays = true;
         } else {
-            std::string hint = at->isEnum() ? "; use cast<i32>(value)" : "";
-            fail(where + ": values of type " + at->name + " can't be formatted" + hint);
+            fail(where + ": values of type " + at->name + " can't be formatted");
             break;
         }
         used[p.arg] = true;

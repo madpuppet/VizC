@@ -1,3 +1,0 @@
-// expect: values of type E can't be formatted; use cast<i32>(value)
-enum E { a };
-void f() { print("{}", E.a); };

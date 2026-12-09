@@ -1,5 +1,13 @@
 // print(fmt, args...) and string.format(fmt, args...), like C++'s std::format. Must print exactly format.expected.
 
+enum MyEnum
+{
+    entry1,
+    entry2,
+    entry3 = entry2
+};
+enum Colour { red = 1, green, blue = 10 };
+
 void demo()
 {
     // your example
@@ -41,6 +49,11 @@ void demo()
     // strings built from expressions, passed to functions and joined
     string joined = string.format("{}-{}", name + "!", value * 2) + "/end";
     print("{}\n", joined);                                    // hello!-254/end
+    // enums print their entry's name (from the reflection data); an integer type prints the value
+    Colour c = Colour.blue;
+    print("{} {} [{:>6}] [{:<6}] {:d} {:#x}\n", Colour.red, c, Colour.green, c, c, c);
+    print("{} {} {}\n", MyEnum.entry1, MyEnum.entry2, MyEnum.entry3);   // entry3 has entry2's value: its name comes first
+    print("{}\n", cast<Colour>(5));                                      // no entry is 5: the number
     print("no arguments\n");
     print(string.format("{:>4}|\n", 1));
 };

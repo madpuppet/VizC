@@ -113,12 +113,13 @@ Each `{}` takes the next argument; `{0}`, `{1}` pick one by number (the two styl
 | `0` | Pad numbers with zeros after the sign and prefix (`{:04x}` gives `007f`) |
 | width | Minimum number of characters |
 | .precision | Floats: digits after the point (`f`, `e`) or significant digits (`g`). Strings: the most characters to show |
-| type | Integers: `d` (default) `x` `X` `b` `B` `o` `c` (a character). Floats: `f` `F` `e` `E` `g` `G`. Strings: `s`. Bools: `s` (default, `true`/`false`) or an integer type (`1`/`0`) |
+| type | Integers: `d` (default) `x` `X` `b` `B` `o` `c` (a character). Floats: `f` `F` `e` `E` `g` `G`. Strings: `s`. Bools: `s` (default, `true`/`false`) or an integer type (`1`/`0`). Enums: `s` (default, the entry's name) or an integer type (the value) |
 
 * The format string must be a string literal, so vizcomp checks every `{}` against its argument when it
   compiles: a missing argument, a spec that doesn't fit the type, or a value that can't be formatted is
-  an error, and an argument nothing uses is a warning. Numbers, bools and strings can be formatted;
-  enums need `cast<i32>(value)` first.
+  an error, and an argument nothing uses is a warning. Numbers, bools, strings and enums can be formatted.
+* An enum prints the name of its entry, looked up in the reflection data (`Colour.blue` prints `blue`).
+  When entries share a value, the first one's name is used; a value no entry has prints as a number.
 * `{}` on a float prints like `printF64`: up to 6 decimals (`3.141593`, `100.0`, `1.5e+20`), not C++'s
   shortest round-trip form. Fixed notation rounds halves up (`{:.0f}` of 2.5 is `3`), and digits past the
   17th are written as zeros.

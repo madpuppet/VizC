@@ -16,6 +16,9 @@ true  false 1
 {literal} {5}
 b a b
 hello!-254/end
+red blue [ green] [blue  ] 10 0xa
+entry1 entry2 entry2
+5
 no arguments
    1|
 0

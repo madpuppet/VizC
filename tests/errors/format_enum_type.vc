@@ -1,0 +1,3 @@
+// expect: format string: '{:f}' (argument 1, E): type 'f' needs s, d, x, X, b, B or o
+enum E { a };
+void f() { print("{:f}", E.a); };

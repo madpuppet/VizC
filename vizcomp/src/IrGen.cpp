@@ -124,6 +124,7 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
                 "declare void @vizc_fmt_float(ptr, double, ptr)\n"
                 "declare void @vizc_fmt_str(ptr, ptr, ptr)\n"
                 "declare void @vizc_fmt_bool(ptr, i32, ptr)\n"
+                "declare void @vizc_fmt_enum(ptr, i32, ptr, ptr)\n"
                 "declare void @vizc_fmt_print(ptr)\n\n";
     }
 
@@ -1250,7 +1251,8 @@ void IrGen::emitFormatInto(const FormatExpr& f, const std::string& dst) {
             std::string w = tmp();
             body_ << "  " << w << " = zext i1 " << v << " to i32\n";
             vals.push_back(w);
-        } else vals.push_back(t->bits < 64 ? emitCast(v, t, t->isSigned ? Type::i64() : Type::u64()) : v);
+        } else if (t->isEnum()) vals.push_back(v); // an i32, passed with its reflect_type
+        else vals.push_back(t->bits < 64 ? emitCast(v, t, t->isSigned ? Type::i64() : Type::u64()) : v);
     }
     body_ << "  store %vizc.str zeroinitializer, ptr " << dst << ", align 8\n";
     for (auto& p : f.pieces) {
@@ -1266,6 +1268,9 @@ void IrGen::emitFormatInto(const FormatExpr& f, const std::string& dst) {
         if (t->isString()) body_ << "  call void @vizc_fmt_str(ptr " << dst << ", ptr " << v << ", ptr " << spec << ")\n";
         else if (t->isFloat()) body_ << "  call void @vizc_fmt_float(ptr " << dst << ", double " << v << ", ptr " << spec << ")\n";
         else if (t->isBool()) body_ << "  call void @vizc_fmt_bool(ptr " << dst << ", i32 " << v << ", ptr " << spec << ")\n";
+        else if (t->isEnum())
+            body_ << "  call void @vizc_fmt_enum(ptr " << dst << ", i32 " << v << ", ptr " << reflectName(t) << ", ptr "
+                  << spec << ")\n";
         else
             body_ << "  call void @vizc_fmt_int(ptr " << dst << ", i64 " << v << ", i32 " << (t->isSigned ? 1 : 0)
                   << ", ptr " << spec << ")\n";
