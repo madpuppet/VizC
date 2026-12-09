@@ -41,6 +41,7 @@ private:
     std::string emitHashMethod(const MethodCallExpr& c);
     void htLayout(const Type* t, unsigned& slotSize, unsigned& itemOffset) const;
     std::string emitStringHash(const MemberExpr& m);
+    std::string stringBytes(const std::string& p);
     bool addressable(const Expr& e) const; // an lvalue emitAddr can point at (a variable, field, element, find())
 
     // Values that own heap memory (needsDrop): copying clones it, discarding drops it.

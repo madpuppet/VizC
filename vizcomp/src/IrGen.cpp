@@ -734,6 +734,14 @@ std::string IrGen::emitAddr(const Expr& e) {
             idx = w;
         }
         std::string p = tmp();
+        if (at->isString()) { // byte idx of the buffer, checked against the bytes (size without the terminator)
+            std::string n = stringBytes(base), dataPtr = tmp(), data = tmp();
+            boundsCheck(idx, n);
+            body_ << "  " << dataPtr << " = getelementptr inbounds %vizc.str, ptr " << base << ", i32 0, i32 1\n";
+            body_ << "  " << data << " = load ptr, ptr " << dataPtr << ", align 8\n";
+            body_ << "  " << p << " = getelementptr inbounds i8, ptr " << data << ", i64 " << idx << "\n";
+            return p;
+        }
         if (at->isArray()) {
             if (!ix.constIndex) boundsCheck(idx, std::to_string(at->count));
             body_ << "  " << p << " = getelementptr inbounds " << at->llvmName << ", ptr " << base << ", i64 0, i64 " << idx
@@ -878,6 +886,22 @@ std::string IrGen::emitExpr(const Expr& e) {
     case ExprKind::Reflect:
     case ExprKind::PtrDeref:
     case ExprKind::Member: {
+        if (e.kind == ExprKind::Member && static_cast<const MemberExpr&>(e).stringSize) {
+            auto& m = static_cast<const MemberExpr&>(e);
+            std::string p, t;
+            if (m.object->kind == ExprKind::StringLit) return std::to_string(static_cast<const StringLitExpr&>(*m.object).value.size());
+            if (addressable(*m.object)) p = emitAddr(*m.object);
+            else {
+                t = tempString();
+                emitStringInto(*m.object, t);
+                p = t;
+            }
+            std::string v = stringBytes(p);
+            if (!t.empty()) body_ << "  call void @vizc_str_release(ptr " << t << ")\n";
+            std::string r = tmp();
+            body_ << "  " << r << " = trunc i64 " << v << " to i32\n";
+            return r;
+        }
         if (e.kind == ExprKind::Member && static_cast<const MemberExpr&>(e).stringHash)
             return emitStringHash(static_cast<const MemberExpr&>(e));
         if (e.kind == ExprKind::Member && static_cast<const MemberExpr&>(e).arrayProp >= 0) {
@@ -1338,7 +1362,7 @@ bool IrGen::addressable(const Expr& e) const {
     case ExprKind::Reflect: return true;
     case ExprKind::Member: {
         auto& m = static_cast<const MemberExpr&>(e);
-        return m.arrayProp < 0 && !m.stringHash;
+        return m.arrayProp < 0 && !m.stringHash && !m.stringSize;
     }
     case ExprKind::MethodCall:
         return static_cast<const MethodCallExpr&>(e).hashMethod == MethodCallExpr::HashMethod::Find;
@@ -1589,6 +1613,16 @@ std::string IrGen::emitHashMethod(const MethodCallExpr& c) {
     }
     default: return "";
     }
+}
+
+// The number of bytes in the string at p (an i64): its stored size less the terminator, or 0 when empty.
+std::string IrGen::stringBytes(const std::string& p) {
+    std::string size = tmp(), empty = tmp(), less = tmp(), n = tmp();
+    body_ << "  " << size << " = load i64, ptr " << p << ", align 8\n";
+    body_ << "  " << empty << " = icmp eq i64 " << size << ", 0\n";
+    body_ << "  " << less << " = sub i64 " << size << ", 1\n";
+    body_ << "  " << n << " = select i1 " << empty << ", i64 0, i64 " << less << "\n";
+    return n;
 }
 
 // s.hash: 64-bit FNV-1a of the string's bytes. A literal is hashed where it is; a temporary is built,

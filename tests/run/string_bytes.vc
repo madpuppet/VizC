@@ -1,0 +1,13 @@
+// s.size is a string's length in bytes, and s[i] reads byte i as a u8 (checked: a bad index exits with code 3).
+// exit: 3
+i32 main()
+{
+    string s = "Hello";
+    string empty;
+    print("{} {} {} {}\n", s.size, empty.size, "abc".size, (s + "!!").size);
+    u8 sum = 0;
+    countup<i> 0..s.size - 1 { print("{:c}", s[i]); sum += s[i] & 1; };
+    print(" {}\n", sum);
+    print("{}\n", s[5]);
+    return 0;
+};

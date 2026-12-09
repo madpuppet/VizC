@@ -1273,12 +1273,15 @@ bool Sema::isLValue(const Expr& e) const {
     case ExprKind::Member: {
         auto& m = static_cast<const MemberExpr&>(e);
         if (m.pointerType) return true; // p.type refers to reflection data
-        return m.arrayProp < 0 && !m.stringHash && isLValue(*m.object); // .size, .capacity and .hash are read-only
+        return m.arrayProp < 0 && !m.stringHash && !m.stringSize && isLValue(*m.object); // .size, .capacity, .hash: read-only
     }
     case ExprKind::PtrDeref: return true; // a pointer bound to a reference
     case ExprKind::MethodCall: // table.find(hash) is a reference to an item (or an empty one)
         return static_cast<const MethodCallExpr&>(e).hashMethod == MethodCallExpr::HashMethod::Find;
-    case ExprKind::Index: return isLValue(*static_cast<const IndexExpr&>(e).object);
+    case ExprKind::Index: { // s[i] reads a string's byte, and can't change it
+        auto& ix = static_cast<const IndexExpr&>(e);
+        return !(ix.object->type && ix.object->type->isString()) && isLValue(*ix.object);
+    }
     default: return false;
     }
 }
@@ -1582,6 +1585,11 @@ void Sema::checkExpr(ExprPtr& e) {
         if (m.object->type->isString() && m.member == "hash") { // s.hash: 64-bit FNV-1a of its bytes
             m.stringHash = true;
             m.type = Type::i64();
+            break;
+        }
+        if (m.object->type->isString() && m.member == "size") { // s.size: its bytes, without the terminator
+            m.stringSize = true;
+            m.type = Type::i32();
             break;
         }
         if (m.object->type->isHashTable()) { // .size and .capacity, like a dynamic array's
@@ -1983,6 +1991,19 @@ void Sema::checkExpr(ExprPtr& e) {
         checkExpr(ix.index);
         if (!ix.object->type || !ix.index->type) break;
         const Type* at = ix.object->type;
+        if (at->isString()) { // s[i]: byte i as a u8, read-only, checked against s.size
+            if (!ix.index->type->isInteger()) {
+                diag_.error(ix.index->loc, "a string index must be an integer, not " + ix.index->type->name);
+                break;
+            }
+            if (!isLValue(*ix.object)) {
+                diag_.error(ix.loc, "'[...]' needs a string variable, field or element; store this string in a variable first");
+                break;
+            }
+            ix.type = Type::u8();
+            module_->usesArrays = true; // for the bounds check
+            break;
+        }
         if (!at->isArray() && !at->isDynArray()) {
             diag_.error(ix.loc, "'[...]' needs an array, not " + at->name);
             break;

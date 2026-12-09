@@ -1,0 +1,75 @@
+// Lists the current folder and prints every .vc file in it.
+// Build:  vizcomp examples\print_vc_files.vc -o print_vc_files.exe   then run it in any folder.
+
+// True if name ends in ".vc" (in any case, as Windows ignores case).
+bool isVcFile(string &name)
+{
+    i32 n = name.size;
+    if (n < 4) { return false; };                  // the shortest is "x.vc"
+    return name[n - 3] == 46                         // '.'
+        && (name[n - 2] | 32) == 118                 // 'v' or 'V'
+        && (name[n - 1] | 32) == 99;                 // 'c' or 'C'
+};
+
+// Prints a file's bytes as text, a line at a time. Returns false if it can't be read.
+bool printFile(string &path)
+{
+    i64 handle;
+    file_error_code err = file_open(path, file_open_mode.Read, handle);
+    if (err != file_error_code.Success) {
+        print("  can't open {}: {}\n", path, err);
+        return false;
+    };
+    i64 size;
+    file_size(handle, size);
+    array<u8> bytes;
+    i64 got;
+    err = file_read(handle, size, bytes, got);
+    file_close(handle);
+    if (err != file_error_code.Success) {
+        print("  can't read {}: {}\n", path, err);
+        return false;
+    };
+
+    string line;
+    iterate<i, b> bytes
+    {
+        if (b != 13) { line += string.format("{:c}", b); };   // drop the \r of Windows line ends
+        if (b == 10) {
+            print(line);
+            line = "";
+        };
+    };
+    if (line.size > 0) { print("{}\n", line); };     // a last line with no line end
+    return true;
+};
+
+i32 main()
+{
+    i64 dir;
+    file_error_code err = dir_open(".", dir);
+    if (err != file_error_code.Success) {
+        print("can't list the current folder: {}\n", err);
+        return 1;
+    };
+
+    string name;
+    dir_entry_type type;
+    i32 found = 0;
+    while (dir_getnext(dir, name, type) == file_error_code.Success)
+    {
+        if (type == dir_entry_type.File && isVcFile(name)) {
+            bool exists;
+            i64 size;
+            file_exists(name, exists, size, type);
+            print("===== {} ({} bytes) =====\n", name, size);
+            printFile(name);
+            print("\n");
+            found += 1;
+        };
+    };
+    dir_close(dir);
+
+    print("{} .vc file(s) found\n", found);
+    return 0;
+};

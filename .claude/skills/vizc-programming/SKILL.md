@@ -41,7 +41,7 @@ and `tests/run/*.vc` are working examples. Check them when this skill doesn't co
 | `i8 u8 i16 u16 i32 u32 i64 u64` | Wrap in their own width; `/ %` are signed or unsigned to match |
 | `f32 f64` | IEEE floats; float to integer truncates |
 | `bool` | `true`/`false`, 1 byte; `cast<i32>(b)`, `cast<bool>(n)` |
-| `string` | Owns a heap buffer; `+` joins, `+=` appends, copies duplicate, freed at scope exit |
+| `string` | Owns a heap buffer; `+` joins, `+=` appends, copies duplicate, freed at scope exit; `s.size` (bytes, i32), `s[i]` reads a byte (u8) |
 | `array<T,N>` | Static array: N packed elements; `{ ... }` must have exactly N values |
 | `array<T>` | Dynamic array: `.size`, `.capacity`, and methods (see below) |
 | `hashtable<T>`, `hashtable<T&>` | Items (or references) keyed by an `i64` hash; see below |
@@ -212,7 +212,9 @@ file_erase("out.txt");
 
 - Paths are UTF-8 strings, and literals work. Handles are `i64`, and 0 means the open failed.
 - A result can be ignored, as in `file_close(h);`.
-- There's no string comparison. Compare names with `name.hash == "x.txt".hash`.
+- There's no string comparison and there are no character literals. Compare whole names with
+  `name.hash == "x.txt".hash`, and check bytes with `s[i]` and their codes (`name[n - 3] == 46` for `.`).
+  `examples/print_vc_files.vc` is a complete program that lists a folder and reads files.
 
 ## Output and formatting
 

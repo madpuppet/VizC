@@ -155,6 +155,7 @@ struct MemberExpr : Expr {
     unsigned fieldIndex = 0; // set by Sema
     int arrayProp = -1;      // set by Sema for arrays and hashtables: 0 = .size, 1 = .capacity (read-only)
     bool stringHash = false; // set by Sema: s.hash, the string's 64-bit FNV-1a hash (an i64)
+    bool stringSize = false; // set by Sema: s.size, the number of bytes in the string (an i32)
     bool pointerType = false; // set by Sema: p.type, the reflect_type& of what pointer p points at
     MemberExpr(SourceLoc l, ExprPtr o, std::string m)
         : Expr(ExprKind::Member, l), object(std::move(o)), member(std::move(m)) {}

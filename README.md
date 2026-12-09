@@ -511,6 +511,8 @@ i32 useIt()
   * Every string owns its buffer. `string b = a;` and `b = a;` copy it, and a string's buffer is freed when its
     block ends or its function returns. Temporaries, like the middle of `"a" + s + "b"` or a string built for a
     `string&` argument, are freed straight away.
+  * `s.size` is the number of bytes in the string (an `i32`, not counting the terminator), and `s[i]` reads
+    byte `i` as a `u8`. The index is checked like an array's, and `s[i]` can't be assigned to.
   * `s.hash` is the string's 64-bit FNV-1a hash, as an `i64`: the same text always gives the same hash, and
     `"".hash` is the FNV offset basis (`0xcbf29ce484222325`). It works on literals too (`"Dog".hash`).
   * Strings can be local variables, struct fields, array elements, hashtable items, references
@@ -572,3 +574,4 @@ to compile with the message on its first `// expect:` line.
 | `src/main.cpp` | Command line, and running clang to build the exe |
 | `runtime/vizrt.c` | The VIZC runtime: output, exit, and the helpers LLVM code needs |
 | `runtime/vizrt_fs_win32.c` | The filesystem functions for Windows, included by `vizrt.c` |
+| `examples/` | Example programs, such as `print_vc_files.vc` (prints every .vc file in the current folder) |
