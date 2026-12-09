@@ -54,6 +54,31 @@ const Type* Type::array(const Type* elem, uint64_t count, bool dynamic) {
     return slot.get();
 }
 
+const Type* Type::hashtable(const Type* elem, bool refs) {
+    static std::map<std::pair<const Type*, bool>, std::unique_ptr<Type>> interned;
+    auto& slot = interned[{elem, refs}];
+    if (!slot) {
+        slot = std::make_unique<Type>();
+        slot->kind = TypeKind::HashTable;
+        slot->elem = elem;
+        slot->elemIsRef = refs;
+        slot->name = "hashtable<" + elem->name + (refs ? "&>" : ">");
+        slot->llvmName = "%vizc.arr"; // the same 16-byte header as a dynamic array
+        slot->align = 8;
+    }
+    return slot.get();
+}
+
+bool needsDrop(const Type* t) {
+    if (t->ownsHeap()) return true;
+    if (t->isArray()) return needsDrop(t->elem);
+    if (t->isStruct()) {
+        for (auto& f : t->structDecl->fields)
+            if (!f.type.isRef && f.type.type && needsDrop(f.type.type)) return true;
+    }
+    return false;
+}
+
 const Type* Type::string() {
     static const Type t{TypeKind::String, "string", "%vizc.str", 128, 8, false};
     return &t;
@@ -102,6 +127,7 @@ unsigned typeAlign(const Type* t) {
     case TypeKind::Function: return 8;
     case TypeKind::String: return 8;
     case TypeKind::DynArray: return 8;
+    case TypeKind::HashTable: return 8;
     case TypeKind::Array: return typeAlign(t->elem);
     default: return t->align ? t->align : 1;
     }
@@ -135,6 +161,7 @@ unsigned typeSize(const Type* t) {
     case TypeKind::Function: return 32;
     case TypeKind::String: return 16;
     case TypeKind::DynArray: return 16;
+    case TypeKind::HashTable: return 16;
     case TypeKind::Array: return static_cast<unsigned>(t->count * typeSize(t->elem));
     case TypeKind::Bool: return 1;
     default: return t->bits / 8;

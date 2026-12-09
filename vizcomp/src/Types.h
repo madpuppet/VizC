@@ -8,7 +8,7 @@ struct StructDecl;
 struct FuncTypeDecl;
 struct EnumDecl;
 
-enum class TypeKind { Void, I8, U8, I16, U16, I32, U32, I64, U64, F32, F64, Bool, String, Array, DynArray, Struct, Function, Enum };
+enum class TypeKind { Void, I8, U8, I16, U16, I32, U32, I64, U64, F32, F64, Bool, String, Array, DynArray, Struct, Function, Enum, HashTable };
 
 // Built-in types are singletons; struct and function types are owned by their declarations,
 // so types compare by pointer.
@@ -24,6 +24,7 @@ struct Type {
     FuncTypeDecl* funcDecl = nullptr; // for function types: "function i32 Callback(i32);"
     const Type* elem = nullptr;       // arrays: the element type
     uint64_t count = 0;               // static arrays: the number of elements
+    bool elemIsRef = false;           // hashtable<T&>: the items are references
 
     bool isVoid() const { return kind == TypeKind::Void; }
     bool isInteger() const { return kind >= TypeKind::I8 && kind <= TypeKind::U64; }
@@ -36,8 +37,12 @@ struct Type {
     bool isBool() const { return kind == TypeKind::Bool; }
     bool isArray() const { return kind == TypeKind::Array; }       // array<T,N>: N packed T
     bool isDynArray() const { return kind == TypeKind::DynArray; } // array<T>: size, capacity, data pointer
+    bool isHashTable() const { return kind == TypeKind::HashTable; } // hashtable<T>: size, capacity, slots
     // Holds a heap buffer that copies duplicate and scope exit frees.
-    bool ownsHeap() const { return kind == TypeKind::String || kind == TypeKind::DynArray || kind == TypeKind::Function; }
+    bool ownsHeap() const {
+        return kind == TypeKind::String || kind == TypeKind::DynArray || kind == TypeKind::Function ||
+               kind == TypeKind::HashTable;
+    }
 
     static const Type* voidTy();
     static const Type* i8();
@@ -54,10 +59,16 @@ struct Type {
     static const Type* string();
     // array<elem,count>, or array<elem> when dynamic. Types are interned, so equal arrays compare by pointer.
     static const Type* array(const Type* elem, uint64_t count, bool dynamic);
+    // hashtable<elem> or hashtable<elem&>; interned like arrays.
+    static const Type* hashtable(const Type* elem, bool refs);
     static const Type* boolean(); // "bool": true or false, 1 byte in memory
     // The built-in numeric type spelled `name` ("u16", "f32", ...), or null.
     static const Type* numeric(const std::string& name);
 };
+
+// True if a value of type t owns heap memory, directly or in a field or element: copying it must
+// duplicate that memory (clone) and discarding it must free it (drop).
+bool needsDrop(const Type* t);
 
 // VIZC has no implicit conversions; these are only used to type arithmetic on literals alone (1 + 2.5 is f64).
 // True if every value of type `from` converts to `to` exactly.

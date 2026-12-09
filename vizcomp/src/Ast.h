@@ -22,6 +22,7 @@ struct TypeRef {
     // array<T,N> (arrayCount = N) or array<T> (arrayCount = 0): the element type, resolved by Sema.
     std::shared_ptr<TypeRef> elem;
     uint64_t arrayCount = 0;
+    bool isHashTable = false; // hashtable<T> or hashtable<T&> (elem->isRef)
     // array<T, MyEnum.count>: a size taken from an enum, resolved by Sema
     std::string countEnum, countMember;
 };
@@ -145,7 +146,8 @@ struct MemberExpr : Expr {
     ExprPtr object;
     std::string member;
     unsigned fieldIndex = 0; // set by Sema
-    int arrayProp = -1;      // set by Sema for arrays: 0 = .size, 1 = .capacity (read-only)
+    int arrayProp = -1;      // set by Sema for arrays and hashtables: 0 = .size, 1 = .capacity (read-only)
+    bool stringHash = false; // set by Sema: s.hash, the string's 64-bit FNV-1a hash (an i64)
     MemberExpr(SourceLoc l, ExprPtr o, std::string m)
         : Expr(ExprKind::Member, l), object(std::move(o)), member(std::move(m)) {}
 };
@@ -158,7 +160,8 @@ struct IndexExpr : Expr {
     IndexExpr(SourceLoc l, ExprPtr o, ExprPtr i) : Expr(ExprKind::Index, l), object(std::move(o)), index(std::move(i)) {}
 };
 
-// { a, b, c }: initialises an array; nested lists initialise arrays of arrays.
+// { a, b, c }: initialises an array or a struct (its fields in order; fields left out keep their defaults).
+// Nested lists initialise arrays of arrays, struct fields and arrays of structs.
 struct InitListExpr : Expr {
     std::vector<ExprPtr> items;
     explicit InitListExpr(SourceLoc l) : Expr(ExprKind::InitList, l) {}
@@ -193,6 +196,8 @@ struct MethodCallExpr : Expr {
     FuncDecl* fn = nullptr;
     // A dynamic array's built-in method: setsize, setcapacity, insert, append, clear, free.
     enum class ArrayMethod { None, SetSize, SetCapacity, Insert, Append, Clear, Free } arrayMethod = ArrayMethod::None;
+    // A hashtable's built-in method. find(hash) is a reference to the item, empty if the hash isn't there.
+    enum class HashMethod { None, Insert, Find, Contains, Remove, Clear, Free } hashMethod = HashMethod::None;
     MethodCallExpr(SourceLoc l, ExprPtr o, std::string m)
         : Expr(ExprKind::MethodCall, l), object(std::move(o)), method(std::move(m)) {}
 };

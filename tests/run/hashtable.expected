@@ -1,0 +1,18 @@
+size 3 capacity 8
+found Dog 5
+Yak valid false contains false
+Cat 10
+Dog now Dog2 6
+remove Emu true again false
+total 16 size 2
+size 1002 capacity 2048
+sum 499516
+after remove size 502 missing 0
+copy 0 orig 502
+copy 502 n7
+item1 Dog 50
+ref 0 Dog
+ref 1 Emu
+-5bcf27b97f5542f5 -340d631b7bdddcdb
+freed 0 0
+heap 0

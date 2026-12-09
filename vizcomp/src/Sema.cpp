@@ -93,6 +93,18 @@ void Sema::run(Module& m) {
 
 // allowStruct also covers function types: both are passed by reference, never by value.
 bool Sema::resolveType(TypeRef& t, const char* context, bool allowVoid, bool allowStruct) {
+    if (!t.type && t.elem && t.isHashTable) { // hashtable<T> or hashtable<T&>
+        if (!resolveType(*t.elem, "a hashtable item type", false, true)) return false;
+        const Type* et = t.elem->type;
+        if (!t.elem->isRef && (et->isDynArray() || et->isHashTable() || et->isFunction())) {
+            diag_.error(t.elem->loc, "hashtables of " + et->name + " aren't supported yet; items can be numbers, bools, "
+                                     "enums, strings, structs or static arrays, or references (hashtable<T&>)");
+            return false;
+        }
+        t.type = Type::hashtable(et, t.elem->isRef);
+        t.name = t.type->name;
+        module_->usesArrays = true;
+    }
     if (!t.type && t.elem) { // array<T,N> or array<T>
         if (!resolveType(*t.elem, "an array element type", false, true)) return false;
         if (!t.countEnum.empty()) { // array<T, MyEnum.count>
@@ -117,9 +129,9 @@ bool Sema::resolveType(TypeRef& t, const char* context, bool allowVoid, bool all
             t.arrayCount = static_cast<uint64_t>(n);
         }
         const Type* et = t.elem->type;
-        if (et->ownsHeap()) {
+        if (et->ownsHeap() && !et->isString()) {
             diag_.error(t.elem->loc, "arrays of " + et->name + " aren't supported yet; elements must be numbers, bools, "
-                                     "structs or static arrays");
+                                     "strings, structs or static arrays");
             return false;
         }
         t.type = Type::array(et, t.arrayCount, t.arrayCount == 0);
@@ -140,7 +152,7 @@ bool Sema::resolveType(TypeRef& t, const char* context, bool allowVoid, bool all
         }
     }
     if (t.type->isString()) module_->usesStrings = true;
-    if (t.type->isArray() || t.type->isDynArray()) seeType(t.type);
+    if (t.type->isArray() || t.type->isDynArray() || t.type->isHashTable()) seeType(t.type);
     if (t.type->isStruct() && t.type->structDecl->builtin) {
         module_->usesReflection = module_->usesStrings = module_->usesArrays = true;
         if (!t.isRef) {
@@ -149,7 +161,8 @@ bool Sema::resolveType(TypeRef& t, const char* context, bool allowVoid, bool all
             return false;
         }
     }
-    if ((t.type->isString() || t.type->isDynArray() || t.type->isArray()) && !allowStruct && !t.isRef) {
+    if ((t.type->isString() || t.type->isDynArray() || t.type->isArray() || t.type->isHashTable()) && !allowStruct &&
+        !t.isRef) {
         diag_.error(t.loc, t.type->name + " is not supported as " + context + " yet (pass it by reference: " +
                                t.type->name + " &name)");
         return false;
@@ -292,7 +305,7 @@ bool Sema::typeMember(ExprPtr& e) {
 // ------------------------------------------------------------------- reflection
 //
 // enum ReflectionType { i8, i16, i32, f32, f64, struct, enum, string, array, function,
-//                       u8, u16, u32, i64, u64, bool, dynarray, void };
+//                       u8, u16, u32, i64, u64, bool, dynarray, void, hashtable };
 // struct reflect_member     { string name; reflect_type &type; i32 offset; };
 // struct reflect_enum_entry { string name; i32 value; };
 // struct reflect_param      { string name; reflect_type &type; bool isRef; };
@@ -302,7 +315,7 @@ bool Sema::typeMember(ExprPtr& e) {
 // The compiler emits one constant reflect_type per known type; x.reflect refers to it. All of it is read-only.
 void Sema::makeReflectionTypes(Module& m) {
     static const char* kinds[] = {"i8", "i16", "i32", "f32", "f64", "struct", "enum", "string", "array",
-                                  "function", "u8", "u16", "u32", "i64", "u64", "bool", "dynarray", "void"};
+                                  "function", "u8", "u16", "u32", "i64", "u64", "bool", "dynarray", "void", "hashtable"};
     auto en = std::make_unique<EnumDecl>();
     en->name = "ReflectionType";
     for (size_t i = 0; i < std::size(kinds); ++i) {
@@ -632,10 +645,10 @@ void Sema::collect(Module& m) {
             if (f.type.isRef) diag_.error(f.loc, "struct fields can't be references");
             if (f.type.type && f.type.type->isFunction())
                 diag_.error(f.loc, "struct fields can't hold function values yet; use a local variable");
-            if (f.type.type && f.type.type->isString())
-                diag_.error(f.loc, "struct fields can't hold strings yet; use a local variable");
             if (f.type.type && f.type.type->isDynArray())
                 diag_.error(f.loc, "struct fields can't hold dynamic arrays yet; use a static array, array<T,N>");
+            if (f.type.type && f.type.type->isHashTable())
+                diag_.error(f.loc, "struct fields can't hold hashtables yet; use a local variable");
             for (size_t j = 0; j < i; ++j)
                 if (s->fields[j].name == f.name) diag_.error(f.loc, "duplicate field '" + f.name + "'");
             if (f.name == "reflect" || f.name == "valid")
@@ -657,6 +670,10 @@ void Sema::collect(Module& m) {
     for (auto& s : m.structs) {
         for (auto& f : s->fields) {
             if (!f.init || !f.type.type) continue;
+            if (f.type.type->isString()) {
+                diag_.error(f.init->loc, "string fields can't have a default value yet; they start empty");
+                continue;
+            }
             if (f.type.type->isStruct()) {
                 diag_.error(f.init->loc, "struct fields can't have a default value yet; set the inner struct's own field defaults");
                 continue;
@@ -746,6 +763,11 @@ void Sema::collect(Module& m) {
             diag_.error(g->loc, "global variables can't hold strings yet; use a local variable");
         if (g->type.type && g->type.type->isDynArray())
             diag_.error(g->loc, "global variables can't hold dynamic arrays yet; use a static array, array<T,N>");
+        else if (g->type.type && g->type.type->isHashTable())
+            diag_.error(g->loc, "global variables can't hold hashtables yet; use a local variable");
+        else if (g->type.type && !g->type.isRef && !g->type.type->ownsHeap() && needsDrop(g->type.type))
+            diag_.error(g->loc, "global variables can't hold " + g->type.type->name +
+                                    " yet, because it holds strings; use a local variable");
         g->sym.name = g->name;
         g->sym.type = g->type.type;
         g->sym.isRef = g->type.isRef;
@@ -819,14 +841,11 @@ void Sema::checkGlobal(GlobalVarDecl& g) {
         return;
     }
     if (!g.init || !g.type.type) return;
-    if (g.type.type->isStruct()) {
-        diag_.error(g.init->loc, "struct globals can't have an initialiser yet; they start zeroed");
-        return;
-    }
-    if (g.type.type->isArray()) {
-        // A global array is initialised with a { ... } list of constants.
+    if (g.type.type->isArray() || g.type.type->isStruct()) {
+        // A global array or struct is initialised with a { ... } list of constants.
         if (g.init->kind != ExprKind::InitList) {
-            diag_.error(g.init->loc, "a global array needs a { ... } list of constants as its initialiser");
+            diag_.error(g.init->loc, std::string("a global ") + (g.type.type->isStruct() ? "struct" : "array") +
+                                         " needs a { ... } list of constants as its initialiser");
             return;
         }
         if (!checkInitList(g.init, g.type.type, "'" + g.name + "'")) return;
@@ -1033,8 +1052,8 @@ void Sema::checkStmt(Stmt& s) {
         checkExpr(it.array);
         const Type* at = it.array->type;
         const Type* elem = Type::i32();
-        if (at && !at->isArray() && !at->isDynArray())
-            diag_.error(it.array->loc, "iterate needs an array, not " + at->name);
+        if (at && !at->isArray() && !at->isDynArray() && !at->isHashTable())
+            diag_.error(it.array->loc, "iterate needs an array or a hashtable, not " + at->name);
         else if (at && !isLValue(*it.array))
             diag_.error(it.array->loc, "iterate needs an array variable, field or element; store this array in a variable first");
         else if (at) {
@@ -1059,7 +1078,7 @@ void Sema::checkStmt(Stmt& s) {
                                                   "; declare one with 'function void Visit(T &item, i32 index);'");
             else if (ft && !isLValue(*it.callback))
                 diag_.error(it.callback->loc, "iterate needs a function value stored in a variable or field");
-            else if (ft && at && (at->isArray() || at->isDynArray())) {
+            else if (ft && at && (at->isArray() || at->isDynArray() || at->isHashTable())) {
                 const FuncDecl& sig = ft->funcDecl->sig;
                 ok = sig.params.size() == 2 && sig.params[0].type.type == elem && sig.params[1].type.type == Type::i32() &&
                      !sig.params[1].type.isRef;
@@ -1194,8 +1213,10 @@ bool Sema::isLValue(const Expr& e) const {
     case ExprKind::This: return true;
     case ExprKind::Member: {
         auto& m = static_cast<const MemberExpr&>(e);
-        return m.arrayProp < 0 && isLValue(*m.object); // .size and .capacity are read-only
+        return m.arrayProp < 0 && !m.stringHash && isLValue(*m.object); // .size, .capacity and .hash are read-only
     }
+    case ExprKind::MethodCall: // table.find(hash) is a reference to an item (or an empty one)
+        return static_cast<const MethodCallExpr&>(e).hashMethod == MethodCallExpr::HashMethod::Find;
     case ExprKind::Index: return isLValue(*static_cast<const IndexExpr&>(e).object);
     default: return false;
     }
@@ -1225,6 +1246,10 @@ bool Sema::requireValue(Expr& e, const char* what) {
         diag_.error(e.loc, "an array (" + e.type->name + ") cannot be used as " + what + "; index it, e.g. a[0]");
         return false;
     }
+    if (e.type->isHashTable()) {
+        diag_.error(e.loc, "a hashtable (" + e.type->name + ") cannot be used as " + what + "; use .find(hash)");
+        return false;
+    }
     return true;
 }
 
@@ -1239,7 +1264,8 @@ bool Sema::coerce(ExprPtr& e, const Type* to, const std::string& context) {
         return false;
     }
     if (e->type->isStruct() || to->isStruct() || e->type->isFunction() || to->isFunction() || e->type->isString() ||
-        to->isString() || e->type->isArray() || to->isArray() || e->type->isDynArray() || to->isDynArray()) {
+        to->isString() || e->type->isArray() || to->isArray() || e->type->isDynArray() || to->isDynArray() ||
+        e->type->isHashTable() || to->isHashTable()) {
         diag_.error(e->loc, "cannot convert " + e->type->name + " to " + to->name + " in " + context);
         return false;
     }
@@ -1431,6 +1457,8 @@ void Sema::checkExpr(ExprPtr& e) {
                 auto& om = static_cast<MemberExpr&>(*m.object);
                 isRef = om.object->type && om.object->type->isStruct() && om.arrayProp < 0 &&
                         om.object->type->structDecl->fields[om.fieldIndex].type.isRef;
+            } else if (m.object->kind == ExprKind::MethodCall) {
+                isRef = static_cast<MethodCallExpr&>(*m.object).hashMethod == MethodCallExpr::HashMethod::Find;
             }
             if (!isRef) {
                 diag_.error(m.loc, "'.valid' tests a reference, and this is a " + m.object->type->name +
@@ -1447,6 +1475,21 @@ void Sema::checkExpr(ExprPtr& e) {
             seeType(t);
             e = std::make_unique<ReflectExpr>(m.loc, t, reflectType_);
             module_->usesReflection = module_->usesStrings = module_->usesArrays = true;
+            break;
+        }
+        if (m.object->type->isString() && m.member == "hash") { // s.hash: 64-bit FNV-1a of its bytes
+            m.stringHash = true;
+            m.type = Type::i64();
+            break;
+        }
+        if (m.object->type->isHashTable()) { // .size and .capacity, like a dynamic array's
+            if (m.member == "size") m.arrayProp = 0;
+            else if (m.member == "capacity") m.arrayProp = 1;
+            else {
+                diag_.error(m.loc, "hashtables have no '." + m.member + "'; use .size or .capacity, or .find(hash)");
+                break;
+            }
+            m.type = Type::i32();
             break;
         }
         if (m.object->type->isArray() || m.object->type->isDynArray()) {
@@ -1704,7 +1747,8 @@ void Sema::checkExpr(ExprPtr& e) {
                     c.arrayMethod = m.m;
                     nargs = m.args;
                 }
-            for (auto& a : c.args) checkExpr(a);
+            for (size_t i = 0; i < c.args.size(); ++i)
+                if (c.args[i]->kind != ExprKind::InitList) checkExpr(c.args[i]);
             if (c.arrayMethod == AM::None) {
                 diag_.error(c.loc, c.method.empty() ? "an array can't be called like a function"
                                                     : "arrays have no method '" + c.method +
@@ -1728,9 +1772,63 @@ void Sema::checkExpr(ExprPtr& e) {
             for (size_t i = 0; i < c.args.size(); ++i) {
                 bool isValue = (c.arrayMethod == AM::Insert && i == 1) || c.arrayMethod == AM::Append;
                 std::string what = "argument " + std::to_string(i + 1) + " of '." + c.method + "()'";
-                if (c.args[i]->type) coerce(c.args[i], isValue ? at->elem : Type::i32(), what);
+                if (c.args[i]->kind == ExprKind::InitList) {
+                    if (isValue) checkInitList(c.args[i], at->elem, what);
+                    else diag_.error(c.args[i]->loc, "a { ... } list can't be " + what);
+                } else if (c.args[i]->type)
+                    coerce(c.args[i], isValue ? at->elem : Type::i32(), what);
             }
             c.type = Type::voidTy();
+            break;
+        }
+        if (c.object->type->isHashTable()) {
+            // t.insert(hash, item), t.find(hash), t.contains(hash), t.remove(hash), t.clear(), t.free()
+            using HM = MethodCallExpr::HashMethod;
+            static const struct { const char* name; HM m; int args; } methods[] = {
+                {"insert", HM::Insert, 2}, {"find", HM::Find, 1},   {"contains", HM::Contains, 1},
+                {"remove", HM::Remove, 1}, {"clear", HM::Clear, 0}, {"free", HM::Free, 0},
+            };
+            const Type* ht = c.object->type;
+            int nargs = -1;
+            for (auto& m : methods)
+                if (c.method == m.name) {
+                    c.hashMethod = m.m;
+                    nargs = m.args;
+                }
+            bool listItem = c.hashMethod == HM::Insert && c.args.size() == 2 && c.args[1]->kind == ExprKind::InitList;
+            for (size_t i = 0; i < c.args.size(); ++i)
+                if (!(listItem && i == 1)) checkExpr(c.args[i]);
+            if (c.hashMethod == HM::None) {
+                diag_.error(c.loc, c.method.empty() ? "a hashtable can't be called like a function"
+                                                    : "hashtables have no method '" + c.method +
+                                                          "'; they have insert, find, contains, remove, clear and free");
+                break;
+            }
+            if (!isLValue(*c.object)) {
+                diag_.error(c.loc, "hashtable methods can only be called on variables or references");
+                break;
+            }
+            if (static_cast<int>(c.args.size()) != nargs) {
+                diag_.error(c.loc, "'." + c.method + "()' expects " + std::to_string(nargs) + " argument(s), got " +
+                                       std::to_string(c.args.size()));
+                break;
+            }
+            if (nargs >= 1 && c.args[0]->type)
+                coerce(c.args[0], Type::i64(), "the hash (argument 1) of '." + c.method + "()'");
+            if (c.hashMethod == HM::Insert) {
+                std::string what = "the item (argument 2) of '.insert()'";
+                if (ht->elemIsRef) {
+                    if (listItem) diag_.error(c.args[1]->loc, "a hashtable of references needs a variable or field to refer to, not a { ... } list");
+                    else bindReference(c.args[1], ht->elem, what);
+                } else if (listItem) {
+                    checkInitList(c.args[1], ht->elem, what);
+                } else if (c.args[1]->type) {
+                    coerce(c.args[1], ht->elem, what);
+                }
+            }
+            c.type = c.hashMethod == HM::Find                                 ? ht->elem
+                     : c.hashMethod == HM::Contains || c.hashMethod == HM::Remove ? Type::boolean()
+                                                                              : Type::voidTy();
             break;
         }
         if (c.object->type->isFunction()) {
@@ -1807,7 +1905,7 @@ void Sema::checkExpr(ExprPtr& e) {
     }
 
     case ExprKind::InitList:
-        diag_.error(e->loc, "a { ... } list can only initialise or be assigned to an array");
+        diag_.error(e->loc, "a { ... } list can only initialise or be assigned to an array or a struct");
         break;
 
     case ExprKind::EnumValue: break; // made by Sema, already typed
@@ -1839,8 +1937,34 @@ bool Sema::capturable(const std::string& name) const {
 bool Sema::checkInitList(ExprPtr& e, const Type* to, const std::string& target) {
     auto& l = static_cast<InitListExpr&>(*e);
     if (!to) return false;
+    if (to->isStruct()) { // { a, b }: the fields in order; any left out keep their default values
+        StructDecl* sd = to->structDecl;
+        if (sd->builtin) {
+            diag_.error(l.loc, to->name + " is read-only reflection data and can't be made with { ... }");
+            return false;
+        }
+        l.type = to;
+        bool ok = true;
+        if (l.items.size() > sd->fields.size()) {
+            diag_.error(l.loc, "struct '" + sd->name + "' has " + std::to_string(sd->fields.size()) +
+                                   " field(s), but the list has " + std::to_string(l.items.size()) + " values");
+            return false;
+        }
+        for (size_t i = 0; i < l.items.size(); ++i) {
+            const FieldDecl& f = sd->fields[i];
+            std::string what = "field '" + f.name + "' of " + target;
+            if (l.items[i]->kind == ExprKind::InitList) {
+                ok = checkInitList(l.items[i], f.type.type, what) && ok;
+                continue;
+            }
+            checkExpr(l.items[i]);
+            ok = coerce(l.items[i], f.type.type, what) && ok;
+        }
+        return ok;
+    }
     if (!to->isArray() && !to->isDynArray()) {
-        diag_.error(l.loc, "a { ... } list can only initialise an array, and " + target + " has type " + to->name);
+        diag_.error(l.loc, "a { ... } list can only initialise an array or a struct, and " + target + " has type " +
+                               to->name);
         return false;
     }
     l.type = to;
@@ -1899,8 +2023,9 @@ void Sema::checkLambda(LambdaExpr& l, const Type* fnType) {
             diag_.error(c.loc, "function values can't be captured yet ('" + c.name + "' is a " + v->type->name + ")");
             continue;
         }
-        if (v->type->isString() || v->type->isDynArray()) {
-            diag_.error(c.loc, v->type->name + " values can't be captured yet ('" + c.name + "' is a " + v->type->name + ")");
+        if (needsDrop(v->type)) {
+            diag_.error(c.loc, v->type->name + " values can't be captured yet ('" + c.name + "' is a " + v->type->name +
+                                   (v->type->ownsHeap() ? "" : ", which holds strings") + ")");
             continue;
         }
         unsigned a = typeAlign(v->type);

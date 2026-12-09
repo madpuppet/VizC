@@ -1,0 +1,2 @@
+// expect: cannot implicitly convert f64 to i64 in the hash (argument 1) of '.insert()'
+i32 main() { hashtable<i32> t; f64 h = 1.0; t.insert(h, 2); return 0; };

@@ -1,0 +1,2 @@
+// expect: the item (argument 2) of '.insert()' must refer to a variable or field
+i32 main() { hashtable<i32&> t; t.insert(1, 5); return 0; };

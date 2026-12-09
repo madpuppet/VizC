@@ -215,6 +215,14 @@ i32 useIt()
 * **Structs:** inside a method, a bare field or method name refers to the current object;
   `this.field` also works. Structs can nest, be copied (`Counter b = a;`) and be globals.
   Fields can have constant default values (`i32 count = 5;`).
+  * `{ ... }` fills a struct's fields in order, and any left out keep their defaults:
+    `Item item1 = { "Dog", 5 };`, `item1 = { "Cat" };`. Lists nest for struct and array fields
+    (`Person p = { { "Ada", "Lovelace" }, 36 };`), and work as array elements and as the value of
+    `append`, `insert` and a hashtable's `insert`. A global struct takes a list of constants.
+  * Fields can be strings, and structs holding strings (in a field, a nested struct or a static array) own
+    them: copying the struct copies its strings, and they're freed with the struct, including when the
+    struct is an array element or hashtable item. String fields start empty and can't have a default yet.
+    A struct holding strings can't be a global or a lambda capture yet.
 * **References:** `Counter &ref := counter1;` or `i32 &r := x;` gives another name for an existing object.
   `:=` is the only way to bind a reference, and it can re-point one later: `ref := counter2;`.
   `=` always copies a value into the object the reference points at, so `ref = counter2;` copies `counter2` into
@@ -283,9 +291,41 @@ i32 useIt()
   * Copies are independent: `b = a;` copies a static array's elements and duplicates a dynamic array's
     buffer. Assigning a list replaces the contents. Dynamic arrays free their buffer when their block ends
     or their function returns, like strings, and `heapAllocations()` counts their buffers.
-  * Elements can be numbers, bools, structs or static arrays. Static arrays can be locals, globals (with a
-    list of constants), struct fields, lambda captures and reference parameters. Dynamic arrays can be
-    locals, references and reference parameters (`array<i32> &values`).
+  * Elements can be numbers, bools, strings, structs or static arrays. Elements that hold strings are
+    copied with the array and freed when they're removed (`setsize`, `setcapacity`, `clear`, `free`) or when
+    the array is. Static arrays can be locals, globals (with a list of constants, and no strings), struct
+    fields, lambda captures (no strings) and reference parameters. Dynamic arrays can be locals, references
+    and reference parameters (`array<i32> &values`).
+* **Hashtables:** `hashtable<T>` holds items keyed by an `i64` hash, in no particular order.
+  `hashtable<T&>` holds references to existing objects instead.
+  ```c
+  hashtable<Item> itemset;
+  Item item1 = { "Dog", 5 };
+  itemset.insert(item1.name.hash, item1);       // a copy of item1
+  itemset.insert("Cat".hash, { "Cat", 9 });
+  Item &dog := itemset.find("Dog".hash);        // empty if the hash isn't there
+  if (dog.valid) { print("{} {}\n", dog.name, dog.value); };
+  iterate<i, it&> itemset { it.value += 1; };   // every item; i counts 0..size-1
+  ```
+  * Methods (hashes are `i64`):
+    * `insert(hash, item)` adds the item, or replaces the item already there with that hash: each hash is
+      in the table at most once. When the table would be more than 3/4 full, its capacity doubles (from 8).
+    * `find(hash)` is a reference to the item, empty if the hash isn't there. Bind it (`Item &r := t.find(h);`),
+      test it with `.valid`, or use it directly (`t.find(h).value = 3;`). In a debug build, using an empty one
+      reports `vizc: empty reference 'find(...)'` and exits with code 3; a release build crashes.
+    * `contains(hash)` and `remove(hash)` give a `bool` (`remove` is `true` if it removed something).
+    * `clear()` removes every item and keeps the capacity, and `free()` also frees the buffer.
+    * `.size` (the number of items) and `.capacity` (the number of slots) are read-only `i32`s.
+  * `iterate<index, item> table { ... };` and `iterate table fn;` visit every item, as with arrays. Inserting or
+    removing items inside the loop is safe, but the loop may then see some items twice or miss some.
+  * Items can be numbers, bools, enums, strings, structs or static arrays. A `hashtable<T&>`'s `insert` takes a
+    variable, field or element to refer to, and `find` gives the object it refers to.
+  * Copies are independent (`hashtable<Item> b = a;` copies every item), and a table is freed when its block
+    ends, like a dynamic array. Hashtables can be locals, references and reference parameters
+    (`hashtable<Item> &table`), but not globals or struct fields yet.
+  * A hashtable is 16 bytes like a dynamic array: the size, the capacity and a pointer to `capacity` slots,
+    each holding the hash, a used flag and the item. Slots are found by linear probing, and removing an item
+    moves the ones after it back, so there are no tombstones.
 * **Enums:** a named set of values, stored as 4-byte integers (an `i32`).
   ```
   enum MyEnum
@@ -312,7 +352,7 @@ i32 useIt()
   Every type the compiler knows has a unique `i32` id, and the compiler builds the data as constants:
   ```
   enum ReflectionType { i8, i16, i32, f32, f64, struct, enum, string, array, function,
-                        u8, u16, u32, i64, u64, bool, dynarray, void };
+                        u8, u16, u32, i64, u64, bool, dynarray, void, hashtable };
 
   struct reflect_member     { string name; reflect_type &type; i32 offset; };   // offset in bytes
   struct reflect_enum_entry { string name; i32 value; };
@@ -325,7 +365,7 @@ i32 useIt()
       ReflectionType type;
       i32 size;                      // bytes
       i32 count;                     // static arrays: the element count; otherwise 0
-      reflect_type &itemType;        // arrays: the element type; otherwise empty (itemType.valid is false)
+      reflect_type &itemType;        // arrays and hashtables: the item type; otherwise empty (itemType.valid is false)
       array<reflect_member> members; // structs: their fields, in order
       array<reflect_enum_entry> entries; // enums: their entries, in order
       reflect_type &returnType;      // function types: the return type (void too); otherwise empty
@@ -378,9 +418,12 @@ i32 useIt()
   * Every string owns its buffer. `string b = a;` and `b = a;` copy it, and a string's buffer is freed when its
     block ends or its function returns. Temporaries, like the middle of `"a" + s + "b"` or a string built for a
     `string&` argument, are freed straight away.
-  * Strings can be local variables, references (`string &r := s;`) and reference parameters (`string &name`),
-    and a `string&` parameter also accepts a temporary. They can't be globals, fields, by-value parameters,
-    return values or lambda captures yet, and `+` only joins strings (convert numbers yourself for now).
+  * `s.hash` is the string's 64-bit FNV-1a hash, as an `i64`: the same text always gives the same hash, and
+    `"".hash` is the FNV offset basis (`0xcbf29ce484222325`). It works on literals too (`"Dog".hash`).
+  * Strings can be local variables, struct fields, array elements, hashtable items, references
+    (`string &r := s;`) and reference parameters (`string &name`), and a `string&` parameter also accepts a
+    temporary. They can't be globals, by-value parameters, return values or lambda captures yet. Use
+    `string.format` to turn numbers into text.
 * **Function types and lambdas:** `function i32 Callback(i32);` declares a function type (parameter names are
   optional). A lambda, `[captures] RET (params) { body }`, can be stored in a variable of that type and called
   like a function: `myCall(5)`. Details:

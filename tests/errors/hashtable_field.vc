@@ -1,0 +1,2 @@
+// expect: struct fields can't hold hashtables yet
+struct S { hashtable<i32> t; }; i32 main() { return 0; };

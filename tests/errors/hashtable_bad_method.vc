@@ -1,0 +1,2 @@
+// expect: hashtables have no method 'append'
+i32 main() { hashtable<i32> t; t.append(1); return 0; };

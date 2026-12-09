@@ -548,6 +548,29 @@ typedef struct vizc_arr {
     void* data;
 } vizc_arr;
 
+/*
+ * Elements that own heap memory (strings, or structs and static arrays holding strings) come with
+ * two functions made by vizcomp: clone(dst, src) copies src into dst, which holds nothing, and
+ * drop(p) frees what p holds. For other elements both are null and bytes are just copied.
+ */
+typedef void (*vizc_clone_fn)(void* dst, const void* src);
+typedef void (*vizc_drop_fn)(void* p);
+
+/* Drops count elements of elemSize bytes from p. */
+void vizc_each_drop(void* p, u64 count, u64 elemSize, vizc_drop_fn drop) {
+    if (!drop) return;
+    for (u64 i = 0; i < count; ++i) drop((u8*)p + i * elemSize);
+}
+
+/* Clones count elements from src to dst (which holds nothing). */
+void vizc_each_clone(void* dst, const void* src, u64 count, u64 elemSize, vizc_clone_fn clone) {
+    if (!clone) {
+        memcpy(dst, src, (usize)(count * elemSize));
+        return;
+    }
+    for (u64 i = 0; i < count; ++i) clone((u8*)dst + i * elemSize, (const u8*)src + i * elemSize);
+}
+
 /* a = count zeroed elements (size = capacity = count), where a holds nothing. */
 void vizc_arr_init(vizc_arr* a, i32 count, u64 elemSize) {
     a->size = count;
@@ -561,13 +584,14 @@ void vizc_arr_init(vizc_arr* a, i32 count, u64 elemSize) {
 }
 
 /* dst = copy of src (capacity = size), where dst holds nothing. */
-void vizc_arr_copy(vizc_arr* dst, const vizc_arr* src, u64 elemSize) {
+void vizc_arr_copy(vizc_arr* dst, const vizc_arr* src, u64 elemSize, vizc_clone_fn clone) {
     vizc_arr_init(dst, src->size, elemSize);
-    if (src->size > 0) memcpy(dst->data, src->data, (usize)((u64)src->size * elemSize));
+    if (src->size > 0) vizc_each_clone(dst->data, src->data, (u64)src->size, elemSize, clone);
 }
 
-/* Frees the buffer and leaves an empty array. */
-void vizc_arr_release(vizc_arr* a) {
+/* Drops the elements, frees the buffer and leaves an empty array. */
+void vizc_arr_release(vizc_arr* a, u64 elemSize, vizc_drop_fn drop) {
+    vizc_each_drop(a->data, (u64)a->size, elemSize, drop);
     rt_free(a->data);
     a->data = 0;
     a->size = 0;
@@ -582,10 +606,13 @@ static void arr_fail(const char* what, usize len, i64 value) {
 }
 
 /* Moves the elements to a new buffer of exactly `capacity` elements (none if 0), keeping
-   min(size, capacity) of them, and frees the old buffer. */
-static void arr_realloc(vizc_arr* a, i32 capacity, u64 elemSize) {
+   min(size, capacity) of them and dropping the rest, and frees the old buffer. */
+static void arr_realloc(vizc_arr* a, i32 capacity, u64 elemSize, vizc_drop_fn drop) {
     void* buf = 0;
-    if (a->size > capacity) a->size = capacity;
+    if (a->size > capacity) {
+        vizc_each_drop((u8*)a->data + (u64)capacity * elemSize, (u64)(a->size - capacity), elemSize, drop);
+        a->size = capacity;
+    }
     if (capacity > 0) {
         buf = rt_alloc((u64)capacity * elemSize);
         if (a->size > 0) memcpy(buf, a->data, (usize)((u64)a->size * elemSize));
@@ -596,16 +623,17 @@ static void arr_realloc(vizc_arr* a, i32 capacity, u64 elemSize) {
 }
 
 /* a.setcapacity(n): a buffer of exactly n elements; a size above n is cut to n. */
-void vizc_arr_setcapacity(vizc_arr* a, i32 n, u64 elemSize) {
+void vizc_arr_setcapacity(vizc_arr* a, i32 n, u64 elemSize, vizc_drop_fn drop) {
     if (n < 0) arr_fail("vizc: array capacity can't be negative: ", 40, n);
-    arr_realloc(a, n, elemSize);
+    arr_realloc(a, n, elemSize, drop);
 }
 
-/* a.setsize(n): grows the capacity to exactly n if needed; new elements are zeroed. */
-void vizc_arr_setsize(vizc_arr* a, i32 n, u64 elemSize) {
+/* a.setsize(n): grows the capacity to exactly n if needed; new elements are zeroed, removed ones dropped. */
+void vizc_arr_setsize(vizc_arr* a, i32 n, u64 elemSize, vizc_drop_fn drop) {
     if (n < 0) arr_fail("vizc: array size can't be negative: ", 36, n);
-    if (n > a->capacity) arr_realloc(a, n, elemSize);
+    if (n > a->capacity) arr_realloc(a, n, elemSize, drop);
     if (n > a->size) memset((u8*)a->data + (u64)a->size * elemSize, 0, (usize)((u64)(n - a->size) * elemSize));
+    else vizc_each_drop((u8*)a->data + (u64)n * elemSize, (u64)(a->size - n), elemSize, drop);
     a->size = n;
 }
 
@@ -622,7 +650,7 @@ void* vizc_arr_insert_slot(vizc_arr* a, i32 index, u64 elemSize) {
     }
     if (a->size == a->capacity) {
         i32 grown = a->capacity * 2;
-        arr_realloc(a, grown < 4 ? 4 : grown, elemSize);
+        arr_realloc(a, grown < 4 ? 4 : grown, elemSize, 0);
     }
     u8* slot = (u8*)a->data + (u64)index * elemSize;
     if (index < a->size) memmove(slot + elemSize, slot, (usize)((u64)(a->size - index) * elemSize));
@@ -630,8 +658,192 @@ void* vizc_arr_insert_slot(vizc_arr* a, i32 index, u64 elemSize) {
     return slot;
 }
 
-/* a.clear(): size 0, capacity and buffer kept. */
-void vizc_arr_clear(vizc_arr* a) { a->size = 0; }
+/* a.clear(): drops the elements; size 0, capacity and buffer kept. */
+void vizc_arr_clear(vizc_arr* a, u64 elemSize, vizc_drop_fn drop) {
+    vizc_each_drop(a->data, (u64)a->size, elemSize, drop);
+    a->size = 0;
+}
+
+/* ------------------------------------------------------------------- hash tables */
+/*
+ * A hashtable<T> is 16 bytes like an array: bytes 0..3 the number of items, 4..7 the capacity (0 or a
+ * power of 2, at least 8), 8..15 a heap buffer of capacity slots. A slot is the i64 hash at bytes 0..7,
+ * a used flag at byte 8, and the item at itemOffset; vizcomp passes slotSize and itemOffset. A
+ * hashtable<T&> holds a pointer as its item. Slots are found by linear probing from the mixed hash, and
+ * removing an item shifts the slots after it back, so there are no tombstones. Each hash is in the
+ * table at most once: inserting a hash that's already there replaces its item.
+ */
+
+typedef struct vizc_ht {
+    i32 size;
+    i32 capacity;
+    u8* data;
+} vizc_ht;
+
+/* Spreads the bits of the hash, so that hashes like 1, 2, 3 don't fill neighbouring slots. */
+static u64 ht_mix(u64 h) {
+    h ^= h >> 33;
+    h *= 0xff51afd7ed558ccdULL;
+    h ^= h >> 33;
+    h *= 0xc4ceb9fe1a85ec53ULL;
+    h ^= h >> 33;
+    return h;
+}
+
+#define HT_SLOT(t, i, slotSize) ((t)->data + (u64)(i) * (slotSize))
+#define HT_HASH(slot) (*(i64*)(slot))
+#define HT_USED(slot) ((slot)[8])
+
+/* The slot holding hash, or the empty slot where it would go. The table must have a free slot. */
+static u8* ht_probe(const vizc_ht* t, i64 hash, u64 slotSize) {
+    u64 mask = (u64)t->capacity - 1;
+    u64 i = ht_mix((u64)hash) & mask;
+    for (;;) {
+        u8* slot = HT_SLOT(t, i, slotSize);
+        if (!HT_USED(slot) || HT_HASH(slot) == hash) return slot;
+        i = (i + 1) & mask;
+    }
+}
+
+/* Moves every item into a new buffer of `capacity` slots (moves need no clone or drop). */
+static void ht_rehash(vizc_ht* t, i32 capacity, u64 slotSize) {
+    vizc_ht old = *t;
+    t->data = (u8*)rt_alloc((u64)capacity * slotSize);
+    memset(t->data, 0, (usize)((u64)capacity * slotSize));
+    t->capacity = capacity;
+    for (i32 i = 0; i < old.capacity; ++i) {
+        u8* from = HT_SLOT(&old, i, slotSize);
+        if (HT_USED(from)) memcpy(ht_probe(t, HT_HASH(from), slotSize), from, (usize)slotSize);
+    }
+    rt_free(old.data);
+}
+
+/* t.insert(hash, item): returns the place for the item. A new hash takes a free slot, doubling the
+   capacity first (from 8) if the table would be more than 3/4 full; an existing hash's item is dropped
+   and its place reused. */
+void* vizc_ht_insert_slot(vizc_ht* t, i64 hash, u64 slotSize, u64 itemOffset, vizc_drop_fn drop) {
+    if (t->capacity > 0) {
+        u8* slot = ht_probe(t, hash, slotSize);
+        if (HT_USED(slot)) {
+            if (drop) drop(slot + itemOffset);
+            return slot + itemOffset;
+        }
+    }
+    if ((u64)(t->size + 1) * 4 > (u64)t->capacity * 3) {
+        if (t->capacity >= 0x40000000) {
+            rt_write("vizc: hashtable is too big\n", 27);
+            ExitProcess(3);
+        }
+        ht_rehash(t, t->capacity ? t->capacity * 2 : 8, slotSize);
+    }
+    u8* slot = ht_probe(t, hash, slotSize);
+    HT_HASH(slot) = hash;
+    HT_USED(slot) = 1;
+    ++t->size;
+    return slot + itemOffset;
+}
+
+/* t.find(hash): the item, or null. */
+void* vizc_ht_find(const vizc_ht* t, i64 hash, u64 slotSize, u64 itemOffset) {
+    if (t->size == 0) return 0;
+    u8* slot = ht_probe(t, hash, slotSize);
+    return HT_USED(slot) ? slot + itemOffset : 0;
+}
+
+/* t.find(hash) on a hashtable<T&>: the reference it holds, or null. */
+void* vizc_ht_find_ref(const vizc_ht* t, i64 hash, u64 slotSize, u64 itemOffset) {
+    void** item = (void**)vizc_ht_find(t, hash, slotSize, itemOffset);
+    return item ? *item : 0;
+}
+
+/* t.remove(hash): drops the item and returns 1, or returns 0 if the hash isn't there. The slots after it
+   that probed past it move back, so every item stays reachable from its home slot. */
+i32 vizc_ht_remove(vizc_ht* t, i64 hash, u64 slotSize, u64 itemOffset, vizc_drop_fn drop) {
+    if (t->size == 0) return 0;
+    u8* slot = ht_probe(t, hash, slotSize);
+    if (!HT_USED(slot)) return 0;
+    if (drop) drop(slot + itemOffset);
+    u64 mask = (u64)t->capacity - 1;
+    u64 hole = (u64)(slot - t->data) / slotSize;
+    u64 i = hole;
+    for (;;) {
+        i = (i + 1) & mask;
+        u8* next = HT_SLOT(t, i, slotSize);
+        if (!HT_USED(next)) break;
+        u64 home = ht_mix((u64)HT_HASH(next)) & mask;
+        /* next can fill the hole unless its home lies cyclically in (hole, i] */
+        int stays = hole <= i ? (home > hole && home <= i) : (home > hole || home <= i);
+        if (stays) continue;
+        memcpy(HT_SLOT(t, hole, slotSize), next, (usize)slotSize);
+        hole = i;
+    }
+    HT_USED(HT_SLOT(t, hole, slotSize)) = 0;
+    --t->size;
+    return 1;
+}
+
+/* t.clear(): drops every item; size 0, capacity kept. */
+void vizc_ht_clear(vizc_ht* t, u64 slotSize, u64 itemOffset, vizc_drop_fn drop) {
+    for (i32 i = 0; i < t->capacity; ++i) {
+        u8* slot = HT_SLOT(t, i, slotSize);
+        if (HT_USED(slot) && drop) drop(slot + itemOffset);
+        HT_USED(slot) = 0;
+    }
+    t->size = 0;
+}
+
+/* Drops every item, frees the buffer and leaves an empty table (t.free() and scope exit). */
+void vizc_ht_release(vizc_ht* t, u64 slotSize, u64 itemOffset, vizc_drop_fn drop) {
+    if (drop)
+        for (i32 i = 0; i < t->capacity; ++i) {
+            u8* slot = HT_SLOT(t, i, slotSize);
+            if (HT_USED(slot)) drop(slot + itemOffset);
+        }
+    rt_free(t->data);
+    t->data = 0;
+    t->size = 0;
+    t->capacity = 0;
+}
+
+/* dst = copy of src, where dst holds nothing: the same capacity and slots, with the items cloned. */
+void vizc_ht_copy(vizc_ht* dst, const vizc_ht* src, u64 slotSize, u64 itemOffset, vizc_clone_fn clone) {
+    dst->size = src->size;
+    dst->capacity = src->capacity;
+    dst->data = 0;
+    if (src->capacity == 0) return;
+    u64 bytes = (u64)src->capacity * slotSize;
+    dst->data = (u8*)rt_alloc(bytes);
+    memcpy(dst->data, src->data, (usize)bytes);
+    if (clone)
+        for (i32 i = 0; i < src->capacity; ++i) {
+            const u8* from = HT_SLOT(src, i, slotSize);
+            if (HT_USED(from)) clone(HT_SLOT(dst, i, slotSize) + itemOffset, from + itemOffset);
+        }
+}
+
+/* iterate over a hashtable: the item in the first used slot at or after *cursor (advancing *cursor past
+   it), or null when there are no more. The capacity is read each time, so a body that inserts or removes
+   items can't step outside the buffer, though it may see items again or miss some. */
+void* vizc_ht_next(const vizc_ht* t, i32* cursor, u64 slotSize, u64 itemOffset) {
+    while (*cursor < t->capacity) {
+        u8* slot = HT_SLOT(t, *cursor, slotSize);
+        ++*cursor;
+        if (HT_USED(slot)) return slot + itemOffset;
+    }
+    return 0;
+}
+
+/* s.hash: the 64-bit FNV-1a hash of a string's bytes (without the terminator). */
+i64 vizc_hash_bytes(const char* bytes, u64 len) {
+    u64 h = 0xcbf29ce484222325ULL;
+    for (u64 i = 0; i < len; ++i) {
+        h ^= (u8)bytes[i];
+        h *= 0x100000001b3ULL;
+    }
+    return (i64)h;
+}
+
+i64 vizc_str_hash(const vizc_str* s) { return vizc_hash_bytes(s->data, s->size ? s->size - 1 : 0); }
 
 /* An index outside 0..size-1: report it and exit with code 3. */
 void vizc_bounds_fail(i64 index, i64 size) {

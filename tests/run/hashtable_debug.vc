@@ -1,0 +1,14 @@
+// A debug build reports using find()'s empty reference, then exits with code 3.
+// exit: 3
+// flags: --debug
+struct Item { string name; i32 value; };
+i32 main()
+{
+    hashtable<Item> t;
+    t.insert(1, { "a", 1 });
+    print("{}\n", t.find(1).value);
+    Item &r := t.find(2);
+    print("valid {}\n", r.valid);
+    print("{}\n", t.find(2).value);
+    return 0;
+};

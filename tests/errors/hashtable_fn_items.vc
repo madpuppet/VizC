@@ -1,0 +1,2 @@
+// expect: hashtables of F aren't supported yet
+function void F(); i32 main() { hashtable<F> t; return 0; };

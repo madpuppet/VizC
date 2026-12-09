@@ -1,2 +1,2 @@
-// expect: a { ... } list can only initialise an array, and 'n' has type i32
+// expect: a { ... } list can only initialise an array or a struct, and 'n' has type i32
 i32 f() { i32 n = { 1 }; return n; };

@@ -38,6 +38,23 @@ private:
     void emitLambdaInto(const LambdaExpr& l, const std::string& dst);
     std::string emitFnCall(const MethodCallExpr& c);
     void emitArrayMethod(const MethodCallExpr& c);
+    std::string emitHashMethod(const MethodCallExpr& c);
+    void htLayout(const Type* t, unsigned& slotSize, unsigned& itemOffset) const;
+    std::string emitStringHash(const MemberExpr& m);
+    bool addressable(const Expr& e) const; // an lvalue emitAddr can point at (a variable, field, element, find())
+
+    // Values that own heap memory (needsDrop): copying clones it, discarding drops it.
+    void emitValueInto(const Expr& e, const std::string& dst); // builds e's value at dst, which holds nothing
+    void emitStructInto(const InitListExpr& l, const std::string& dst);
+    void emitDrop(const std::string& p, const Type* t);
+    void emitClone(const std::string& dst, const std::string& src, const Type* t);
+    void emitMove(const std::string& dst, const std::string& src, const Type* t);
+    std::string dropFn(const Type* t);  // "null", a runtime function or a generated @vizc.drop.N
+    std::string cloneFn(const Type* t); // "null", a runtime function or a generated @vizc.clone.N
+    void emitHelpers();
+    struct Helper { const Type* type; bool clone; std::string name; };
+    std::vector<Helper> helpers_;
+    std::unordered_map<const Type*, std::string> dropNames_, cloneNames_;
     std::string bytePtr(const std::string& base, int offset);
     void releaseScopes(size_t downTo);
     void emitStringInto(const Expr& e, const std::string& dst);
@@ -73,7 +90,7 @@ private:
     std::string emitLogical(const BinaryExpr& b);
     // Function values owned by each open block, released (heap captures freed) when it ends.
     // Values owned by each open block (function values and strings) with the runtime function that releases them.
-    std::vector<std::vector<std::pair<std::string, const char*>>> owned_;
+    std::vector<std::vector<std::pair<std::string, const Type*>>> owned_;
     bool terminated_ = false;
 };
 

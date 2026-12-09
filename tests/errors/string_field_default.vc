@@ -1,0 +1,2 @@
+// expect: string fields can't have a default value yet
+struct S { string n = "x"; }; i32 main() { return 0; };

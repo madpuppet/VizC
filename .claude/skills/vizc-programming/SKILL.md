@@ -21,10 +21,15 @@ and `tests/run/*.vc` are working examples. Check them when this skill doesn't co
 3. **Conditions must be `bool`.** Write `if (n != 0)`, not `if (n)`. `&&`, `||` and `!` only take bools.
 4. **Bind references with `:=`.** `=` copies a value through a reference. `T &r;` starts empty;
    test it with `r.valid`.
-5. **Pass and keep structs, strings, arrays and function values by reference.**
+5. **Pass structs, strings, arrays, hashtables and function values by reference.**
    - They can't be by-value parameters or return values (`void f(Item &it)`, `void g(string &s)`).
-   - Strings, dynamic arrays and function values also can't be globals, struct fields or lambda captures.
    - Functions return numbers, bools and enums only.
+   - Strings can be struct fields, array elements and hashtable items. Dynamic arrays, hashtables and
+     function values can't be struct fields.
+   - Nothing that holds a string can be a global or a lambda capture, and neither can dynamic arrays,
+     hashtables or function values.
+   - Compound assignment targets can't contain calls: `t.find(h).value += 1;` is an error, so bind a
+     reference first.
 6. **The language is missing several C features.** There are no pointers, `for`, `break`, `continue`
    or `switch`. Use `countup`/`countdown`/`while`/`iterate`, plus a flag or an early `return`.
 7. **Declaration order doesn't matter, and there are no headers.** Every `.vc` file stands alone.
@@ -39,8 +44,9 @@ and `tests/run/*.vc` are working examples. Check them when this skill doesn't co
 | `string` | Owns a heap buffer; `+` joins, `+=` appends, copies duplicate, freed at scope exit |
 | `array<T,N>` | Static array: N packed elements; `{ ... }` must have exactly N values |
 | `array<T>` | Dynamic array: `.size`, `.capacity`, and methods (see below) |
+| `hashtable<T>`, `hashtable<T&>` | Items (or references) keyed by an `i64` hash; see below |
 | `enum E { a, b = 5, c };` | 4-byte values written `E.a`; `E.count`, `E.max`; only comparisons |
-| `struct S { ... };` | Fields with constant defaults, and methods |
+| `struct S { ... };` | Fields with constant defaults (not strings), and methods; `S s = { a, b };` |
 | `function R Name(params);` | A function type; values are lambdas |
 
 On its own, an integer literal is `i32`, or `i64`/`u64` if it's too big for `i32`. A float literal is `f64`.
@@ -80,6 +86,7 @@ i32 main()
 
     string name = "James";
     string msg = "hello " + name + "\n";
+    i64 h = name.hash;                        // 64-bit FNV-1a; "Dog".hash works too
     print("{} has {} items, ratio {:.2f}, hex {:#06x}\n", name, r.get(), ratio, v);
     string s = string.format("{:>8}|{:<5}|", name, Colour.blue);   // enums print by name
 
@@ -105,6 +112,7 @@ i32 main()
   - The index takes the bounds' integer type, and the bounds and step are read once.
   - Neither wraps past the type's min or max.
 - `iterate<index, item> arr { };` gives copies, and `iterate<index, item&> arr { };` gives references.
+  It works on static arrays, dynamic arrays and hashtables.
   `iterate arr fn;` calls `fn(item, index)`, so note that the order is reversed. The function type must
   take `(T &item, i32 index)` or `(T item, i32 index)`.
 - `x += v; -= *= /=` work on variables, fields, elements and references.
@@ -117,7 +125,34 @@ i32 main()
   - `append(v)` and `insert(i, v)` double the capacity when the array is full, to at least 4.
   - `setsize(n)` zeroes any new elements.
   - `setcapacity(n)`, `clear()` (keeps the buffer) and `free()`.
-- Elements can be numbers, bools, enums, structs or static arrays, but not strings or dynamic arrays.
+- Elements can be numbers, bools, enums, strings, structs or static arrays, but not dynamic arrays,
+  hashtables or function values.
+- `{ ... }` fills a static array, a dynamic array or a struct. For a struct the values go to its fields in
+  order, and any fields left out keep their defaults. Lists nest, as in `Person p = { { "Ada", "L" }, 36 };`.
+  They also work as the value of `append`, `insert` and `=`.
+- Strings inside structs and arrays are copied with them and freed with them.
+
+## Hashtables
+
+```c
+struct Item { string name; i32 value; };
+hashtable<Item> items;                        // hashtable<Item&> holds references instead
+Item dog = { "Dog", 5 };
+items.insert(dog.name.hash, dog);             // copies dog; the same hash again replaces the item
+items.insert("Cat".hash, { "Cat", 9 });
+Item &found := items.find("Dog".hash);        // empty reference if the hash isn't there
+if (found.valid) { found.value += 1; };
+bool has = items.contains("Yak".hash);
+bool gone = items.remove("Cat".hash);         // true if it was there
+iterate<i, it&> items { print("{} {}\n", it.name, it.value); };   // in no particular order
+```
+
+- Hashes are `i64`. `.size` is the number of items and `.capacity` the number of slots. The capacity doubles,
+  starting at 8, when the table would be more than 3/4 full.
+- `t.find(h)` can be used directly (`t.find(h).value = 3;`). If the hash isn't there, using the result
+  crashes, or reports and exits with code 3 in a `--debug` build. Check it with `.valid` or `contains` first.
+- `clear()` keeps the buffer, `free()` releases it, and `b = a;` copies every item.
+- Hashtables can be locals, references and reference parameters only.
 - `heapAllocations()` returns the number of live heap blocks. Tests end with it, to show that nothing
   leaked.
 

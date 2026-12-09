@@ -1,0 +1,99 @@
+// Strings inside structs and arrays: deep copies, and everything freed (heap 0 at the end).
+struct Name { string first; string last; };
+struct Person
+{
+    Name name;
+    i32 age = 30;
+    array<string, 2> tags;
+
+    void show() { print("{} {} ({}) [{}, {}]\n", name.first, name.last, age, tags[0], tags[1]); };
+};
+
+struct Point { i32 x; i32 y = 7; };
+Point gOrigin = { 1 };
+array<Point, 2> gPts = { { 1, 2 }, { 3 } };
+
+function void Visit(Person &, i32);
+
+void rename(Person &p, string &first) { p.name.first = first; };
+
+void run()
+{
+    Person a = { { "Ada", "Lovelace" }, 36, { "math", "code" } };
+    a.show();
+    Person b = a;                 // deep copy
+    b.name.first = "Bob";
+    b.tags[1] = "copy";
+    a.show();
+    b.show();
+    Person c;                     // defaults: empty strings, age 30
+    c.show();
+    c = b;
+    c.age += 1;
+    c.show();
+    c = { { "Cy" } };
+    c.show();
+    rename(c, "Cyd" + "ney");
+    c.show();
+
+    array<Person> people = { a, b };
+    people.append(c);
+    people.insert(0, { { "Zed", "Zulu" }, 9 });
+    people.append(people[1]);     // reads the array before it grows
+    iterate<i, p> people { p.name.first += "!"; print("{}: {}\n", i, p.name.first); };
+    iterate<i, p&> people { p.age += 100; };
+    Visit v = [] (Person &p, i32 i) { print("visit {} {} {}\n", i, p.name.first, p.age); };
+    iterate people v;
+    array<Person> more = people;
+    people.setsize(2);
+    people.setsize(3);
+    print("{} '{}' {}\n", people.size, people[2].name.first, people[2].age);
+    people.setcapacity(1);
+    print("{} {}\n", people.size, people[0].name.last);
+    more[0] = more[4];
+    more.clear();
+    more.append({ { "Last" } });
+    print("{} {}\n", more.size, more[0].name.first);
+
+    array<string> words = { "a", "bb" };
+    words.append("ccc");
+    words[0] = words[2] + words[1];
+    array<string, 3> fixed = { "x", "y", "z" };
+    array<string, 3> fixed2 = fixed;
+    fixed2[0] = "w";
+    iterate<i, w> words { print("{} ", w); };
+    iterate<i, w&> fixed2 { print("{} ", w); };
+    print("{}\n", fixed[0]);
+
+    hashtable<string> names;
+    names.insert(1, "one");
+    names.insert(2, "two");
+    names.insert(1, "uno");
+    string &n1 := names.find(1);
+    print("{} {} {}\n", n1, names.find(2), names.size);
+    hashtable<i32> nums;
+    countup<i> 1..20 { nums.insert(cast<i64>(i * i), i); };
+    print("{} {} {}\n", nums.find(49), nums.contains(50), nums.size);
+    i32 total = 0;
+    iterate<i, x> nums { total += x; };
+    print("total {}\n", total);
+    hashtable<Person> ps;
+    ps.insert(a.name.first.hash, a);
+    ps.insert(b.name.first.hash, b);
+    hashtable<Person> ps2 = ps;
+    ps.free();
+    iterate ps2 v;
+    hashtable<string&> wrefs;
+    wrefs.insert(0, words[0]);
+    wrefs.find(0) = "changed";
+    print("{} {}\n", words[0], Person.reflect.members[2].type.name);
+
+    print("{} {} {}\n", gOrigin.x, gOrigin.y, gPts[1].y);
+};
+
+i32 main()
+{
+    run();
+    print("heap {}\n", heapAllocations());
+    return 0;
+};

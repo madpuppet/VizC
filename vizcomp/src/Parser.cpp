@@ -5,7 +5,8 @@
 namespace viz {
 
 static bool isBuiltinTypeTok(Tok k) {
-    return k == Tok::KwNumeric || k == Tok::KwVoid || k == Tok::KwString || k == Tok::KwBool || k == Tok::KwArray;
+    return k == Tok::KwNumeric || k == Tok::KwVoid || k == Tok::KwString || k == Tok::KwBool || k == Tok::KwArray ||
+           k == Tok::KwHashtable;
 }
 
 const Token& Parser::peek(size_t ahead) const {
@@ -111,6 +112,16 @@ TypeRef Parser::parseType() {
         }
         t.name += ">";
         expect(Tok::Greater, "to close array<...>");
+        t.isRef = match(Tok::Amp);
+        return t;
+    }
+    case Tok::KwHashtable: { // hashtable<T> or hashtable<T&>; the item type is resolved by Sema
+        advance();
+        expect(Tok::Less, "after 'hashtable', as in hashtable<Item> or hashtable<Item&>");
+        t.elem = std::make_shared<TypeRef>(parseType());
+        t.isHashTable = true;
+        t.name = "hashtable<" + t.elem->name + (t.elem->isRef ? "&>" : ">");
+        expect(Tok::Greater, "to close hashtable<...>");
         t.isRef = match(Tok::Amp);
         return t;
     }

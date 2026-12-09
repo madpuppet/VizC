@@ -1,0 +1,2 @@
+// expect: hashtables have no '.count'
+i32 main() { hashtable<i32> t; return t.count; };

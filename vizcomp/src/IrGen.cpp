@@ -22,9 +22,11 @@ std::string llvmDouble(double d) {
 static const char* kEmptyFn =
     "{ [16 x i8] c\"\\00\\00\\00\\00\\00\\00\\00\\00\\00\\00\\00\\00\\00\\00\\00\\FF\", ptr null, ptr @vizc_fn_empty }";
 
+static std::string fieldDefault(const FieldDecl& f);
+
 static std::string defaultValue(const Type* t) {
     if (t->isFunction()) return kEmptyFn;
-    if (t->isString() || t->isDynArray()) return "zeroinitializer"; // empty: size 0, no buffer
+    if (t->isString() || t->isDynArray() || t->isHashTable()) return "zeroinitializer"; // empty: size 0, no buffer
     if (t->isArray()) { // every element starts at its default; all-zero elements need no list
         std::string d = defaultValue(t->elem);
         if (d == "0" || d == "0.0" || d == "zeroinitializer") return "zeroinitializer";
@@ -35,14 +37,16 @@ static std::string defaultValue(const Type* t) {
     if (!t->isStruct()) return t->isFloat() ? "0.0" : "0";
     std::string s = "{ ";
     const StructDecl* sd = t->structDecl;
-    for (size_t i = 0; i < sd->fields.size(); ++i) {
-        const FieldDecl& f = sd->fields[i];
-        std::string v = defaultValue(f.type.type);
-        ConstValue cv;
-        if (f.init && evalConstant(*f.init, cv, nullptr)) v = cv.isFloat ? llvmDouble(cv.f) : std::to_string(cv.i);
-        s += (i ? ", " : "") + f.type.type->llvmName + " " + v;
-    }
+    for (size_t i = 0; i < sd->fields.size(); ++i)
+        s += (i ? ", " : "") + sd->fields[i].type.type->llvmName + " " + fieldDefault(sd->fields[i]);
     return sd->fields.empty() ? "{}" : s + " }";
+}
+
+// A field's starting value: its default (e.g. "i32 count = 5;"), or its type's.
+static std::string fieldDefault(const FieldDecl& f) {
+    ConstValue cv;
+    if (f.init && evalConstant(*f.init, cv, nullptr)) return cv.isFloat ? llvmDouble(cv.f) : std::to_string(cv.i);
+    return defaultValue(f.type.type);
 }
 
 // i8/i16 values are extended to 32 bits at calls, as the C ABI expects (needed on non-Windows targets).
@@ -90,14 +94,25 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
     if (m.usesArrays) {
         out_ << "%vizc.arr = type { i32, i32, ptr } ; size, capacity, data\n"
                 "declare void @vizc_arr_init(ptr, i32, i64)\n"
-                "declare void @vizc_arr_copy(ptr, ptr, i64)\n"
-                "declare void @vizc_arr_release(ptr)\n"
+                "declare void @vizc_arr_copy(ptr, ptr, i64, ptr)\n"
+                "declare void @vizc_arr_release(ptr, i64, ptr)\n"
                 "declare void @vizc_bounds_fail(i64, i64) noreturn\n"
-                "declare void @vizc_arr_setsize(ptr, i32, i64)\n"
-                "declare void @vizc_arr_setcapacity(ptr, i32, i64)\n"
+                "declare void @vizc_arr_setsize(ptr, i32, i64, ptr)\n"
+                "declare void @vizc_arr_setcapacity(ptr, i32, i64, ptr)\n"
                 "declare ptr @vizc_arr_insert_slot(ptr, i32, i64)\n"
-                "declare void @vizc_arr_clear(ptr)\n\n";
+                "declare void @vizc_arr_clear(ptr, i64, ptr)\n"
+                "declare ptr @vizc_ht_insert_slot(ptr, i64, i64, i64, ptr)\n"
+                "declare ptr @vizc_ht_find(ptr, i64, i64, i64)\n"
+                "declare ptr @vizc_ht_find_ref(ptr, i64, i64, i64)\n"
+                "declare i32 @vizc_ht_remove(ptr, i64, i64, i64, ptr)\n"
+                "declare void @vizc_ht_clear(ptr, i64, i64, ptr)\n"
+                "declare void @vizc_ht_release(ptr, i64, i64, ptr)\n"
+                "declare void @vizc_ht_copy(ptr, ptr, i64, i64, ptr)\n"
+                "declare ptr @vizc_ht_next(ptr, ptr, i64, i64)\n\n";
     }
+    out_ << "declare void @vizc_each_drop(ptr, i64, i64, ptr)\n"
+            "declare void @vizc_each_clone(ptr, ptr, i64, i64, ptr)\n"
+            "declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)\n\n";
 
     // Strings and their literals. A literal's constant holds its bytes and the 0 terminator.
     if (m.usesStrings) {
@@ -119,6 +134,8 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
                 "declare void @vizc_str_append(ptr, ptr, i64)\n"
                 "declare void @vizc_str_append_str(ptr, ptr)\n"
                 "declare void @vizc_str_release(ptr)\n"
+                "declare i64 @vizc_str_hash(ptr)\n"
+                "declare i64 @vizc_hash_bytes(ptr, i64)\n"
                 "%vizc.fmtspec = type { i32, i32, i8, i8, i8, i8, i8, i8 } ; width, precision, fill, align, sign, #, 0, type\n"
                 "declare void @vizc_fmt_int(ptr, i64, i32, ptr)\n"
                 "declare void @vizc_fmt_float(ptr, double, ptr)\n"
@@ -170,6 +187,7 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
         hasMain |= fn->name == "main";
     }
     if (hasMain) emitEntryPoint();
+    emitHelpers();
     for (size_t i = 0; i < fmtSpecs_.size(); ++i) {
         const FormatSpec& s = fmtSpecs_[i];
         out_ << "@.fmtspec." << i << " = private unnamed_addr constant %vizc.fmtspec { i32 " << s.width << ", i32 "
@@ -234,6 +252,7 @@ static int reflectKind(const Type* t) {
     case TypeKind::Bool: return 15;
     case TypeKind::DynArray: return 16;
     case TypeKind::Void: return 17;
+    case TypeKind::HashTable: return 18;
     }
     return 17;
 }
@@ -299,7 +318,7 @@ void IrGen::emitReflection(const Module& m) {
                 params = "%vizc.arr { i32 " + n + ", i32 " + n + ", ptr @vizc.rtp." + sid + " }";
             }
         }
-        const Type* item = (t->isArray() || t->isDynArray()) ? t->elem : nullptr; // empty unless an array
+        const Type* item = (t->isArray() || t->isDynArray() || t->isHashTable()) ? t->elem : nullptr; // empty unless an array
         out_ << "@vizc.rt." << sid << " = private constant %reflect_type { i32 " << sid << ", " << name << ", i32 "
              << reflectKind(t) << ", i32 " << typeSize(t) << ", i32 " << (t->isArray() ? t->count : 0) << ", ptr "
              << reflectName(item) << ", " << members << ", " << entries << ", ptr " << reflectName(ret) << ", "
@@ -401,43 +420,10 @@ void IrGen::emitStmt(const Stmt& s) {
             break;
         }
         allocas_ << "  " << d.sym.irName << " = alloca " << t->llvmName << alignSuffix(t) << "\n";
-        if (t->isFunction()) {
-            if (d.init && d.init->kind == ExprKind::Lambda)
-                emitLambdaInto(static_cast<const LambdaExpr&>(*d.init), d.sym.irName);
-            else if (d.init) { // a copy duplicates heap captures
-                std::string src = emitAddr(*d.init);
-                body_ << "  call void @vizc_fn_copy(ptr " << d.sym.irName << ", ptr " << src << ")\n";
-            }
-            else
-                body_ << "  store %vizc.fn " << kEmptyFn << ", ptr " << d.sym.irName << ", align 8\n";
-            owned_.back().push_back({d.sym.irName, "vizc_fn_release"});
-            break;
-        }
-        if (t->isArray() && d.init && d.init->kind == ExprKind::InitList) {
-            emitArrayInto(static_cast<const InitListExpr&>(*d.init), d.sym.irName);
-            break;
-        }
-        if (t->isDynArray()) {
-            if (d.init && d.init->kind == ExprKind::InitList)
-                emitDynArrayInto(static_cast<const InitListExpr&>(*d.init), d.sym.irName);
-            else if (d.init) {
-                std::string src = emitAddr(*d.init);
-                body_ << "  call void @vizc_arr_copy(ptr " << d.sym.irName << ", ptr " << src << ", i64 "
-                      << typeSize(t->elem) << ")\n";
-            } else
-                body_ << "  store %vizc.arr zeroinitializer, ptr " << d.sym.irName << ", align 8\n";
-            owned_.back().push_back({d.sym.irName, "vizc_arr_release"});
-            break;
-        }
-        if (t->isString()) {
-            if (d.init) emitStringInto(*d.init, d.sym.irName);
-            else body_ << "  store %vizc.str zeroinitializer, ptr " << d.sym.irName << ", align 8\n";
-            owned_.back().push_back({d.sym.irName, "vizc_str_release"});
-            break;
-        }
-        // Locals without an initialiser start zeroed.
-        std::string v = d.init ? emitExpr(*d.init) : defaultValue(t);
-        body_ << "  store " << t->llvmName << " " << v << ", ptr " << d.sym.irName << alignSuffix(t) << "\n";
+        // Locals without an initialiser start at their type's default: zero, empty, or a struct's field defaults.
+        if (d.init) emitValueInto(*d.init, d.sym.irName);
+        else body_ << "  store " << t->llvmName << " " << defaultValue(t) << ", ptr " << d.sym.irName << alignSuffix(t) << "\n";
+        if (needsDrop(t)) owned_.back().push_back({d.sym.irName, t}); // freed when its block ends
         break;
     }
     case StmtKind::Assign: {
@@ -449,52 +435,14 @@ void IrGen::emitStmt(const Stmt& s) {
             break;
         }
         const Type* t = a.target->type;
-        if (t->isFunction()) {
+        if (needsDrop(t) || a.value->kind == ExprKind::InitList || a.value->kind == ExprKind::Lambda) {
+            // Build the new value aside first, since it may read the target (s = s + "x", a = { a[1], a[0] }),
+            // then free what the target held and move the new value in.
+            std::string tmpv = tempSlot(t);
+            emitValueInto(*a.value, tmpv);
             std::string dst = emitAddr(*a.target);
-            if (a.value->kind == ExprKind::Lambda) {
-                body_ << "  call void @vizc_fn_release(ptr " << dst << ")\n";
-                emitLambdaInto(static_cast<const LambdaExpr&>(*a.value), dst);
-            } else {
-                std::string src = emitAddr(*a.value);
-                body_ << "  call void @vizc_fn_assign(ptr " << dst << ", ptr " << src << ")\n";
-            }
-            break;
-        }
-        if (t->isArray() && a.value->kind == ExprKind::InitList) {
-            // Build the new value aside first, since the list may read the target (a = { a[1], a[0] }).
-            std::string tmpArr = tempSlot(t);
-            emitArrayInto(static_cast<const InitListExpr&>(*a.value), tmpArr);
-            std::string v = tmp();
-            body_ << "  " << v << " = load " << t->llvmName << ", ptr " << tmpArr << alignSuffix(t) << "\n";
-            std::string dst = emitAddr(*a.target);
-            body_ << "  store " << t->llvmName << " " << v << ", ptr " << dst << alignSuffix(t) << "\n";
-            break;
-        }
-        if (t->isDynArray()) {
-            std::string tmpArr = tempSlot(t);
-            if (a.value->kind == ExprKind::InitList)
-                emitDynArrayInto(static_cast<const InitListExpr&>(*a.value), tmpArr);
-            else {
-                std::string src = emitAddr(*a.value);
-                body_ << "  call void @vizc_arr_copy(ptr " << tmpArr << ", ptr " << src << ", i64 " << typeSize(t->elem)
-                      << ")\n";
-            }
-            std::string dst = emitAddr(*a.target);
-            body_ << "  call void @vizc_arr_release(ptr " << dst << ")\n";
-            std::string v = tmp();
-            body_ << "  " << v << " = load %vizc.arr, ptr " << tmpArr << ", align 8\n";
-            body_ << "  store %vizc.arr " << v << ", ptr " << dst << ", align 8\n";
-            break;
-        }
-        if (t->isString()) {
-            // Build the new value first (it may read the target, as in s = s + "x"), then replace the old one.
-            std::string tmpStr = tempString();
-            emitStringInto(*a.value, tmpStr);
-            std::string dst = emitAddr(*a.target);
-            body_ << "  call void @vizc_str_release(ptr " << dst << ")\n";
-            std::string v = tmp();
-            body_ << "  " << v << " = load %vizc.str, ptr " << tmpStr << ", align 8\n";
-            body_ << "  store %vizc.str " << v << ", ptr " << dst << ", align 8\n";
+            if (needsDrop(t)) emitDrop(dst, t);
+            emitMove(dst, tmpv, t);
             break;
         }
         std::string v = emitExpr(*a.value);
@@ -551,12 +499,19 @@ void IrGen::emitStmt(const Stmt& s) {
         // A hidden i64 counter drives the loop; each pass copies it into the index variable, so the body
         // can change its index or item without changing which element comes next. A dynamic array's size
         // and data pointer are read again on every pass, because the body may resize it.
+        // A hashtable is walked slot by slot with a hidden cursor; the index counts the items seen.
         auto& it = static_cast<const IterateStmt&>(s);
         const Type* at = it.array->type;
         const Type* et = at->elem;
         std::string base = emitAddr(*it.array); // the array (or its header) stays put, so this is computed once
         std::string ctr = "%.iter" + std::to_string(++labelCounter_);
         allocas_ << "  " << ctr << " = alloca i64, align 8\n";
+        std::string cursor;
+        if (at->isHashTable()) {
+            cursor = ctr + ".cursor";
+            allocas_ << "  " << cursor << " = alloca i32, align 4\n";
+            body_ << "  store i32 0, ptr " << cursor << ", align 4\n";
+        }
         allocas_ << "  " << it.indexSym.irName << " = alloca i32, align 4\n";
         if (it.itemSym.isRef) allocas_ << "  " << it.itemSym.irName << " = alloca ptr, align 8\n";
         else allocas_ << "  " << it.itemSym.irName << " = alloca " << et->llvmName << alignSuffix(et) << "\n";
@@ -567,21 +522,34 @@ void IrGen::emitStmt(const Stmt& s) {
         startBlock(cond);
         std::string i = tmp(), c = tmp();
         body_ << "  " << i << " = load i64, ptr " << ctr << ", align 8\n";
-        std::string count;
-        if (at->isArray()) count = std::to_string(at->count);
-        else {
-            std::string size = tmp();
-            count = tmp();
-            body_ << "  " << size << " = load i32, ptr " << base << ", align 8\n";
-            body_ << "  " << count << " = zext i32 " << size << " to i64\n";
+        std::string slot;
+        if (at->isHashTable()) {
+            unsigned ss, io;
+            htLayout(at, ss, io);
+            slot = tmp();
+            body_ << "  " << slot << " = call ptr @vizc_ht_next(ptr " << base << ", ptr " << cursor << ", i64 " << ss
+                  << ", i64 " << io << ")\n";
+            body_ << "  " << c << " = icmp ne ptr " << slot << ", null\n";
+        } else {
+            std::string count;
+            if (at->isArray()) count = std::to_string(at->count);
+            else {
+                std::string size = tmp();
+                count = tmp();
+                body_ << "  " << size << " = load i32, ptr " << base << ", align 8\n";
+                body_ << "  " << count << " = zext i32 " << size << " to i64\n";
+            }
+            body_ << "  " << c << " = icmp ult i64 " << i << ", " << count << "\n";
         }
-        body_ << "  " << c << " = icmp ult i64 " << i << ", " << count << "\n";
         body_ << "  br i1 " << c << ", label %" << bodyL << ", label %" << end << "\n";
         startBlock(bodyL);
         std::string i32v = tmp(), p = tmp();
         body_ << "  " << i32v << " = trunc i64 " << i << " to i32\n";
         body_ << "  store i32 " << i32v << ", ptr " << it.indexSym.irName << ", align 4\n";
-        if (at->isArray()) {
+        if (at->isHashTable()) {
+            if (at->elemIsRef) body_ << "  " << p << " = load ptr, ptr " << slot << ", align 8\n"; // the reference held
+            else p = slot;
+        } else if (at->isArray()) {
             body_ << "  " << p << " = getelementptr inbounds " << at->llvmName << ", ptr " << base << ", i64 0, i64 " << i
                   << "\n";
         } else {
@@ -590,15 +558,20 @@ void IrGen::emitStmt(const Stmt& s) {
             body_ << "  " << data << " = load ptr, ptr " << dataPtr << ", align 8\n";
             body_ << "  " << p << " = getelementptr inbounds " << et->llvmName << ", ptr " << data << ", i64 " << i << "\n";
         }
+        // A copied item that owns heap memory is the pass's own, freed when the pass ends.
+        owned_.emplace_back();
         if (it.itemSym.isRef) {
             body_ << "  store ptr " << p << ", ptr " << it.itemSym.irName << ", align 8\n";
         } else {
-            std::string v = tmp();
-            body_ << "  " << v << " = load " << et->llvmName << ", ptr " << p << alignSuffix(et) << "\n";
-            body_ << "  store " << et->llvmName << " " << v << ", ptr " << it.itemSym.irName << alignSuffix(et) << "\n";
+            emitClone(it.itemSym.irName, p, et);
+            if (needsDrop(et)) owned_.back().push_back({it.itemSym.irName, et});
         }
         emitStmt(*it.body);
-        if (!terminated_) body_ << "  br label %" << next << "\n";
+        if (!terminated_) {
+            releaseScopes(owned_.size() - 1);
+            body_ << "  br label %" << next << "\n";
+        }
+        owned_.pop_back();
         startBlock(next);
         std::string i2 = tmp(), i3 = tmp();
         body_ << "  " << i2 << " = load i64, ptr " << ctr << ", align 8\n";
@@ -783,6 +756,19 @@ std::string IrGen::emitAddr(const Expr& e) {
         return t;
     }
     case ExprKind::Reflect: return reflectName(static_cast<const ReflectExpr&>(e).target);
+    case ExprKind::MethodCall: { // table.find(hash): the item, or null (an empty reference)
+        auto& c = static_cast<const MethodCallExpr&>(e);
+        const Type* ht = c.object->type;
+        unsigned ss, io;
+        htLayout(ht, ss, io);
+        std::string h = emitExpr(*c.args[0]);
+        std::string base = emitAddr(*c.object);
+        std::string p = tmp();
+        body_ << "  " << p << " = call ptr @vizc_ht_find" << (ht->elemIsRef ? "_ref" : "") << "(ptr " << base << ", i64 "
+              << h << ", i64 " << ss << ", i64 " << io << ")\n";
+        if (check) refCheck(p, e, "find(...)");
+        return p;
+    }
     default: return "undef"; // Sema guarantees lvalues
     }
 }
@@ -844,9 +830,7 @@ std::string IrGen::emitCall(const FuncDecl& fn, const std::string* thisPtr, cons
 // slot that the caller releases after the call.
 std::string IrGen::callArg(const Param& p, const Expr& arg, std::vector<std::string>& temps) {
     if (!p.type.isRef) return emitExpr(arg);
-    bool lvalue = arg.kind == ExprKind::VarRef || arg.kind == ExprKind::Member || arg.kind == ExprKind::This ||
-                  arg.kind == ExprKind::Index || arg.kind == ExprKind::Reflect;
-    if (lvalue) return addrNoRefCheck(arg); // passing a reference on (even an empty one) isn't a use
+    if (addressable(arg)) return addrNoRefCheck(arg); // passing a reference on (even an empty one) isn't a use
     std::string t = tempString();
     emitStringInto(arg, t);
     temps.push_back(t);
@@ -866,6 +850,8 @@ std::string IrGen::emitExpr(const Expr& e) {
     case ExprKind::Index:
     case ExprKind::Reflect:
     case ExprKind::Member: {
+        if (e.kind == ExprKind::Member && static_cast<const MemberExpr&>(e).stringHash)
+            return emitStringHash(static_cast<const MemberExpr&>(e));
         if (e.kind == ExprKind::Member && static_cast<const MemberExpr&>(e).arrayProp >= 0) {
             auto& m = static_cast<const MemberExpr&>(e);
             const Type* at = m.object->type;
@@ -970,6 +956,13 @@ std::string IrGen::emitExpr(const Expr& e) {
             emitArrayMethod(c);
             return "";
         }
+        if (c.hashMethod == MethodCallExpr::HashMethod::Find) { // the item's value
+            std::string addr = emitAddr(e);
+            std::string t = tmp();
+            body_ << "  " << t << " = load " << e.type->llvmName << ", ptr " << addr << alignSuffix(e.type) << "\n";
+            return t;
+        }
+        if (c.hashMethod != MethodCallExpr::HashMethod::None) return emitHashMethod(c);
         std::string self = emitAddr(*c.object);
         return emitCall(*c.fn, &self, c.args);
     }
@@ -1003,7 +996,7 @@ std::string IrGen::bytePtr(const std::string& base, int offset) {
 void IrGen::releaseScopes(size_t downTo) {
     for (size_t i = owned_.size(); i-- > downTo;)
         for (auto it = owned_[i].rbegin(); it != owned_[i].rend(); ++it)
-            body_ << "  call void @" << it->second << "(ptr " << it->first << ")\n";
+            emitDrop(it->first, it->second);
 }
 
 // Builds a function value at `dst` (which holds nothing that needs releasing).
@@ -1104,14 +1097,21 @@ void IrGen::emitArrayMethod(const MethodCallExpr& c) {
         std::string n = emitExpr(*c.args[0]);
         std::string arr = emitAddr(*c.object);
         body_ << "  call void @vizc_arr_" << (c.arrayMethod == AM::SetSize ? "setsize" : "setcapacity") << "(ptr " << arr
-              << ", i32 " << n << ", i64 " << es << ")\n";
+              << ", i32 " << n << ", i64 " << es << ", ptr " << dropFn(et) << ")\n";
         return;
     }
     case AM::Insert:
     case AM::Append: {
         // The value is computed first, so it may read the array (a.append(a[0])) before the buffer moves.
         std::string index = c.arrayMethod == AM::Insert ? emitExpr(*c.args[0]) : "";
-        std::string v = emitExpr(*c.args.back());
+        const Expr& item = *c.args.back();
+        bool built = needsDrop(et) || item.kind == ExprKind::InitList; // built aside, then moved into its slot
+        std::string v;
+        if (built) {
+            v = tempSlot(et);
+            emitValueInto(item, v);
+        } else
+            v = emitExpr(item);
         std::string arr = emitAddr(*c.object);
         if (c.arrayMethod == AM::Append) {
             index = tmp();
@@ -1120,13 +1120,15 @@ void IrGen::emitArrayMethod(const MethodCallExpr& c) {
         std::string slot = tmp();
         body_ << "  " << slot << " = call ptr @vizc_arr_insert_slot(ptr " << arr << ", i32 " << index << ", i64 " << es
               << ")\n";
-        body_ << "  store " << et->llvmName << " " << v << ", ptr " << slot << alignSuffix(et) << "\n";
+        if (built) emitMove(slot, v, et);
+        else body_ << "  store " << et->llvmName << " " << v << ", ptr " << slot << alignSuffix(et) << "\n";
         return;
     }
     case AM::Clear:
     case AM::Free: {
         std::string arr = emitAddr(*c.object);
-        body_ << "  call void @vizc_arr_" << (c.arrayMethod == AM::Clear ? "clear" : "release") << "(ptr " << arr << ")\n";
+        body_ << "  call void @vizc_arr_" << (c.arrayMethod == AM::Clear ? "clear" : "release") << "(ptr " << arr
+              << ", i64 " << es << ", ptr " << dropFn(et) << ")\n";
         return;
     }
     case AM::None: return;
@@ -1151,13 +1153,7 @@ void IrGen::emitArrayInto(const InitListExpr& l, const std::string& dst) {
     for (size_t i = 0; i < l.items.size(); ++i) {
         std::string p = tmp();
         body_ << "  " << p << " = getelementptr inbounds " << at->llvmName << ", ptr " << dst << ", i64 0, i64 " << i << "\n";
-        const Expr& item = *l.items[i];
-        if (item.kind == ExprKind::InitList) {
-            emitArrayInto(static_cast<const InitListExpr&>(item), p);
-            continue;
-        }
-        std::string v = emitExpr(item);
-        body_ << "  store " << at->elem->llvmName << " " << v << ", ptr " << p << alignSuffix(at->elem) << "\n";
+        emitValueInto(*l.items[i], p);
     }
 }
 
@@ -1172,18 +1168,22 @@ void IrGen::emitDynArrayInto(const InitListExpr& l, const std::string& dst) {
     for (size_t i = 0; i < l.items.size(); ++i) {
         std::string p = tmp();
         body_ << "  " << p << " = getelementptr inbounds " << et->llvmName << ", ptr " << data << ", i64 " << i << "\n";
-        const Expr& item = *l.items[i];
-        if (item.kind == ExprKind::InitList) {
-            emitArrayInto(static_cast<const InitListExpr&>(item), p);
-            continue;
-        }
-        std::string v = emitExpr(item);
-        body_ << "  store " << et->llvmName << " " << v << ", ptr " << p << alignSuffix(et) << "\n";
+        emitValueInto(*l.items[i], p);
     }
 }
 
 // The constant for a global array's { ... } initialiser.
 std::string IrGen::constInit(const Expr& e, const Type* t) {
+    if (e.kind == ExprKind::InitList && t->isStruct()) { // fields left out keep their defaults
+        auto& l = static_cast<const InitListExpr&>(e);
+        auto& fields = t->structDecl->fields;
+        if (fields.empty()) return "{}";
+        std::string s = "{ ";
+        for (size_t i = 0; i < fields.size(); ++i)
+            s += (i ? ", " : "") + fields[i].type.type->llvmName + " " +
+                 (i < l.items.size() ? constInit(*l.items[i], fields[i].type.type) : fieldDefault(fields[i]));
+        return s + " }";
+    }
     if (e.kind == ExprKind::InitList) {
         auto& l = static_cast<const InitListExpr&>(e);
         std::string s = "[";
@@ -1234,9 +1234,7 @@ void IrGen::emitFormatInto(const FormatExpr& f, const std::string& dst) {
     for (auto& a : f.args) {
         const Type* t = a->type;
         if (t->isString()) {
-            bool lvalue = a->kind == ExprKind::VarRef || a->kind == ExprKind::Member || a->kind == ExprKind::Index ||
-                          a->kind == ExprKind::This;
-            if (lvalue) vals.push_back(emitAddr(*a));
+            if (addressable(*a)) vals.push_back(emitAddr(*a));
             else {
                 std::string s = tempString();
                 emitStringInto(*a, s);
@@ -1292,6 +1290,275 @@ void IrGen::appendString(const std::string& dst, const Expr& e) {
         std::string src = emitAddr(e);
         body_ << "  call void @vizc_str_append_str(ptr " << dst << ", ptr " << src << ")\n";
     }
+}
+
+// --------------------------------------------------------- values that own heap memory
+
+bool IrGen::addressable(const Expr& e) const {
+    switch (e.kind) {
+    case ExprKind::VarRef:
+    case ExprKind::This:
+    case ExprKind::Index:
+    case ExprKind::Reflect: return true;
+    case ExprKind::Member: {
+        auto& m = static_cast<const MemberExpr&>(e);
+        return m.arrayProp < 0 && !m.stringHash;
+    }
+    case ExprKind::MethodCall:
+        return static_cast<const MethodCallExpr&>(e).hashMethod == MethodCallExpr::HashMethod::Find;
+    default: return false;
+    }
+}
+
+// Builds the value of e at dst, which holds nothing that needs freeing. Values that own heap memory are
+// cloned from where they are; { ... } lists, strings and lambdas are built in place.
+void IrGen::emitValueInto(const Expr& e, const std::string& dst) {
+    const Type* t = e.type;
+    if (e.kind == ExprKind::Lambda) {
+        emitLambdaInto(static_cast<const LambdaExpr&>(e), dst);
+        return;
+    }
+    if (t->isString()) {
+        emitStringInto(e, dst);
+        return;
+    }
+    if (e.kind == ExprKind::InitList) {
+        auto& l = static_cast<const InitListExpr&>(e);
+        if (t->isArray()) emitArrayInto(l, dst);
+        else if (t->isDynArray()) emitDynArrayInto(l, dst);
+        else emitStructInto(l, dst);
+        return;
+    }
+    if (needsDrop(t)) {
+        emitClone(dst, emitAddr(e), t);
+        return;
+    }
+    std::string v = emitExpr(e);
+    body_ << "  store " << t->llvmName << " " << v << ", ptr " << dst << alignSuffix(t) << "\n";
+}
+
+// { a, b }: the struct's defaults first, then each listed field in order.
+void IrGen::emitStructInto(const InitListExpr& l, const std::string& dst) {
+    const Type* t = l.type;
+    body_ << "  store " << t->llvmName << " " << defaultValue(t) << ", ptr " << dst << alignSuffix(t) << "\n";
+    for (size_t i = 0; i < l.items.size(); ++i) {
+        std::string p = tmp();
+        body_ << "  " << p << " = getelementptr inbounds " << t->llvmName << ", ptr " << dst << ", i32 0, i32 " << i << "\n";
+        emitValueInto(*l.items[i], p); // the default of a field that owns memory is empty, so nothing is lost
+    }
+}
+
+// Moves the value at src to dst (a byte copy: src must not be dropped afterwards).
+void IrGen::emitMove(const std::string& dst, const std::string& src, const Type* t) {
+    std::string v = tmp();
+    body_ << "  " << v << " = load " << t->llvmName << ", ptr " << src << alignSuffix(t) << "\n";
+    body_ << "  store " << t->llvmName << " " << v << ", ptr " << dst << alignSuffix(t) << "\n";
+}
+
+// Frees what the value at p owns.
+void IrGen::emitDrop(const std::string& p, const Type* t) {
+    switch (t->kind) {
+    case TypeKind::String: body_ << "  call void @vizc_str_release(ptr " << p << ")\n"; return;
+    case TypeKind::Function: body_ << "  call void @vizc_fn_release(ptr " << p << ")\n"; return;
+    case TypeKind::DynArray:
+        body_ << "  call void @vizc_arr_release(ptr " << p << ", i64 " << typeSize(t->elem) << ", ptr " << dropFn(t->elem)
+              << ")\n";
+        return;
+    case TypeKind::HashTable: {
+        unsigned ss, io;
+        htLayout(t, ss, io);
+        body_ << "  call void @vizc_ht_release(ptr " << p << ", i64 " << ss << ", i64 " << io << ", ptr "
+              << (t->elemIsRef ? std::string("null") : dropFn(t->elem)) << ")\n";
+        return;
+    }
+    default:
+        if (needsDrop(t)) body_ << "  call void " << dropFn(t) << "(ptr " << p << ")\n";
+        return;
+    }
+}
+
+// dst = a copy of the value at src, where dst holds nothing that needs freeing.
+void IrGen::emitClone(const std::string& dst, const std::string& src, const Type* t) {
+    switch (t->kind) {
+    case TypeKind::String: body_ << "  call void @vizc_str_copy(ptr " << dst << ", ptr " << src << ")\n"; return;
+    case TypeKind::Function: body_ << "  call void @vizc_fn_copy(ptr " << dst << ", ptr " << src << ")\n"; return;
+    case TypeKind::DynArray:
+        body_ << "  call void @vizc_arr_copy(ptr " << dst << ", ptr " << src << ", i64 " << typeSize(t->elem) << ", ptr "
+              << cloneFn(t->elem) << ")\n";
+        return;
+    case TypeKind::HashTable: {
+        unsigned ss, io;
+        htLayout(t, ss, io);
+        body_ << "  call void @vizc_ht_copy(ptr " << dst << ", ptr " << src << ", i64 " << ss << ", i64 " << io << ", ptr "
+              << (t->elemIsRef ? std::string("null") : cloneFn(t->elem)) << ")\n";
+        return;
+    }
+    default:
+        if (needsDrop(t)) body_ << "  call void " << cloneFn(t) << "(ptr " << dst << ", ptr " << src << ")\n";
+        else emitMove(dst, src, t); // plain bytes
+        return;
+    }
+}
+
+// The function that drops one value of type t, for the runtime to call on elements: null if there's
+// nothing to free.
+std::string IrGen::dropFn(const Type* t) {
+    if (!needsDrop(t)) return "null";
+    if (t->isString()) return "@vizc_str_release";
+    if (t->isFunction()) return "@vizc_fn_release";
+    auto it = dropNames_.find(t);
+    if (it != dropNames_.end()) return it->second;
+    std::string name = "@vizc.drop." + std::to_string(dropNames_.size());
+    dropNames_[t] = name;
+    helpers_.push_back({t, false, name});
+    return name;
+}
+
+std::string IrGen::cloneFn(const Type* t) {
+    if (!needsDrop(t)) return "null";
+    if (t->isString()) return "@vizc_str_copy";
+    if (t->isFunction()) return "@vizc_fn_copy";
+    auto it = cloneNames_.find(t);
+    if (it != cloneNames_.end()) return it->second;
+    std::string name = "@vizc.clone." + std::to_string(cloneNames_.size());
+    cloneNames_[t] = name;
+    helpers_.push_back({t, true, name});
+    return name;
+}
+
+// The drop and clone functions of structs and static arrays that own heap memory (and of other types the
+// runtime needs one for). Making one can ask for more, e.g. for a struct inside a struct.
+void IrGen::emitHelpers() {
+    for (size_t h = 0; h < helpers_.size(); ++h) {
+        Helper hp = helpers_[h];
+        const Type* t = hp.type;
+        allocas_.str("");
+        body_.str("");
+        tmpCounter_ = 0;
+        if (t->isStruct()) {
+            auto& fields = t->structDecl->fields;
+            if (hp.clone)
+                body_ << "  call void @llvm.memcpy.p0.p0.i64(ptr %d, ptr %s, i64 " << typeSize(t) << ", i1 false)\n";
+            for (size_t i = 0; i < fields.size(); ++i) {
+                const Type* ft = fields[i].type.type;
+                if (fields[i].type.isRef || !needsDrop(ft)) continue;
+                std::string a = tmp();
+                body_ << "  " << a << " = getelementptr inbounds " << t->llvmName << ", ptr " << (hp.clone ? "%d" : "%p")
+                      << ", i32 0, i32 " << i << "\n";
+                if (hp.clone) {
+                    std::string b = tmp();
+                    body_ << "  " << b << " = getelementptr inbounds " << t->llvmName << ", ptr %s, i32 0, i32 " << i << "\n";
+                    emitClone(a, b, ft);
+                } else
+                    emitDrop(a, ft);
+            }
+        } else if (t->isArray()) {
+            std::string n = std::to_string(t->count), es = std::to_string(typeSize(t->elem));
+            if (hp.clone)
+                body_ << "  call void @vizc_each_clone(ptr %d, ptr %s, i64 " << n << ", i64 " << es << ", ptr "
+                      << cloneFn(t->elem) << ")\n";
+            else
+                body_ << "  call void @vizc_each_drop(ptr %p, i64 " << n << ", i64 " << es << ", ptr " << dropFn(t->elem)
+                      << ")\n";
+        } else if (hp.clone)
+            emitClone("%d", "%s", t);
+        else
+            emitDrop("%p", t);
+        out_ << "define internal void " << hp.name << (hp.clone ? "(ptr %d, ptr %s)" : "(ptr %p)") << " {\nentry:\n"
+             << allocas_.str() << body_.str() << "  ret void\n}\n\n";
+    }
+}
+
+// --------------------------------------------------------------------- hashtables
+
+// A slot is the i64 hash, a used byte at 8, then the item (a pointer for hashtable<T&>) at itemOffset.
+void IrGen::htLayout(const Type* t, unsigned& slotSize, unsigned& itemOffset) const {
+    unsigned size = t->elemIsRef ? 8 : typeSize(t->elem);
+    unsigned align = t->elemIsRef ? 8 : typeAlign(t->elem);
+    itemOffset = (9 + align - 1) / align * align;
+    unsigned slotAlign = align > 8 ? align : 8;
+    slotSize = (itemOffset + size + slotAlign - 1) / slotAlign * slotAlign;
+}
+
+// t.insert(hash, item), t.contains(hash), t.remove(hash), t.clear(), t.free(). (find is an lvalue: emitAddr.)
+std::string IrGen::emitHashMethod(const MethodCallExpr& c) {
+    using HM = MethodCallExpr::HashMethod;
+    const Type* ht = c.object->type;
+    const Type* et = ht->elem;
+    unsigned ss, io;
+    htLayout(ht, ss, io);
+    std::string layout = ", i64 " + std::to_string(ss) + ", i64 " + std::to_string(io);
+    std::string drop = ht->elemIsRef ? std::string("null") : dropFn(et);
+    switch (c.hashMethod) {
+    case HM::Insert: {
+        // The item is computed first, since it may read the table (t.insert(h2, t.find(h1))) before slots move.
+        std::string h = emitExpr(*c.args[0]);
+        const Expr& item = *c.args[1];
+        std::string v;
+        bool built = !ht->elemIsRef && (needsDrop(et) || item.kind == ExprKind::InitList);
+        if (ht->elemIsRef) v = emitAddr(item); // the address to refer to
+        else if (built) {
+            v = tempSlot(et);
+            emitValueInto(item, v);
+        } else
+            v = emitExpr(item);
+        std::string base = emitAddr(*c.object);
+        std::string slot = tmp();
+        body_ << "  " << slot << " = call ptr @vizc_ht_insert_slot(ptr " << base << ", i64 " << h << layout << ", ptr "
+              << drop << ")\n";
+        if (ht->elemIsRef) body_ << "  store ptr " << v << ", ptr " << slot << ", align 8\n";
+        else if (built) emitMove(slot, v, et);
+        else body_ << "  store " << et->llvmName << " " << v << ", ptr " << slot << alignSuffix(et) << "\n";
+        return "";
+    }
+    case HM::Contains: {
+        std::string h = emitExpr(*c.args[0]);
+        std::string base = emitAddr(*c.object);
+        std::string p = tmp(), r = tmp();
+        body_ << "  " << p << " = call ptr @vizc_ht_find(ptr " << base << ", i64 " << h << layout << ")\n";
+        body_ << "  " << r << " = icmp ne ptr " << p << ", null\n";
+        return r;
+    }
+    case HM::Remove: {
+        std::string h = emitExpr(*c.args[0]);
+        std::string base = emitAddr(*c.object);
+        std::string n = tmp(), r = tmp();
+        body_ << "  " << n << " = call i32 @vizc_ht_remove(ptr " << base << ", i64 " << h << layout << ", ptr " << drop
+              << ")\n";
+        body_ << "  " << r << " = icmp ne i32 " << n << ", 0\n";
+        return r;
+    }
+    case HM::Clear:
+    case HM::Free: {
+        std::string base = emitAddr(*c.object);
+        body_ << "  call void @vizc_ht_" << (c.hashMethod == HM::Clear ? "clear" : "release") << "(ptr " << base << layout
+              << ", ptr " << drop << ")\n";
+        return "";
+    }
+    default: return "";
+    }
+}
+
+// s.hash: 64-bit FNV-1a of the string's bytes. A literal is hashed where it is; a temporary is built,
+// hashed and freed.
+std::string IrGen::emitStringHash(const MemberExpr& m) {
+    const Expr& s = *m.object;
+    std::string h = tmp();
+    if (s.kind == ExprKind::StringLit) {
+        auto& lit = static_cast<const StringLitExpr&>(s);
+        body_ << "  " << h << " = call i64 @vizc_hash_bytes(ptr " << lit.irName << ", i64 " << lit.value.size() << ")\n";
+        return h;
+    }
+    if (addressable(s)) {
+        std::string p = emitAddr(s);
+        body_ << "  " << h << " = call i64 @vizc_str_hash(ptr " << p << ")\n";
+        return h;
+    }
+    std::string t = tempString();
+    emitStringInto(s, t);
+    body_ << "  " << h << " = call i64 @vizc_str_hash(ptr " << t << ")\n";
+    body_ << "  call void @vizc_str_release(ptr " << t << ")\n";
+    return h;
 }
 
 } // namespace viz

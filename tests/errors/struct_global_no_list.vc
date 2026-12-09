@@ -1,0 +1,2 @@
+// expect: a global struct needs a { ... } list of constants
+struct S { i32 a; }; S h; S g = h; i32 main() { return 0; };
