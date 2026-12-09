@@ -618,6 +618,8 @@ std::string IrGen::emitAddr(const Expr& e) {
 }
 
 std::string IrGen::emitCast(const std::string& v, const Type* from, const Type* to) {
+    if (from->isEnum()) from = Type::i32(); // an enum is held as an i32
+    if (to->isEnum()) to = Type::i32();
     if (from == to) return v;
     if (to->isBool()) { // non-zero is true
         std::string t = tmp();
@@ -801,6 +803,7 @@ std::string IrGen::emitExpr(const Expr& e) {
         return emitCall(*c.fn, &self, c.args);
     }
     case ExprKind::Lambda: break; // only stored into variables, by emitLambdaInto
+    case ExprKind::EnumValue: return std::to_string(static_cast<const EnumValueExpr&>(e).value);
     }
     return "undef";
 }

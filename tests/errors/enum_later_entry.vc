@@ -1,0 +1,2 @@
+// expect: enum entry 'c' is used before its value is known; only earlier entries can be used
+enum E { a = c, b, c };

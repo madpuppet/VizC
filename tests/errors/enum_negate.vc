@@ -1,0 +1,3 @@
+// expect: unary '-' needs a number, not enum E
+enum E { a };
+void f() { E x = -E.a; };

@@ -1,0 +1,2 @@
+// expect: enum 'E' needs at least one entry
+enum E { };

@@ -6,8 +6,9 @@ namespace viz {
 
 struct StructDecl;
 struct FuncTypeDecl;
+struct EnumDecl;
 
-enum class TypeKind { Void, I8, U8, I16, U16, I32, U32, I64, U64, F32, F64, Bool, String, Array, DynArray, Struct, Function };
+enum class TypeKind { Void, I8, U8, I16, U16, I32, U32, I64, U64, F32, F64, Bool, String, Array, DynArray, Struct, Function, Enum };
 
 // Built-in types are singletons; struct and function types are owned by their declarations,
 // so types compare by pointer.
@@ -19,6 +20,7 @@ struct Type {
     unsigned align = 0;   // bytes; 0 lets LLVM pick (structs)
     bool isSigned = false;
     StructDecl* structDecl = nullptr;
+    EnumDecl* enumDecl = nullptr;     // for enums: stored as a 4-byte integer (llvm i32)
     FuncTypeDecl* funcDecl = nullptr; // for function types: "function i32 Callback(i32);"
     const Type* elem = nullptr;       // arrays: the element type
     uint64_t count = 0;               // static arrays: the number of elements
@@ -29,6 +31,7 @@ struct Type {
     bool isNumeric() const { return isInteger() || isFloat(); }
     bool isStruct() const { return kind == TypeKind::Struct; }
     bool isFunction() const { return kind == TypeKind::Function; }
+    bool isEnum() const { return kind == TypeKind::Enum; }
     bool isString() const { return kind == TypeKind::String; }
     bool isBool() const { return kind == TypeKind::Bool; }
     bool isArray() const { return kind == TypeKind::Array; }       // array<T,N>: N packed T

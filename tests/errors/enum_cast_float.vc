@@ -1,0 +1,3 @@
+// expect: cannot cast between E and f32; enums convert to and from integers
+enum E { a };
+void f() { f32 x = cast<f32>(E.a); };

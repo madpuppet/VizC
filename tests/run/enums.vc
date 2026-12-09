@@ -1,0 +1,79 @@
+// Enums: 4-byte values, MyEnum.entry, MyEnum.count and MyEnum.max. Must print exactly enums.expected.
+
+enum MyEnum
+{
+    entry1,
+    entry2,
+    entry3 = entry2
+};
+
+enum Colour { red = 1, green, blue = green * 4, alpha = -3, last, };
+
+struct Pixel
+{
+    Colour colour = Colour.blue;
+    u8 brightness;
+};
+
+Colour favourite = Colour.green;
+i32 colourCount = Colour.count;
+
+Colour next(Colour c)
+{
+    if (c == Colour.red) { return Colour.green; }
+    elif (c == Colour.green) { return Colour.blue; };
+    return Colour.red;
+};
+
+void show(Colour c) { printI32(cast<i32>(c)); printString(" "); };
+
+void demo()
+{
+    // values count up from 0, and "= entry2" copies an earlier entry
+    printI32(cast<i32>(MyEnum.entry1)); printI32(cast<i32>(MyEnum.entry2)); printI32(cast<i32>(MyEnum.entry3));
+    printNewline();                                                     // 011
+    printI32(MyEnum.count); printString(" "); printI32(MyEnum.max); printNewline();   // 3 1
+
+    // after "= value", entries count up from that value
+    show(Colour.red); show(Colour.green); show(Colour.blue); show(Colour.alpha); show(Colour.last);
+    printNewline();                                                     // 1 2 8 -3 -2
+    printI32(Colour.count); printString(" "); printI32(Colour.max); printNewline();   // 5 8
+
+    // variables, parameters, returns, comparisons
+    Colour c = Colour.red;
+    c = next(c);
+    show(c); printNewline();                                            // 2
+    printBool(c == Colour.green); printBool(c != Colour.blue); printBool(c < Colour.blue);
+    printNewline();                                                     // truetruetrue
+    Colour unset;
+    show(unset);                                                        // 0 (zeroed, even with no 0 entry)
+    printNewline();
+
+    // 4 bytes, in structs, globals and arrays
+    Pixel p;
+    show(p.colour);                                                     // 8 (the field default)
+    printI32(cast<i32>(p.brightness)); printNewline();                  // 0
+    show(favourite); printI32(colourCount); printNewline();             // 2 5
+
+    array<i32, Colour.count> perColour;
+    printI32(perColour.size); printNewline();                           // 5
+    array<Colour> palette = { Colour.blue, Colour.red };
+    palette.append(Colour.alpha);
+    iterate<i, col> palette { show(col); };
+    printNewline();                                                     // 8 1 -3
+
+    // casts to and from integers
+    MyEnum m = cast<MyEnum>(1);
+    printBool(m == MyEnum.entry3); printNewline();                      // true
+    u8 small = cast<u8>(Colour.blue);
+    printU8(small); printNewline();                                     // 8
+    countup<i> 0..MyEnum.max { printI32(i); };
+    printNewline();                                                     // 01
+};
+
+i32 main()
+{
+    demo();
+    printI32(heapAllocations()); printNewline();   // 0
+    return 0;
+};

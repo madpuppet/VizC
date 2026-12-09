@@ -22,6 +22,8 @@ struct TypeRef {
     // array<T,N> (arrayCount = N) or array<T> (arrayCount = 0): the element type, resolved by Sema.
     std::shared_ptr<TypeRef> elem;
     uint64_t arrayCount = 0;
+    // array<T, MyEnum.count>: a size taken from an enum, resolved by Sema
+    std::string countEnum, countMember;
 };
 
 // A TypeRef for an already-known type.
@@ -48,7 +50,7 @@ struct VarSymbol {
 
 // ---------------------------------------------------------------- expressions
 
-enum class ExprKind { IntLit, FloatLit, StringLit, BoolLit, Index, InitList, VarRef, This, Member, Unary, Binary, Call, MethodCall, Cast, Lambda };
+enum class ExprKind { IntLit, FloatLit, StringLit, BoolLit, Index, InitList, VarRef, This, Member, Unary, Binary, Call, MethodCall, Cast, Lambda, EnumValue };
 
 struct Expr {
     ExprKind kind;
@@ -79,6 +81,12 @@ struct StringLitExpr : Expr {
     std::string value; // bytes, without the 0 terminator
     std::string irName; // set by Sema: "@.str.N", the constant holding value + "\0"
     StringLitExpr(SourceLoc l, std::string v) : Expr(ExprKind::StringLit, l), value(std::move(v)) {}
+};
+
+// MyEnum.entry (type MyEnum), or MyEnum.count / MyEnum.max (type i32): a constant made by Sema.
+struct EnumValueExpr : Expr {
+    int64_t value;
+    EnumValueExpr(SourceLoc l, int64_t v, const Type* t) : Expr(ExprKind::EnumValue, l), value(v) { type = t; }
 };
 
 struct VarRefExpr : Expr {
@@ -334,6 +342,28 @@ struct FuncTypeDecl {
     Type type;
 };
 
+// enum MyEnum { a, b, c = b };  Entries count up from 0 (or from the value before); "= value" sets one,
+// using literals and earlier entries. Stored as 4 bytes.
+struct EnumEntry {
+    std::string name;
+    SourceLoc loc;
+    ExprPtr init; // may be null
+    int64_t value = 0; // set by Sema
+};
+
+struct EnumDecl {
+    std::string name;
+    SourceLoc loc;
+    std::vector<EnumEntry> entries;
+    int64_t maxValue = 0; // set by Sema
+    Type type;
+    const EnumEntry* find(const std::string& n) const {
+        for (auto& e : entries)
+            if (e.name == n) return &e;
+        return nullptr;
+    }
+};
+
 struct GlobalVarDecl {
     TypeRef type;
     std::string name;
@@ -346,6 +376,7 @@ struct GlobalVarDecl {
 struct Module {
     std::vector<std::unique_ptr<StructDecl>> structs;
     std::vector<std::unique_ptr<FuncTypeDecl>> funcTypes;
+    std::vector<std::unique_ptr<EnumDecl>> enums;
     std::vector<std::unique_ptr<GlobalVarDecl>> globals;
     std::vector<std::unique_ptr<FuncDecl>> funcs;
     std::vector<LambdaExpr*> lambdas; // filled in by Sema; owned by the expressions

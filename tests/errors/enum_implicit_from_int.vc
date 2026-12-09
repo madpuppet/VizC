@@ -1,0 +1,3 @@
+// expect: cannot implicitly convert i32 to E in initialiser of 'x'
+enum E { a, b };
+void f() { E x = 1; };

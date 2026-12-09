@@ -26,6 +26,7 @@
     <File Path="tests/run/countdown.vc" />
     <File Path="tests/run/countdown_step.vc" />
     <File Path="tests/run/while.vc" />
+    <File Path="tests/run/enums.vc" />
     <File Path="tests/run_tests.ps1" />
   </Folder>
   <Folder Name="/runtime/">

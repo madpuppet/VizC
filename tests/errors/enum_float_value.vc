@@ -1,0 +1,2 @@
+// expect: an enum value must be an integer made of literals and earlier entries
+enum E { a = 1.5 };

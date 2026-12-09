@@ -1,0 +1,3 @@
+// expect: an array size can use E.count or E.max, not .a
+enum E { a, b };
+array<i32, E.a> g;

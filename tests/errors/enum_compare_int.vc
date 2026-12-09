@@ -1,0 +1,3 @@
+// expect: cannot implicitly convert i32 to E in operator '=='
+enum E { a, b };
+bool f(E x) { return x == 1; };

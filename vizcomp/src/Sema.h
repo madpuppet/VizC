@@ -17,6 +17,8 @@ private:
     void collect(Module& m);
     bool resolveType(TypeRef& t, const char* context, bool allowVoid, bool allowStruct);
     void checkStructCycles(Module& m);
+    void checkEnum(EnumDecl& e);
+    bool enumMember(ExprPtr& e);
     void declareFunction(FuncDecl& fn);
     void checkFunction(FuncDecl& fn, std::vector<Capture>* captures = nullptr);
     void checkLambda(LambdaExpr& l, const Type* fnType);
@@ -40,6 +42,7 @@ private:
     Diagnostics& diag_;
     std::unordered_map<std::string, StructDecl*> structs_;
     std::unordered_map<std::string, FuncTypeDecl*> funcTypes_;
+    std::unordered_map<std::string, EnumDecl*> enums_;
     std::unordered_map<std::string, VarSymbol*> globals_;
     std::unordered_map<std::string, FuncDecl*> funcs_;
     std::unordered_map<std::string, SourceLoc> irNames_; // every top-level IR symbol

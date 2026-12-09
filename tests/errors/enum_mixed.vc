@@ -1,0 +1,4 @@
+// expect: needs both sides to be the same type, not E and F
+enum E { a };
+enum F { a };
+bool f(E x, F y) { return x == y; };

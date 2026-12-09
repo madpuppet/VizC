@@ -1,0 +1,2 @@
+// expect: duplicate enum entry 'a'
+enum E { a, b, a };

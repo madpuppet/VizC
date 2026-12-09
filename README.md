@@ -242,6 +242,27 @@ i32 useIt()
   * Elements can be numbers, bools, structs or static arrays. Static arrays can be locals, globals (with a
     list of constants), struct fields, lambda captures and reference parameters. Dynamic arrays can be
     locals, references and reference parameters (`array<i32> &values`).
+* **Enums:** a named set of values, stored as 4-byte integers (an `i32`).
+  ```
+  enum MyEnum
+  {
+      entry1,          // 0
+      entry2,          // 1
+      entry3 = entry2  // 1
+  };
+  MyEnum e = MyEnum.entry2;
+  ```
+  * Entries count up from 0, and after an `= value` they count up from that value. A value can use
+    integer literals, earlier entries by their bare name, and arithmetic (`blue = green * 4`). It must
+    fit in an `i32`. A trailing `,` after the last entry is allowed.
+  * Write an entry as `MyEnum.entry2`. `MyEnum.count` is the number of entries and `MyEnum.max` the
+    largest entry value, both `i32` constants. They can also size a static array:
+    `array<i32, MyEnum.count> perEntry;`. Entries can't be called `count` or `max`.
+  * An enum is its own type: there are no implicit conversions, not even from literals. Use
+    `cast<i32>(e)` and `cast<MyEnum>(n)`. A cast from an integer isn't checked against the entries.
+  * Enums can be compared with `== != < > <= >=` against the same enum, but not used in arithmetic.
+    They work as variables, parameters, return values, struct fields (with defaults), globals and
+    array elements. One that isn't initialised starts at 0, even if no entry is 0.
 * **While loops:** `while (condition) { ... };` tests the condition before every pass, so the body may run
   zero times. Like `if`, the condition must be a `bool` (`while (n != 0)`, not `while (n)`), and the loop
   ends with `};`. `return` works inside the body.

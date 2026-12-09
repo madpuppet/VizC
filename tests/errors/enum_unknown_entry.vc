@@ -1,0 +1,3 @@
+// expect: enum 'E' has no entry 'c'
+enum E { a, b };
+void f() { E x = E.c; };

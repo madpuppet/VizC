@@ -1,0 +1,2 @@
+// expect: enum value is out of range: enums are stored as 4-byte integers (i32)
+enum E { a = 3000000000 };

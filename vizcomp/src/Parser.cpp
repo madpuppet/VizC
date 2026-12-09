@@ -93,12 +93,20 @@ TypeRef Parser::parseType() {
         if (t.elem->isRef) fail(t.elem->loc, "arrays can't hold references");
         t.name = "array<" + t.elem->name;
         if (match(Tok::Comma)) {
-            const Token& n = peek();
-            if (n.kind != Tok::IntLit || n.intValue == 0 || n.intValue > 0x7FFFFFFF)
-                fail(n.loc, "a static array's size must be a positive integer literal, as in array<i32,4>");
-            advance();
-            t.arrayCount = n.intValue;
-            t.name += "," + n.text;
+            if (check(Tok::Ident) && peek(1).kind == Tok::Dot && peek(2).kind == Tok::Ident) {
+                t.countEnum = advance().text; // array<T, MyEnum.count>; Sema sets the size
+                advance();
+                t.countMember = advance().text;
+                t.name += "," + t.countEnum + "." + t.countMember;
+                t.arrayCount = 1;             // static, for now
+            } else {
+                const Token& n = peek();
+                if (n.kind != Tok::IntLit || n.intValue == 0 || n.intValue > 0x7FFFFFFF)
+                    fail(n.loc, "a static array's size must be a positive integer literal or MyEnum.count, as in array<i32,4>");
+                advance();
+                t.arrayCount = n.intValue;
+                t.name += "," + n.text;
+            }
         }
         t.name += ">";
         expect(Tok::Greater, "to close array<...>");
@@ -121,6 +129,10 @@ void Parser::parseTopLevel(Module& m) {
     }
     if (check(Tok::KwFunction)) {
         m.funcTypes.push_back(parseFuncType());
+        return;
+    }
+    if (check(Tok::KwEnum)) {
+        m.enums.push_back(parseEnum());
         return;
     }
 
@@ -259,6 +271,28 @@ std::unique_ptr<FuncDecl> Parser::parseFunctionRest(TypeRef ret, std::string nam
     fn->body = parseBlock();
     expect(Tok::Semi, "after function body"); // every declaration ends with ';', including functions and methods
     return fn;
+}
+
+// enum Name { a, b = 5, c = b };   (a trailing ',' is allowed)
+std::unique_ptr<EnumDecl> Parser::parseEnum() {
+    expect(Tok::KwEnum, "");
+    const Token& name = expect(Tok::Ident, "for enum name");
+    auto e = std::make_unique<EnumDecl>();
+    e->name = name.text;
+    e->loc = name.loc;
+    expect(Tok::LBrace, "to open the enum's entries");
+    while (!check(Tok::RBrace) && !check(Tok::Eof)) {
+        const Token& en = expect(Tok::Ident, "for an enum entry name");
+        EnumEntry entry;
+        entry.name = en.text;
+        entry.loc = en.loc;
+        if (match(Tok::Assign)) entry.init = parseExpr();
+        e->entries.push_back(std::move(entry));
+        if (!match(Tok::Comma)) break;
+    }
+    expect(Tok::RBrace, "to close the enum (entries are separated by ',')");
+    expect(Tok::Semi, "after enum declaration (it ends with '};')");
+    return e;
 }
 
 std::unique_ptr<BlockStmt> Parser::parseBlock() {

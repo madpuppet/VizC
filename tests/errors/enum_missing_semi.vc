@@ -1,0 +1,3 @@
+// expect: after enum declaration (it ends with '};')
+enum E { a, b }
+i32 main() { return 0; };

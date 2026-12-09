@@ -1,0 +1,3 @@
+// expect: operator '+' needs numbers, not enum E; enums can only be compared
+enum E { a, b };
+void f() { E x = E.a + E.b; };

@@ -1,0 +1,2 @@
+// expect: an enum entry can't be called 'count': E.count is built in
+enum E { a, count };

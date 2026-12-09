@@ -92,6 +92,27 @@ void Sema::run(Module& m) {
 bool Sema::resolveType(TypeRef& t, const char* context, bool allowVoid, bool allowStruct) {
     if (!t.type && t.elem) { // array<T,N> or array<T>
         if (!resolveType(*t.elem, "an array element type", false, true)) return false;
+        if (!t.countEnum.empty()) { // array<T, MyEnum.count>
+            auto en = enums_.find(t.countEnum);
+            if (en == enums_.end()) {
+                diag_.error(t.loc, "unknown enum '" + t.countEnum + "' in the array size");
+                return false;
+            }
+            int64_t n = t.countMember == "count" ? static_cast<int64_t>(en->second->entries.size())
+                        : t.countMember == "max"  ? en->second->maxValue
+                                                  : -1;
+            if (t.countMember != "count" && t.countMember != "max") {
+                diag_.error(t.loc, "an array size can use " + t.countEnum + ".count or " + t.countEnum + ".max, not ." +
+                                       t.countMember);
+                return false;
+            }
+            if (n <= 0) {
+                diag_.error(t.loc, "array size " + t.countEnum + "." + t.countMember + " is " + std::to_string(n) +
+                                       "; a static array needs at least 1 element");
+                return false;
+            }
+            t.arrayCount = static_cast<uint64_t>(n);
+        }
         const Type* et = t.elem->type;
         if (et->ownsHeap()) {
             diag_.error(t.elem->loc, "arrays of " + et->name + " aren't supported yet; elements must be numbers, bools, "
@@ -108,6 +129,8 @@ bool Sema::resolveType(TypeRef& t, const char* context, bool allowVoid, bool all
             t.type = &it->second->type;
         } else if (auto ft = funcTypes_.find(t.name); ft != funcTypes_.end()) {
             t.type = &ft->second->type;
+        } else if (auto en = enums_.find(t.name); en != enums_.end()) {
+            t.type = &en->second->type;
         } else {
             diag_.error(t.loc, "unknown type '" + t.name + "'");
             return false;
@@ -140,6 +163,108 @@ bool Sema::resolveType(TypeRef& t, const char* context, bool allowVoid, bool all
     return true;
 }
 
+// Works out each entry's value: the one before plus 1 (0 for the first), or its "= value", which can use
+// literals, earlier entries (by bare name) and arithmetic.
+void Sema::checkEnum(EnumDecl& en) {
+    if (en.entries.empty()) {
+        diag_.error(en.loc, "enum '" + en.name + "' needs at least one entry");
+        return;
+    }
+    int64_t next = 0;
+    bool first = true;
+    for (size_t i = 0; i < en.entries.size(); ++i) {
+        auto& entry = en.entries[i];
+        if (entry.name == "count" || entry.name == "max")
+            diag_.error(entry.loc, "an enum entry can't be called '" + entry.name + "': " + en.name + "." + entry.name +
+                                       " is built in");
+        for (size_t j = 0; j < i; ++j)
+            if (en.entries[j].name == entry.name) diag_.error(entry.loc, "duplicate enum entry '" + entry.name + "'");
+        int64_t value = next;
+        if (entry.init) {
+            // Replace each earlier entry's name with its value, then fold the expression.
+            bool ok = true;
+            std::function<void(ExprPtr&)> subst = [&](ExprPtr& x) {
+                switch (x->kind) {
+                case ExprKind::VarRef: {
+                    auto& v = static_cast<VarRefExpr&>(*x);
+                    for (size_t j = 0; j < i; ++j)
+                        if (en.entries[j].name == v.name) {
+                            x = std::make_unique<IntLitExpr>(v.loc, en.entries[j].value);
+                            return;
+                        }
+                    bool later = false;
+                    for (size_t j = i; j < en.entries.size(); ++j) later = later || en.entries[j].name == v.name;
+                    diag_.error(v.loc, later ? "enum entry '" + v.name + "' is used before its value is known; only earlier entries can be used"
+                                             : "'" + v.name + "' is not an earlier entry of enum '" + en.name + "'");
+                    ok = false;
+                    return;
+                }
+                case ExprKind::Unary: subst(static_cast<UnaryExpr&>(*x).operand); return;
+                case ExprKind::Binary:
+                    subst(static_cast<BinaryExpr&>(*x).lhs);
+                    subst(static_cast<BinaryExpr&>(*x).rhs);
+                    return;
+                case ExprKind::IntLit: return;
+                default:
+                    diag_.error(x->loc, "an enum value must be an integer made of literals and earlier entries");
+                    ok = false;
+                    return;
+                }
+            };
+            subst(entry.init);
+            if (!ok) continue;
+            checkExpr(entry.init);
+            ConstValue cv;
+            if (!entry.init->type) continue;
+            if (!entry.init->type->isInteger() || !evalConstant(*entry.init, cv, &diag_) || cv.isFloat) {
+                diag_.error(entry.init->loc, "an enum value must be an integer made of literals and earlier entries");
+                continue;
+            }
+            if (cv.i < INT32_MIN || cv.i > INT32_MAX || (entry.init->type->kind == TypeKind::U64 && cv.i < 0)) {
+                diag_.error(entry.init->loc, "enum value is out of range: enums are stored as 4-byte integers (i32)");
+                continue;
+            }
+            value = cv.i;
+        } else if (!first && next > INT32_MAX) {
+            diag_.error(entry.loc, "enum entry '" + entry.name + "' would be " + std::to_string(next) +
+                                       ", which is out of range for a 4-byte integer (i32)");
+        }
+        entry.value = value;
+        next = value + 1;
+        if (first || value > en.maxValue) en.maxValue = value;
+        first = false;
+    }
+}
+
+// MyEnum.entry is a constant of type MyEnum; MyEnum.count (number of entries) and MyEnum.max (largest
+// entry value) are i32 constants. A variable, global or field with the enum's name hides it.
+bool Sema::enumMember(ExprPtr& e) {
+    auto& m = static_cast<MemberExpr&>(*e);
+    if (m.object->kind != ExprKind::VarRef) return false;
+    const std::string& name = static_cast<VarRefExpr&>(*m.object).name;
+    auto it = enums_.find(name);
+    if (it == enums_.end() || lookupVar(name) || globals_.count(name) ||
+        (curFn_ && curFn_->owner && curFn_->owner->findField(name) >= 0))
+        return false;
+    EnumDecl& en = *it->second;
+    SourceLoc loc = m.loc;
+    if (m.member == "count") {
+        e = std::make_unique<EnumValueExpr>(loc, static_cast<int64_t>(en.entries.size()), Type::i32());
+        return true;
+    }
+    if (m.member == "max") {
+        e = std::make_unique<EnumValueExpr>(loc, en.maxValue, Type::i32());
+        return true;
+    }
+    const EnumEntry* entry = en.find(m.member);
+    if (!entry) {
+        diag_.error(loc, "enum '" + en.name + "' has no entry '" + m.member + "'");
+        return true; // leaves e untyped
+    }
+    e = std::make_unique<EnumValueExpr>(loc, entry->value, &en.type);
+    return true;
+}
+
 void Sema::collect(Module& m) {
     auto claimIrName = [&](const std::string& ir, SourceLoc loc, const std::string& what) {
         auto [it, inserted] = irNames_.emplace(ir, loc);
@@ -162,9 +287,26 @@ void Sema::collect(Module& m) {
         s->type.structDecl = s.get();
     }
 
+    // Enums: "enum Color { red, green };", stored as 4-byte integers. Their values are worked out here,
+    // since they only use literals and earlier entries.
+    for (auto& en : m.enums) {
+        if (structs_.count(en->name) || !enums_.emplace(en->name, en.get()).second) {
+            diag_.error(en->loc, "type '" + en->name + "' is already declared");
+            continue;
+        }
+        en->type.kind = TypeKind::Enum;
+        en->type.name = en->name;
+        en->type.llvmName = "i32";
+        en->type.bits = 32;
+        en->type.align = 4;
+        en->type.isSigned = true;
+        en->type.enumDecl = en.get();
+        checkEnum(*en);
+    }
+
     // Function types: "function i32 Callback(i32);"
     for (auto& f : m.funcTypes) {
-        if (structs_.count(f->name) || !funcTypes_.emplace(f->name, f.get()).second) {
+        if (structs_.count(f->name) || enums_.count(f->name) || !funcTypes_.emplace(f->name, f.get()).second) {
             diag_.error(f->loc, "type '" + f->name + "' is already declared");
             continue;
         }
@@ -791,6 +933,11 @@ bool Sema::coerce(ExprPtr& e, const Type* to, const std::string& context) {
         diag_.error(e->loc, "cannot convert " + e->type->name + " to " + to->name + " in " + context);
         return false;
     }
+    if (e->type->isEnum() || to->isEnum()) { // even literals don't adapt to or from an enum
+        diag_.error(e->loc, "cannot implicitly convert " + e->type->name + " to " + to->name + " in " + context +
+                                "; VIZC has no implicit conversions, use cast<" + to->name + ">(value)");
+        return false;
+    }
 
     if (e->kind == ExprKind::IntLit) {
         auto& lit = static_cast<IntLitExpr&>(*e);
@@ -952,6 +1099,7 @@ void Sema::checkExpr(ExprPtr& e) {
         break;
 
     case ExprKind::Member: {
+        if (enumMember(e)) break; // MyEnum.entry, MyEnum.count, MyEnum.max
         auto& m = static_cast<MemberExpr&>(*e);
         checkExpr(m.object);
         if (!m.object->type) break;
@@ -1001,6 +1149,10 @@ void Sema::checkExpr(ExprPtr& e) {
         if (!requireValue(*u.operand, "an operand of unary '-'")) break;
         if (u.operand->type->isBool()) {
             diag_.error(u.loc, "unary '-' needs a number, not a bool; use '!' for logical not");
+            break;
+        }
+        if (u.operand->type->isEnum()) {
+            diag_.error(u.loc, "unary '-' needs a number, not enum " + u.operand->type->name + "; use cast<i32>(value)");
             break;
         }
         u.type = u.operand->type;
@@ -1074,6 +1226,11 @@ void Sema::checkExpr(ExprPtr& e) {
             b.type = Type::boolean();
             break;
         }
+        if (common->isEnum()) {
+            diag_.error(b.loc, std::string("operator '") + opSpelling(b.op) + "' needs numbers, not enum " + common->name +
+                                   "; enums can only be compared, so use cast<i32>(value) for arithmetic");
+            break;
+        }
         if (common->isBool()) {
             diag_.error(b.loc, std::string("operator '") + opSpelling(b.op) + "' needs numbers, not bools" +
                                    (b.op == Tok::Amp || b.op == Tok::Pipe ? "; use && or ||" : ""));
@@ -1098,6 +1255,18 @@ void Sema::checkExpr(ExprPtr& e) {
             const Type* other = c.target.type->isBool() ? c.operand->type : c.target.type;
             if (!other->isInteger() && !other->isBool()) {
                 diag_.error(c.loc, "cannot cast between bool and " + other->name + "; bools convert to and from integers");
+                break;
+            }
+            c.type = c.target.type;
+            break;
+        }
+        // Enums convert to and from integers. An integer cast to an enum is not checked against its entries.
+        if (c.target.type->isEnum() || c.operand->type->isEnum()) {
+            const Type* other = c.target.type->isEnum() ? c.operand->type : c.target.type;
+            if (!other->isInteger() && c.target.type != c.operand->type) {
+                const Type* en = c.target.type->isEnum() ? c.target.type : c.operand->type;
+                diag_.error(c.loc, "cannot cast between " + en->name + " and " + other->name +
+                                       "; enums convert to and from integers");
                 break;
             }
             c.type = c.target.type;
@@ -1289,6 +1458,8 @@ void Sema::checkExpr(ExprPtr& e) {
         diag_.error(e->loc, "a { ... } list can only initialise or be assigned to an array");
         break;
 
+    case ExprKind::EnumValue: break; // made by Sema, already typed
+
     case ExprKind::Lambda:
         diag_.error(e->loc, "a lambda can only be stored in a variable of a function type, e.g. "
                             "'Callback cb = [x] (i32 p) { return p + x; };'");
@@ -1435,7 +1606,8 @@ static void wrapTo(ConstValue& v, const Type* t) {
     case TypeKind::U8: v.i = static_cast<uint8_t>(v.i); break;
     case TypeKind::I16: v.i = static_cast<int16_t>(static_cast<uint16_t>(v.i)); break;
     case TypeKind::U16: v.i = static_cast<uint16_t>(v.i); break;
-    case TypeKind::I32: v.i = static_cast<int32_t>(static_cast<uint32_t>(v.i)); break;
+    case TypeKind::I32:
+    case TypeKind::Enum: v.i = static_cast<int32_t>(static_cast<uint32_t>(v.i)); break;
     case TypeKind::U32: v.i = static_cast<uint32_t>(v.i); break;
     case TypeKind::F32: v.f = static_cast<double>(static_cast<float>(v.f)); break;
     default: break; // i64 and u64 are held as their 64-bit pattern
@@ -1444,6 +1616,9 @@ static void wrapTo(ConstValue& v, const Type* t) {
 
 bool evalConstant(const Expr& e, ConstValue& out, Diagnostics* diag) {
     switch (e.kind) {
+    case ExprKind::EnumValue:
+        out = {false, static_cast<const EnumValueExpr&>(e).value, 0.0};
+        return true;
     case ExprKind::IntLit:
         out = {false, static_cast<const IntLitExpr&>(e).value, 0.0};
         return true;
