@@ -411,8 +411,8 @@ real destroy functions for captured values, and the visualisation features.
 
 ## Writing VIZC with Claude
 
-`docs/skill/SKILL.md` is a Claude skill that summarises the language, its rules and how to build and test
-programs, with a complete example in `docs/skill/example.vc`.
+`.claude/skills/vizc-programming/SKILL.md` is a Claude Code project skill (loaded only in sessions opened in this repo) that summarises the language, its rules and how to build and test
+programs, with a complete example in `.claude/skills/vizc-programming/example.vc`.
 
 ## Tests
 

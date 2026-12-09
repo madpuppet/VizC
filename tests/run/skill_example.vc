@@ -1,4 +1,4 @@
-// The example program from docs/skill/SKILL.md (kept compiling). Must print exactly skill_example.expected.
+// The example program from .claude/skills/vizc-programming/SKILL.md (kept compiling). Must print exactly skill_example.expected.
 enum Shape { circle, square, triangle };
 
 struct Item

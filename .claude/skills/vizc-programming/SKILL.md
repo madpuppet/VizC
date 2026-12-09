@@ -176,5 +176,5 @@ vizcomp app.vc --list --map       # keep the .ll and write the linker map
 5. Add the trailing `;` after every `}` that closes a declaration or statement.
 6. Compile with `--debug` while developing.
 
-A complete program that uses most of the language is in `docs/skill/example.vc`, and it is also tested
+A complete program that uses most of the language is in `.claude/skills/vizc-programming/example.vc`, and it is also tested
 as `tests/run/skill_example.vc`.
