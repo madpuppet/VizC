@@ -8,7 +8,7 @@ struct StructDecl;
 struct FuncTypeDecl;
 struct EnumDecl;
 
-enum class TypeKind { Void, I8, U8, I16, U16, I32, U32, I64, U64, F32, F64, Bool, String, Array, DynArray, Struct, Function, Enum, HashTable };
+enum class TypeKind { Void, I8, U8, I16, U16, I32, U32, I64, U64, F32, F64, Bool, String, Array, DynArray, Struct, Function, Enum, HashTable, Pointer };
 
 // Built-in types are singletons; struct and function types are owned by their declarations,
 // so types compare by pointer.
@@ -38,6 +38,7 @@ struct Type {
     bool isArray() const { return kind == TypeKind::Array; }       // array<T,N>: N packed T
     bool isDynArray() const { return kind == TypeKind::DynArray; } // array<T>: size, capacity, data pointer
     bool isHashTable() const { return kind == TypeKind::HashTable; } // hashtable<T>: size, capacity, slots
+    bool isPointer() const { return kind == TypeKind::Pointer; } // pointer: an object's address and its reflect_type
     // Holds a heap buffer that copies duplicate and scope exit frees.
     bool ownsHeap() const {
         return kind == TypeKind::String || kind == TypeKind::DynArray || kind == TypeKind::Function ||
@@ -61,7 +62,10 @@ struct Type {
     static const Type* array(const Type* elem, uint64_t count, bool dynamic);
     // hashtable<elem> or hashtable<elem&>; interned like arrays.
     static const Type* hashtable(const Type* elem, bool refs);
-    static const Type* boolean(); // "bool": true or false, 1 byte in memory
+    static const Type* boolean();
+    // "pointer": 16 bytes, bytes 0..7 the address of the object it points at (0 when empty), 8..15 the
+    // address of that object's reflect_type.
+    static const Type* pointer(); // "bool": true or false, 1 byte in memory
     // The built-in numeric type spelled `name` ("u16", "f32", ...), or null.
     static const Type* numeric(const std::string& name);
 };

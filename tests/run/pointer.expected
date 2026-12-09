@@ -1,0 +1,19 @@
+empty
+points at a i32 (4 bytes)
+  i32 41
+count 42
+count 52
+points at a Item (24 bytes)
+  item Dog 5
+bump: not an i32
+dog 99
+Colour enum
+green
+0: i32
+1: string
+2: string
+Dog!
+holder Dog! true
+false false
+Item
+pointer

@@ -1,0 +1,2 @@
+// expect: cannot convert i32 to pointer in initialiser of 'p'
+i32 main() { i32 n; pointer p = n; return 0; };

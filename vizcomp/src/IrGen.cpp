@@ -26,7 +26,8 @@ static std::string fieldDefault(const FieldDecl& f);
 
 static std::string defaultValue(const Type* t) {
     if (t->isFunction()) return kEmptyFn;
-    if (t->isString() || t->isDynArray() || t->isHashTable()) return "zeroinitializer"; // empty: size 0, no buffer
+    if (t->isString() || t->isDynArray() || t->isHashTable() || t->isPointer())
+        return "zeroinitializer"; // empty: size 0, no buffer (a pointer: points at nothing)
     if (t->isArray()) { // every element starts at its default; all-zero elements need no list
         std::string d = defaultValue(t->elem);
         if (d == "0" || d == "0.0" || d == "zeroinitializer") return "zeroinitializer";
@@ -86,6 +87,7 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
     if (m.usesReflection)
         for (auto& s : m.builtinStructs) emitStructType(*s);
     if (!m.structs.empty() || m.usesReflection) out_ << "\n";
+    out_ << "%vizc.ptr = type { ptr, ptr } ; object, its reflect_type\n";
     out_ << "declare void @vizc_loop_step_fail(i64, i32) noreturn\n";
     if (debug_) out_ << "declare void @vizc_ref_fail(ptr) noreturn\n";
     out_ << "\n";
@@ -253,6 +255,7 @@ static int reflectKind(const Type* t) {
     case TypeKind::DynArray: return 16;
     case TypeKind::Void: return 17;
     case TypeKind::HashTable: return 18;
+    case TypeKind::Pointer: return 19;
     }
     return 17;
 }
@@ -421,13 +424,20 @@ void IrGen::emitStmt(const Stmt& s) {
         }
         allocas_ << "  " << d.sym.irName << " = alloca " << t->llvmName << alignSuffix(t) << "\n";
         // Locals without an initialiser start at their type's default: zero, empty, or a struct's field defaults.
-        if (d.init) emitValueInto(*d.init, d.sym.irName);
+        if (d.init && d.initIsBind) emitPointerBind(*d.init, d.sym.irName); // pointer p := object;
+        else if (d.init) emitValueInto(*d.init, d.sym.irName);
         else body_ << "  store " << t->llvmName << " " << defaultValue(t) << ", ptr " << d.sym.irName << alignSuffix(t) << "\n";
         if (needsDrop(t)) owned_.back().push_back({d.sym.irName, t}); // freed when its block ends
         break;
     }
     case StmtKind::Assign: {
         auto& a = static_cast<const AssignStmt&>(s);
+        bool refVar = a.target->kind == ExprKind::VarRef && static_cast<const VarRefExpr&>(*a.target).sym->isRef;
+        if (a.isBind && !refVar) { // p := object; for a pointer variable, field or element
+            std::string dst = emitAddr(*a.target);
+            emitPointerBind(*a.value, dst);
+            break;
+        }
         if (a.isBind) { // store the new target's address in the reference's own slot
             std::string target = addrNoRefCheck(*a.value);
             body_ << "  store ptr " << target << ", ptr " << static_cast<const VarRefExpr&>(*a.target).sym->irName
@@ -743,6 +753,12 @@ std::string IrGen::emitAddr(const Expr& e) {
     }
     case ExprKind::Member: {
         auto& m = static_cast<const MemberExpr&>(e);
+        if (m.pointerType) { // p.type: the reflect_type stored in the pointer (null when it's empty)
+            std::string v = emitExpr(*m.object), t = tmp();
+            body_ << "  " << t << " = extractvalue %vizc.ptr " << v << ", 1\n";
+            if (check) refCheck(t, e, "type");
+            return t;
+        }
         std::string base = emitAddr(*m.object);
         std::string t = tmp();
         body_ << "  " << t << " = getelementptr inbounds " << m.object->type->llvmName << ", ptr " << base
@@ -756,6 +772,17 @@ std::string IrGen::emitAddr(const Expr& e) {
         return t;
     }
     case ExprKind::Reflect: return reflectName(static_cast<const ReflectExpr&>(e).target);
+    case ExprKind::PtrDeref: { // T &r := p; p's object if its reflect_type is T's, otherwise empty
+        auto& d = static_cast<const PtrDerefExpr&>(e);
+        std::string v = emitExpr(*d.pointer);
+        std::string obj = tmp(), rt = tmp(), same = tmp(), r = tmp();
+        body_ << "  " << obj << " = extractvalue %vizc.ptr " << v << ", 0\n";
+        body_ << "  " << rt << " = extractvalue %vizc.ptr " << v << ", 1\n";
+        body_ << "  " << same << " = icmp eq ptr " << rt << ", " << reflectName(e.type) << "\n";
+        body_ << "  " << r << " = select i1 " << same << ", ptr " << obj << ", ptr null\n";
+        if (check) refCheck(r, e, "pointer");
+        return r;
+    }
     case ExprKind::MethodCall: { // table.find(hash): the item, or null (an empty reference)
         auto& c = static_cast<const MethodCallExpr&>(e);
         const Type* ht = c.object->type;
@@ -849,6 +876,7 @@ std::string IrGen::emitExpr(const Expr& e) {
     case ExprKind::This:
     case ExprKind::Index:
     case ExprKind::Reflect:
+    case ExprKind::PtrDeref:
     case ExprKind::Member: {
         if (e.kind == ExprKind::Member && static_cast<const MemberExpr&>(e).stringHash)
             return emitStringHash(static_cast<const MemberExpr&>(e));
@@ -975,7 +1003,14 @@ std::string IrGen::emitExpr(const Expr& e) {
         return "";
     }
     case ExprKind::Valid: {
-        std::string p = addrNoRefCheck(*static_cast<const ValidExpr&>(e).ref); // the address the reference holds
+        const Expr& ref = *static_cast<const ValidExpr&>(e).ref;
+        if (ref.type->isPointer()) { // p.valid: is its object's address non-zero?
+            std::string v = emitExpr(ref), obj = tmp(), t = tmp();
+            body_ << "  " << obj << " = extractvalue %vizc.ptr " << v << ", 0\n";
+            body_ << "  " << t << " = icmp ne ptr " << obj << ", null\n";
+            return t;
+        }
+        std::string p = addrNoRefCheck(ref); // the address the reference holds
         std::string t = tmp();
         body_ << "  " << t << " = icmp ne ptr " << p << ", null\n";
         return t;
@@ -1299,6 +1334,7 @@ bool IrGen::addressable(const Expr& e) const {
     case ExprKind::VarRef:
     case ExprKind::This:
     case ExprKind::Index:
+    case ExprKind::PtrDeref:
     case ExprKind::Reflect: return true;
     case ExprKind::Member: {
         auto& m = static_cast<const MemberExpr&>(e);
@@ -1335,6 +1371,22 @@ void IrGen::emitValueInto(const Expr& e, const std::string& dst) {
     }
     std::string v = emitExpr(e);
     body_ << "  store " << t->llvmName << " " << v << ", ptr " << dst << alignSuffix(t) << "\n";
+}
+
+// pointer := object: its address and the reflect_type of its type. An empty reference gives an empty pointer
+// (no type either). pointer := pointer copies it.
+void IrGen::emitPointerBind(const Expr& e, const std::string& dst) {
+    if (e.type->isPointer()) {
+        emitValueInto(e, dst);
+        return;
+    }
+    std::string addr = addrNoRefCheck(e); // pointing at an empty reference isn't a use
+    std::string empty = tmp(), rt = tmp(), v1 = tmp(), v2 = tmp();
+    body_ << "  " << empty << " = icmp eq ptr " << addr << ", null\n";
+    body_ << "  " << rt << " = select i1 " << empty << ", ptr null, ptr " << reflectName(e.type) << "\n";
+    body_ << "  " << v1 << " = insertvalue %vizc.ptr undef, ptr " << addr << ", 0\n";
+    body_ << "  " << v2 << " = insertvalue %vizc.ptr " << v1 << ", ptr " << rt << ", 1\n";
+    body_ << "  store %vizc.ptr " << v2 << ", ptr " << dst << ", align 8\n";
 }
 
 // { a, b }: the struct's defaults first, then each listed field in order.

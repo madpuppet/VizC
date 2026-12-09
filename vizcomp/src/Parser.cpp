@@ -6,7 +6,7 @@ namespace viz {
 
 static bool isBuiltinTypeTok(Tok k) {
     return k == Tok::KwNumeric || k == Tok::KwVoid || k == Tok::KwString || k == Tok::KwBool || k == Tok::KwArray ||
-           k == Tok::KwHashtable;
+           k == Tok::KwHashtable || k == Tok::KwPointer;
 }
 
 const Token& Parser::peek(size_t ahead) const {
@@ -86,6 +86,7 @@ TypeRef Parser::parseType() {
     case Tok::KwNumeric: t.type = Type::numeric(tok.text); break;
     case Tok::KwString: t.type = Type::string(); break;
     case Tok::KwBool: t.type = Type::boolean(); break;
+    case Tok::KwPointer: t.type = Type::pointer(); break;
     case Tok::KwVoid: t.type = Type::voidTy(); break;
     case Tok::Ident: break; // struct name, resolved by Sema
     case Tok::KwArray: {    // array<T,N> or array<T>; the element type is resolved by Sema

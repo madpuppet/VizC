@@ -1,0 +1,2 @@
+// expect: a pointer cannot be used as an operand of '=='
+i32 main() { pointer p; pointer q; bool b = p == q; return 0; };

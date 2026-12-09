@@ -1,0 +1,2 @@
+// expect: would point at part of the reflection data
+struct S { i32 a; }; i32 main() { reflect_type &t := S.reflect; pointer p := t.name; return 0; };

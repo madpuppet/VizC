@@ -238,6 +238,33 @@ i32 useIt()
   Parameters can be references (`void bump(Counter &c)`), which
   is also how to pass a struct to a function; arguments bind to them automatically. A global reference must refer
   to a global. Fields and return values can't be references yet.
+* **Pointers:** a `pointer` is like a reference that can point at an object of any type, and remembers which
+  type it is.
+  ```c
+  i32 count = 41;
+  Item dog = { "Dog", 5 };
+  pointer p;                     // empty: p.valid is false
+  p := count;                    // := points it at any variable, field, element or reference's object
+  print("{}\n", p.type.name);    // i32
+  i32 &n := p;                   // checked when it runs: n refers to count, since p points at an i32
+  p := dog;
+  Item &it := p;                 // it refers to dog
+  i32 &m := p;                   // p points at an Item, not an i32, so m is empty (m.valid is false)
+  ```
+  * A pointer is 16 bytes: bytes 0..7 the address of the object (0 when empty), and 8..15 the address of the
+    `reflect_type` of the object's type.
+  * `p.valid` is `true` if it points at something, and `p.type` is that object's `reflect_type&` (empty when
+    `p` is empty), so `p.type.name`, `p.type.type` (a `ReflectionType`) and the rest are available.
+  * Binding a reference to a pointer (`T &r := p;`, `r := p;`, or passing `p` to a `T&` parameter) checks the
+    type when it runs: the reference refers to p's object if p points at a `T`, and is empty otherwise.
+    Test it with `.valid`; a debug build reports a use of the empty reference by name.
+  * `q = p;`, `pointer q = p;` and `q := p;` copy a pointer. Pointing at an empty reference gives an empty
+    pointer. `=` can't put anything else in a pointer, and a pointer can't point at a temporary value or
+    part of the reflection data.
+  * Pointers can be locals, struct fields, array elements, hashtable items, lambda captures and parameters, and
+    `p := x;` also works on a pointer field or element (`h.target := dog;`). A global pointer starts empty.
+  * Like a reference, a pointer doesn't keep its object alive: don't use it after the object's block ends,
+    or after the array or hashtable holding the object grows or removes it.
 * **Arrays:** `array<T,N>` is a static array, `array<T>` a dynamic one.
   ```c
   array<i32,2> range = { 2, 5 };
@@ -352,7 +379,7 @@ i32 useIt()
   Every type the compiler knows has a unique `i32` id, and the compiler builds the data as constants:
   ```
   enum ReflectionType { i8, i16, i32, f32, f64, struct, enum, string, array, function,
-                        u8, u16, u32, i64, u64, bool, dynarray, void, hashtable };
+                        u8, u16, u32, i64, u64, bool, dynarray, void, hashtable, pointer };
 
   struct reflect_member     { string name; reflect_type &type; i32 offset; };   // offset in bytes
   struct reflect_enum_entry { string name; i32 value; };

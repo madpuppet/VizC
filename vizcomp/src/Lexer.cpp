@@ -45,6 +45,7 @@ const char* tokName(Tok t) {
     case Tok::KwWhile: return "'while'";
     case Tok::KwEnum: return "'enum'";
     case Tok::KwHashtable: return "'hashtable'";
+    case Tok::KwPointer: return "'pointer'";
     case Tok::DotDot: return "'..'";
     case Tok::LParen: return "'('";
     case Tok::RParen: return "')'";
@@ -331,7 +332,7 @@ Token Lexer::lexIdentOrKeyword() {
         {"if", Tok::KwIf},         {"elif", Tok::KwElif},     {"else", Tok::KwElse},     {"true", Tok::KwTrue},
         {"false", Tok::KwFalse},   {"bool", Tok::KwBool},     {"array", Tok::KwArray}, {"cast", Tok::KwCast},
         {"iterate", Tok::KwIterate}, {"countup", Tok::KwCountUp}, {"countdown", Tok::KwCountDown}, {"while", Tok::KwWhile}, {"enum", Tok::KwEnum},
-        {"hashtable", Tok::KwHashtable},
+        {"hashtable", Tok::KwHashtable}, {"pointer", Tok::KwPointer},
     };
     Token t;
     t.loc = loc_;

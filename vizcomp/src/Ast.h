@@ -51,7 +51,7 @@ struct VarSymbol {
 
 // ---------------------------------------------------------------- expressions
 
-enum class ExprKind { IntLit, FloatLit, StringLit, BoolLit, Index, InitList, VarRef, This, Member, Unary, Binary, Call, MethodCall, Cast, Lambda, EnumValue, Reflect, Valid, Format };
+enum class ExprKind { IntLit, FloatLit, StringLit, BoolLit, Index, InitList, VarRef, This, Member, Unary, Binary, Call, MethodCall, Cast, Lambda, EnumValue, Reflect, Valid, Format, PtrDeref };
 
 struct Expr {
     ExprKind kind;
@@ -104,6 +104,13 @@ struct ValidExpr : Expr {
     ValidExpr(SourceLoc l, ExprPtr r) : Expr(ExprKind::Valid, l), ref(std::move(r)) {}
 };
 
+// A pointer bound to a reference of type T (T &r := p;): p's object if p points at a T, otherwise empty.
+// Made by Sema.
+struct PtrDerefExpr : Expr {
+    ExprPtr pointer;
+    PtrDerefExpr(SourceLoc l, ExprPtr p, const Type* t) : Expr(ExprKind::PtrDeref, l), pointer(std::move(p)) { type = t; }
+};
+
 // One {...} in a format string: [[fill]align][sign][#][0][width][.precision][type], as in std::format.
 struct FormatSpec {
     int32_t width = 0;
@@ -148,6 +155,7 @@ struct MemberExpr : Expr {
     unsigned fieldIndex = 0; // set by Sema
     int arrayProp = -1;      // set by Sema for arrays and hashtables: 0 = .size, 1 = .capacity (read-only)
     bool stringHash = false; // set by Sema: s.hash, the string's 64-bit FNV-1a hash (an i64)
+    bool pointerType = false; // set by Sema: p.type, the reflect_type& of what pointer p points at
     MemberExpr(SourceLoc l, ExprPtr o, std::string m)
         : Expr(ExprKind::Member, l), object(std::move(o)), member(std::move(m)) {}
 };

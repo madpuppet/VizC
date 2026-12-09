@@ -1,0 +1,65 @@
+// pointer: points at any object and remembers its type; binding a reference to it checks the type.
+struct Item { string name; i32 value; };
+struct Holder { pointer target; i32 tag; };
+enum Colour { red, green };
+
+void describe(pointer &p)
+{
+    if (!p.valid) { print("empty\n"); return; };
+    print("points at a {} ({} bytes)\n", p.type.name, p.type.size);
+    Item &it := p;
+    i32 &n := p;
+    if (it.valid) { print("  item {} {}\n", it.name, it.value); };
+    if (n.valid) { print("  i32 {}\n", n); n += 1; };
+};
+
+void bump(i32 &n) { if (n.valid) { n += 10; } else { print("bump: not an i32\n"); }; };
+
+i32 main()
+{
+    i32 count = 41;
+    Item dog = { "Dog", 5 };
+    Colour c = Colour.green;
+    pointer p;
+    describe(p);
+    p := count;
+    describe(p);
+    print("count {}\n", count);
+    bump(p);
+    print("count {}\n", count);
+    p := dog;
+    describe(p);
+    bump(p);
+    pointer q = p;            // a copy points at the same object
+    Item &d := q;
+    d.value = 99;
+    print("dog {}\n", dog.value);
+    q := c;
+    print("{} {}\n", q.type.name, q.type.type);
+    Colour &cr := q;
+    print("{}\n", cr);
+
+    array<pointer> things;
+    things.setsize(3);
+    things[0] := count;
+    things[1] := dog.name;
+    things[2] := things[1];   // copies the pointer
+    iterate<i, t> things { print("{}: {}\n", i, t.type.name); };
+    string &s := things[2];
+    s += "!";
+    print("{}\n", dog.name);
+
+    Holder h;
+    h.target := dog;
+    Item &hd := h.target;
+    print("holder {} {}\n", hd.name, h.target.valid);
+    i32 &empty;
+    h.target := empty;        // an empty reference gives an empty pointer
+    print("{} {}\n", h.target.valid, h.target.type.valid);
+
+    hashtable<pointer> objs;
+    objs.insert(1, p);
+    print("{}\n", objs.find(1).type.name);
+    print("{}\n", p.reflect.name);
+    return 0;
+};

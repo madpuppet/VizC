@@ -79,6 +79,11 @@ bool needsDrop(const Type* t) {
     return false;
 }
 
+const Type* Type::pointer() {
+    static const Type t{TypeKind::Pointer, "pointer", "%vizc.ptr", 128, 8, false};
+    return &t;
+}
+
 const Type* Type::string() {
     static const Type t{TypeKind::String, "string", "%vizc.str", 128, 8, false};
     return &t;
@@ -128,6 +133,7 @@ unsigned typeAlign(const Type* t) {
     case TypeKind::String: return 8;
     case TypeKind::DynArray: return 8;
     case TypeKind::HashTable: return 8;
+    case TypeKind::Pointer: return 8;
     case TypeKind::Array: return typeAlign(t->elem);
     default: return t->align ? t->align : 1;
     }
@@ -162,6 +168,7 @@ unsigned typeSize(const Type* t) {
     case TypeKind::String: return 16;
     case TypeKind::DynArray: return 16;
     case TypeKind::HashTable: return 16;
+    case TypeKind::Pointer: return 16;
     case TypeKind::Array: return static_cast<unsigned>(t->count * typeSize(t->elem));
     case TypeKind::Bool: return 1;
     default: return t->bits / 8;

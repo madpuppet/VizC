@@ -48,6 +48,7 @@ and `tests/run/*.vc` are working examples. Check them when this skill doesn't co
 | `enum E { a, b = 5, c };` | 4-byte values written `E.a`; `E.count`, `E.max`; only comparisons |
 | `struct S { ... };` | Fields with constant defaults (not strings), and methods; `S s = { a, b };` |
 | `function R Name(params);` | A function type; values are lambdas |
+| `pointer` | Points at an object of any type and remembers the type (see below) |
 
 On its own, an integer literal is `i32`, or `i64`/`u64` if it's too big for `i32`. A float literal is `f64`.
 Hex literals look like `0xFF`. String escapes are `\n \t \r \0 \\ \" \'` and `\xHH`.
@@ -155,6 +156,25 @@ iterate<i, it&> items { print("{} {}\n", it.name, it.value); };   // in no parti
 - Hashtables can be locals, references and reference parameters only.
 - `heapAllocations()` returns the number of live heap blocks. Tests end with it, to show that nothing
   leaked.
+
+## Pointers
+
+```c
+i32 count = 41;
+pointer p;                    // empty: p.valid is false
+p := count;                   // := points it at any variable, field, element or reference's object
+print("{}\n", p.type.name);   // "i32": p.type is the reflect_type& of what it points at
+i32 &n := p;                  // the type is checked when it runs: n refers to count
+f64 &f := p;                  // p doesn't point at an f64, so f is empty
+if (!f.valid) { print("not an f64\n"); };
+```
+
+- A pointer is 16 bytes: the object's address, then its `reflect_type`'s address.
+- Binding a reference to a pointer (`:=`, or passing it to a `T&` parameter) gives an empty reference if the
+  type doesn't match. Always check `.valid` unless the type is certain.
+- `=` only copies another pointer. A pointer can't point at a temporary, and it can't be compared, printed
+  or used in arithmetic.
+- It doesn't keep its object alive, just like a reference.
 
 ## Output and formatting
 

@@ -1,0 +1,13 @@
+// A reference bound to a pointer of another type is empty; a debug build reports its use (exit 3).
+// exit: 3
+// flags: --debug
+struct Item { string name; i32 value; };
+i32 main()
+{
+    i32 n = 3;
+    pointer p := n;
+    Item &it := p;            // p points at an i32, so it is empty
+    print("valid {}\n", it.valid);
+    print("{}\n", it.value);
+    return 0;
+};

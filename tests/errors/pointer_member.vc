@@ -1,0 +1,2 @@
+// expect: pointers have no '.size'; use .valid or .type
+i32 main() { pointer p; return p.size; };

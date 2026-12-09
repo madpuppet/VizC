@@ -1,0 +1,2 @@
+// expect: pointer 'p' must point at a variable, field or element, not a temporary value
+i32 main() { pointer p := 3; return 0; };

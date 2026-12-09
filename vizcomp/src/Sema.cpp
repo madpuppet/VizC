@@ -152,6 +152,10 @@ bool Sema::resolveType(TypeRef& t, const char* context, bool allowVoid, bool all
         }
     }
     if (t.type->isString()) module_->usesStrings = true;
+    if (t.type->isPointer()) { // a pointer holds a reflect_type
+        module_->usesReflection = module_->usesStrings = module_->usesArrays = true;
+        seeType(t.type);
+    }
     if (t.type->isArray() || t.type->isDynArray() || t.type->isHashTable()) seeType(t.type);
     if (t.type->isStruct() && t.type->structDecl->builtin) {
         module_->usesReflection = module_->usesStrings = module_->usesArrays = true;
@@ -305,7 +309,7 @@ bool Sema::typeMember(ExprPtr& e) {
 // ------------------------------------------------------------------- reflection
 //
 // enum ReflectionType { i8, i16, i32, f32, f64, struct, enum, string, array, function,
-//                       u8, u16, u32, i64, u64, bool, dynarray, void, hashtable };
+//                       u8, u16, u32, i64, u64, bool, dynarray, void, hashtable, pointer };
 // struct reflect_member     { string name; reflect_type &type; i32 offset; };
 // struct reflect_enum_entry { string name; i32 value; };
 // struct reflect_param      { string name; reflect_type &type; bool isRef; };
@@ -315,7 +319,7 @@ bool Sema::typeMember(ExprPtr& e) {
 // The compiler emits one constant reflect_type per known type; x.reflect refers to it. All of it is read-only.
 void Sema::makeReflectionTypes(Module& m) {
     static const char* kinds[] = {"i8", "i16", "i32", "f32", "f64", "struct", "enum", "string", "array",
-                                  "function", "u8", "u16", "u32", "i64", "u64", "bool", "dynarray", "void", "hashtable"};
+                                  "function", "u8", "u16", "u32", "i64", "u64", "bool", "dynarray", "void", "hashtable", "pointer"};
     auto en = std::make_unique<EnumDecl>();
     en->name = "ReflectionType";
     for (size_t i = 0; i < std::size(kinds); ++i) {
@@ -945,8 +949,11 @@ void Sema::checkStmt(Stmt& s) {
                 checkExpr(d.init);
                 if (typeOk) bindReference(d.init, d.type.type, "reference '" + d.name + "'");
             }
+        } else if (d.init && d.initIsBind && typeOk && d.type.type->isPointer()) {
+            checkExpr(d.init); // pointer p := object;
+            bindPointer(d.init, "pointer '" + d.name + "'");
         } else if (d.init && d.initIsBind) {
-            diag_.error(d.init->loc, "':=' binds references, and '" + d.name + "' is not a reference; use '='");
+            diag_.error(d.init->loc, "':=' binds references and pointers, and '" + d.name + "' is not one; use '='");
         } else if (d.init && d.init->kind == ExprKind::InitList) {
             if (typeOk) checkInitList(d.init, d.type.type, "'" + d.name + "'");
         } else if (d.init && d.init->kind == ExprKind::Lambda) {
@@ -990,6 +997,12 @@ void Sema::checkStmt(Stmt& s) {
         }
         checkExpr(a.value);
         if (!a.target->type) break;
+        if (a.isBind && a.target->type->isPointer() && isLValue(*a.target) &&
+            !(a.target->kind == ExprKind::VarRef && static_cast<VarRefExpr&>(*a.target).sym &&
+              static_cast<VarRefExpr&>(*a.target).sym->isRef)) {
+            bindPointer(a.value, "the pointer"); // p := object; points p at it (a pointer field or element too)
+            break;
+        }
         if (a.isBind) {
             // ref := object; re-points a reference variable.
             auto* v = a.target->kind == ExprKind::VarRef ? static_cast<VarRefExpr*>(a.target.get()) : nullptr;
@@ -1213,8 +1226,10 @@ bool Sema::isLValue(const Expr& e) const {
     case ExprKind::This: return true;
     case ExprKind::Member: {
         auto& m = static_cast<const MemberExpr&>(e);
+        if (m.pointerType) return true; // p.type refers to reflection data
         return m.arrayProp < 0 && !m.stringHash && isLValue(*m.object); // .size, .capacity and .hash are read-only
     }
+    case ExprKind::PtrDeref: return true; // a pointer bound to a reference
     case ExprKind::MethodCall: // table.find(hash) is a reference to an item (or an empty one)
         return static_cast<const MethodCallExpr&>(e).hashMethod == MethodCallExpr::HashMethod::Find;
     case ExprKind::Index: return isLValue(*static_cast<const IndexExpr&>(e).object);
@@ -1250,6 +1265,10 @@ bool Sema::requireValue(Expr& e, const char* what) {
         diag_.error(e.loc, "a hashtable (" + e.type->name + ") cannot be used as " + what + "; use .find(hash)");
         return false;
     }
+    if (e.type->isPointer()) {
+        diag_.error(e.loc, std::string("a pointer cannot be used as ") + what + "; bind a reference to it first: MyType &r := p;");
+        return false;
+    }
     return true;
 }
 
@@ -1265,7 +1284,7 @@ bool Sema::coerce(ExprPtr& e, const Type* to, const std::string& context) {
     }
     if (e->type->isStruct() || to->isStruct() || e->type->isFunction() || to->isFunction() || e->type->isString() ||
         to->isString() || e->type->isArray() || to->isArray() || e->type->isDynArray() || to->isDynArray() ||
-        e->type->isHashTable() || to->isHashTable()) {
+        e->type->isHashTable() || to->isHashTable() || e->type->isPointer() || to->isPointer()) {
         diag_.error(e->loc, "cannot convert " + e->type->name + " to " + to->name + " in " + context);
         return false;
     }
@@ -1334,6 +1353,13 @@ bool Sema::coerce(ExprPtr& e, const Type* to, const std::string& context) {
 // or another reference (which binds to the same object). No conversions happen.
 bool Sema::bindReference(ExprPtr& e, const Type* to, const std::string& context) {
     if (!e->type) return false;
+    if (e->type->isPointer() && to && !to->isPointer()) {
+        // T &r := p; is checked when it runs: r refers to p's object if p points at a T, and is empty otherwise.
+        seeType(to);
+        SourceLoc loc = e->loc;
+        e = std::make_unique<PtrDerefExpr>(loc, std::move(e), to);
+        return true;
+    }
     if (!isLValue(*e)) {
         diag_.error(e->loc, context + " must refer to a variable or field, not a temporary value");
         return false;
@@ -1350,6 +1376,24 @@ bool Sema::bindReference(ExprPtr& e, const Type* to, const std::string& context)
                                       "string name = t.name;");
         return false;
     }
+    return true;
+}
+
+// pointer p := object; points p at any object (a variable, field, element, 'this', or what a reference refers
+// to), remembering its type. p := q; with another pointer copies it.
+bool Sema::bindPointer(ExprPtr& e, const std::string& context) {
+    if (!e->type) return false;
+    if (e->type->isPointer()) return true;
+    if (!isLValue(*e)) {
+        diag_.error(e->loc, context + " must point at a variable, field or element, not a temporary value");
+        return false;
+    }
+    if (isReflectionPart(*e) && !(e->type->isStruct() && e->type->structDecl->builtin)) {
+        diag_.error(e->loc, context + " would point at part of the reflection data, which is read-only; point at the "
+                                      "reflect_type itself or copy the value first");
+        return false;
+    }
+    seeType(e->type);
     return true;
 }
 
@@ -1460,6 +1504,8 @@ void Sema::checkExpr(ExprPtr& e) {
             } else if (m.object->kind == ExprKind::MethodCall) {
                 isRef = static_cast<MethodCallExpr&>(*m.object).hashMethod == MethodCallExpr::HashMethod::Find;
             }
+            if (m.object->type->isPointer()) isRef = true; // p.valid: does p point at something?
+            if (m.object->kind == ExprKind::Member && static_cast<MemberExpr&>(*m.object).pointerType) isRef = true;
             if (!isRef) {
                 diag_.error(m.loc, "'.valid' tests a reference, and this is a " + m.object->type->name +
                                        " value; declare a reference with " + m.object->type->name + " &name;");
@@ -1475,6 +1521,16 @@ void Sema::checkExpr(ExprPtr& e) {
             seeType(t);
             e = std::make_unique<ReflectExpr>(m.loc, t, reflectType_);
             module_->usesReflection = module_->usesStrings = module_->usesArrays = true;
+            break;
+        }
+        if (m.object->type->isPointer()) { // p.type: the reflect_type& of what p points at (empty if p is)
+            if (m.member != "type") {
+                diag_.error(m.loc, "pointers have no '." + m.member + "'; use .valid or .type, or bind a reference: " +
+                                       "MyType &r := p;");
+                break;
+            }
+            m.pointerType = true;
+            m.type = reflectType_;
             break;
         }
         if (m.object->type->isString() && m.member == "hash") { // s.hash: 64-bit FNV-1a of its bytes
@@ -1911,6 +1967,7 @@ void Sema::checkExpr(ExprPtr& e) {
     case ExprKind::EnumValue: break; // made by Sema, already typed
     case ExprKind::Reflect:
     case ExprKind::Valid:
+    case ExprKind::PtrDeref:
     case ExprKind::Format: break;
 
     case ExprKind::Lambda:
