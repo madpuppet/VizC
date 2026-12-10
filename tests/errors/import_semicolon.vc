@@ -1,0 +1,3 @@
+// expect: expected ';' after import
+import "imports/has_main.vc"
+i32 main() { return 0; };

@@ -50,6 +50,7 @@ static void usage() {
         "  -O0 -O1 -O2 -O3     optimisation level clang uses to compile the code (default -O2)\n"
         "  -Os -Oz             optimise for size (-Oz is smaller still)\n"
         "  -l<lib>, -L<dir>    extra libraries to link, e.g. -luser32 (.lib and .obj files work too)\n"
+        "  -I<dir>             another folder where import \"file.vc\" looks, after the importing file's own\n"
         "  --clang <path>      clang to use (default: VIZC_CLANG, PATH, then Visual Studio's)\n"
         "  --runtime <file>    vizrt.c to use (default: VIZC_RUNTIME, else runtime\\vizrt.c\n"
         "                      next to vizcomp.exe or in a folder above it)\n"
@@ -133,6 +134,96 @@ static Timings* gTimings; // set in main; lives until main returns
 
 // Compiles one .vc file to LLVM IR text. Returns false (after printing errors) on failure.
 static bool gDebug = false; // --debug: check every use of a reference
+static std::vector<fs::path> gImportDirs; // -I<dir>: where import "x.vc" looks after the importing file's folder
+
+// A path as a key for "already imported": absolute and normalised (and lower case on Windows, where names
+// ignore case), so "sdl3.vc" and "..\\lib\\sdl3.vc" reached two ways count once.
+static std::string importKey(const fs::path& p) {
+    std::error_code ec;
+    fs::path c = fs::weakly_canonical(fs::absolute(p, ec), ec);
+    std::string s = (ec ? p : c).lexically_normal().string();
+#if defined(_WIN32)
+    for (char& ch : s) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+#endif
+    return s;
+}
+
+// import "file.vc"; adds that file's declarations to the module: structs, enums, function types, globals,
+// extern declarations and functions, and whatever it imports in turn. Each file is read once, however often
+// or circularly it's imported. A path is looked up next to the file that imports it, then in each -I folder.
+// Functions and globals from imports are marked imported, so every program file that imports them can carry a
+// copy and the linker keeps one. Errors in an imported file are reported with that file's name.
+static void loadImports(Module& root, const std::string& rootPath, Diagnostics& diag) {
+    Timings& t = *gTimings;
+    struct Pending {
+        Module::Import imp;
+        fs::path dir; // the importing file's folder
+    };
+    std::vector<Pending> pending;
+    for (auto& imp : root.imports) pending.push_back({imp, fs::path(rootPath).parent_path()});
+    std::vector<std::string> seen{importKey(rootPath)};
+    for (size_t next = 0; next < pending.size(); ++next) {
+        const Module::Import imp = pending[next].imp;
+        std::vector<fs::path> tries;
+        fs::path rel(imp.path);
+        if (rel.is_absolute()) tries.push_back(rel);
+        else {
+            tries.push_back(pending[next].dir / rel);
+            for (auto& d : gImportDirs) tries.push_back(d / rel);
+        }
+        fs::path found;
+        for (auto& p : tries) {
+            std::error_code ec;
+            if (fs::is_regular_file(p, ec)) {
+                found = p;
+                break;
+            }
+        }
+        if (found.empty()) {
+            std::string where;
+            for (auto& p : tries) where += (where.empty() ? "" : ", ") + p.lexically_normal().string();
+            diag.error(imp.loc, "can't find imported file '" + imp.path + "' (looked for " + where +
+                                    "; add a folder to search with -I<dir>)");
+            continue;
+        }
+        std::string key = importKey(found);
+        bool already = false;
+        for (auto& s : seen) already |= s == key;
+        if (already) continue;
+        seen.push_back(key);
+
+        std::string src;
+        if (!t.time(Read, [&] { return readFile(found.string(), src); })) {
+            diag.error(imp.loc, "can't read imported file '" + found.string() + "'");
+            continue;
+        }
+        int fileId = diag.addFile(found.lexically_normal().string());
+        Lexer lexer(src, diag, fileId);
+        std::vector<Token> tokens = t.time(Lex, [&] { return lexer.tokenize(); });
+        Parser parser(std::move(tokens), diag);
+        Module m = t.time(Parse, [&] { return parser.parseModule(); });
+        for (auto& i : m.imports) pending.push_back({i, found.parent_path()});
+
+        for (auto& s : m.structs) {
+            for (auto& meth : s->methods) meth->imported = true;
+            root.structs.push_back(std::move(s));
+        }
+        for (auto& f : m.funcTypes) root.funcTypes.push_back(std::move(f));
+        for (auto& e : m.enums) root.enums.push_back(std::move(e));
+        for (auto& g : m.globals) {
+            g->imported = true;
+            root.globals.push_back(std::move(g));
+        }
+        for (auto& f : m.funcs) {
+            if (f->name == "main" && !f->isExtern) {
+                diag.error(f->loc, "an imported file can't define main; only the program's own files can");
+                continue;
+            }
+            f->imported = !f->isExtern;
+            root.funcs.push_back(std::move(f));
+        }
+    }
+}
 
 static bool compileToIr(const std::string& input, std::string& ir) {
     Timings& t = *gTimings;
@@ -143,6 +234,7 @@ static bool compileToIr(const std::string& input, std::string& ir) {
     std::vector<Token> tokens = t.time(Lex, [&] { return lexer.tokenize(); });
     Parser parser(std::move(tokens), diag);
     Module module = t.time(Parse, [&] { return parser.parseModule(); });
+    loadImports(module, input, diag);
     if (diag.errorCount() == 0) {
         Sema sema(diag);
         t.time(Check, [&] { sema.run(module); });
@@ -264,6 +356,8 @@ int main(int argc, char** argv) {
         else if (a == "--release") gDebug = false;
         else if (a == "-O0" || a == "-O1" || a == "-O2" || a == "-O3" || a == "-Os" || a == "-Oz") optLevel = a;
         else if (a.rfind("-l", 0) == 0 || a.rfind("-L", 0) == 0) linkInputs.push_back(a);
+        else if (a == "-I") gImportDirs.push_back(value("-I"));
+        else if (a.rfind("-I", 0) == 0) gImportDirs.push_back(a.substr(2));
         else if (a == "-h" || a == "--help") {
             usage();
             return 0;

@@ -1,0 +1,3 @@
+// expect: bad_body.vc(2,23): error: unknown variable 'nothing'
+import "imports/bad_body.vc";
+i32 main() { return 0; };

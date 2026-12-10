@@ -1,0 +1,2 @@
+import "shared.vc";
+i32 fromSecond() { return tally(100); };

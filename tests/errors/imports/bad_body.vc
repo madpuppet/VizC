@@ -1,0 +1,2 @@
+// Imported by tests/errors/import_error_file.vc: the error is reported in this file.
+i32 broken() { return nothing; };

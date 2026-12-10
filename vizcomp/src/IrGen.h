@@ -76,6 +76,7 @@ private:
     bool debug_ = false;
     bool skipRefCheck_ = false;            // the next emitAddr is a binding or .valid, not a use
     std::string sourceName_;
+    static std::string comdatName(const std::string& irName);
     std::vector<std::string> refMessages_;
     std::vector<FormatSpec> fmtSpecs_;     // each {...} spec, emitted as a constant // debug: the message of each reference check
     std::string addrNoRefCheck(const Expr& e);

@@ -136,6 +136,17 @@ TypeRef Parser::parseType() {
 void Parser::parseTopLevel(Module& m) {
     if (match(Tok::Semi)) return; // stray ';' is harmless
 
+    // import "file.vc"; ('import' is only a keyword here, before a string)
+    if (check(Tok::Ident) && peek().text == "import" && peek(1).kind == Tok::StringLit) {
+        SourceLoc loc = advance().loc;
+        Module::Import imp;
+        imp.path = advance().strValue;
+        imp.loc = loc;
+        expect(Tok::Semi, "after import \"file.vc\"");
+        m.imports.push_back(std::move(imp));
+        return;
+    }
+
     if (check(Tok::KwStruct)) {
         m.structs.push_back(parseStruct());
         return;

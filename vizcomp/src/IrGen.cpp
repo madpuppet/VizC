@@ -357,9 +357,14 @@ void IrGen::emitStructType(const StructDecl& s) {
 
 void IrGen::emitGlobal(const GlobalVarDecl& g) {
     const Type* t = g.type.type;
+    // A global from an imported file is shared by every file that imports it: one copy survives linking.
+    std::string linkage = g.imported ? "linkonce_odr dso_local global " : "dso_local global ";
+    std::string comdat = g.imported ? ", comdat" : "";
+    if (g.imported) out_ << comdatName(g.sym.irName) << " = comdat any\n";
     if (g.sym.isRef) { // holds the address of the global it refers to
-        out_ << g.sym.irName << " = dso_local global ptr "
-             << (g.init ? static_cast<const VarRefExpr&>(*g.init).sym->irName : std::string("null")) << ", align 8\n";
+        out_ << g.sym.irName << " = " << linkage << "ptr "
+             << (g.init ? static_cast<const VarRefExpr&>(*g.init).sym->irName : std::string("null")) << comdat
+             << ", align 8\n";
         return;
     }
     std::string init = defaultValue(t);
@@ -368,8 +373,11 @@ void IrGen::emitGlobal(const GlobalVarDecl& g) {
         ConstValue cv;
         if (evalConstant(*g.init, cv, &diag_)) init = constText(cv, t);
     }
-    out_ << g.sym.irName << " = dso_local global " << t->llvmName << " " << init << alignSuffix(t) << "\n";
+    out_ << g.sym.irName << " = " << linkage << t->llvmName << " " << init << comdat << alignSuffix(t) << "\n";
 }
+
+// The COMDAT for a symbol: @name becomes $name (and @"name" becomes $"name").
+std::string IrGen::comdatName(const std::string& irName) { return "$" + irName.substr(1); }
 
 std::string IrGen::signature(const FuncDecl& fn, bool withNames) {
     std::string s = retExt(fn.ret.type) + fn.ret.type->llvmName + " " + fn.irName + "(";
@@ -414,6 +422,12 @@ void IrGen::emitFunction(const FuncDecl& fn) {
         else body_ << "  unreachable\n"; // Sema already reported the missing return
     }
 
+    if (fn.imported && !fn.isLambda) { // every importer has a copy: the linker keeps one
+        out_ << comdatName(fn.irName) << " = comdat any\n";
+        out_ << "define linkonce_odr dso_local " << signature(fn, true) << " comdat {\nentry:\n" << allocas_.str()
+             << body_.str() << "}\n\n";
+        return;
+    }
     out_ << (fn.isLambda ? "define internal " : "define dso_local ") << signature(fn, true) << " {\nentry:\n" << allocas_.str() << body_.str() << "}\n\n";
 }
 
@@ -722,7 +736,9 @@ void IrGen::refCheck(const std::string& ptr, const Expr& e, const std::string& n
     std::string ok = tmp();
     std::string good = newLabel("ref.ok"), bad = newLabel("ref.empty");
     size_t id = refMessages_.size();
-    refMessages_.push_back("vizc: empty reference '" + name + "' used at " + sourceName_ + "(" +
+    std::string file = e.loc.file ? diag_.fileName(e.loc.file) : sourceName_;
+    file = file.substr(file.find_last_of("/\\") + 1); // just its name, like the main file's
+    refMessages_.push_back("vizc: empty reference '" + name + "' used at " + file + "(" +
                            std::to_string(e.loc.line) + "," + std::to_string(e.loc.col) + ")\n");
     body_ << "  " << ok << " = icmp ne ptr " << ptr << ", null\n";
     body_ << "  br i1 " << ok << ", label %" << good << ", label %" << bad << "\n";

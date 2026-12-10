@@ -4,8 +4,8 @@ VIZC is a C-style language built around reflection and runtime visualisation.
 This repository holds **vizcomp**, the compiler. It turns `.vc` source files into small Windows
 executables that never link the C runtime: the only DLL they depend on is `kernel32.dll`.
 
-There are no header files: every `.vc` file is self-contained, and declaration order
-doesn't matter (a function can call one defined further down the file).
+There are no header files. A `.vc` file can `import "other.vc";` to use another file's declarations (see
+*Imports* below), and declaration order doesn't matter (a function can call one defined further down the file).
 
 ## Building vizcomp
 
@@ -39,6 +39,7 @@ with the VIZC runtime (`runtime\vizrt.c`) and link them against `kernel32.lib` o
 | `--release` | Release build, the default: no checks, `-O2`. |
 | `-O0`…`-O3`, `-Os`, `-Oz` | Optimisation level clang uses to compile your code and the runtime (default `-O2`). `-Os` and `-Oz` optimise for size. |
 | `-l<lib>`, `-L<dir>` | Extra libraries to link; `.lib` and `.obj` files work too. |
+| `-I<dir>` | Another folder where `import "file.vc";` looks, after the importing file's own folder. |
 | `--clang <path>` | clang to use. Default: `VIZC_CLANG`, then `PATH`, then Visual Studio's clang (found with vswhere). |
 | `--runtime <file>` | `vizrt.c` to use. Default: `VIZC_RUNTIME`, else `runtime\vizrt.c` next to or above `vizcomp.exe`. |
 | `-v` | Print the clang command line. |
@@ -75,6 +76,32 @@ Errors are printed as `file(line,col): error: message`, so Visual Studio's Error
   `HeapAlloc`/`HeapFree` on the process heap), the `vizc_fn_destroy` stub, and `vizc_fn_empty`.
 * `extern` can call any Windows API function or other library that doesn't need the C runtime
   (see `tests\run\win32.vc`). Libraries that depend on the C runtime won't link.
+
+### Imports
+
+```c
+// sdl3.vc: a wrapper with extern declarations, structs, enums, constants and helper functions
+extern rawptr SDL_CreateWindow(rawptr title, i32 w, i32 h, u64 flags);
+...
+
+// game.vc
+import "sdl3.vc";
+i32 main() { string title = "Game"; rawptr window = SDL_CreateWindow(title.cstr(), 800, 600, 0); ... };
+```
+
+* `import "file.vc";` goes at the top level of a file and makes everything declared in that file available:
+  structs (with their methods), enums, function types, globals, functions and `extern` declarations.
+* The path is looked up relative to the importing file's folder, then in each `-I<dir>` folder, in order.
+  An absolute path is used as it is.
+* Imports are followed: an imported file can import others. Each file is read once per program file,
+  however many times or in whatever circle it's imported.
+* Only the files on the command line are compiled as program files; don't list an imported file there too.
+  Each program file that imports a file carries its own copy of the imported functions and globals, emitted
+  `linkonce_odr` in a COMDAT, so the linker keeps one copy and two files that import the same file share its
+  globals (`vizcomp game.vc menu.vc` where both import `sdl3.vc` works).
+* An imported file can't define `main`. Declaring the same name in two files that end up in one program is a
+  duplicate, as it would be in one file. Errors in an imported file are reported with that file's name and
+  line.
 
 ### Runtime functions
 

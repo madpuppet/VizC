@@ -4,7 +4,8 @@
 #    adds vizcomp options, e.g. --debug.
 # 2. Checks that --list keeps the .ll file next to the exe, --map writes the linker map, and unused
 #    functions are stripped from the exe.
-# 3. Checks that every tests\errors\*.vc fails with the message on its "// expect:" line.
+# 3. Builds tests\multi (two files importing one file) and checks it runs.
+# 4. Checks that every tests\errors\*.vc fails with the message on its "// expect:" line.
 # vizcomp finds Visual Studio's clang itself ("C++ Clang Compiler for Windows" component).
 param([string]$VizComp = "$PSScriptRoot\..\bin\x64\Debug\vizcomp.exe")
 
@@ -77,6 +78,15 @@ if ($strip.ExitCode -ne 0) { Write-Host "FAIL strip (build):`n$($strip.Err)"; $f
 elseif ($unused) { Write-Host "FAIL strip: empty.map still contains $($unused -join ', ')"; $fail = $true }
 elseif ($size -gt 4096) { Write-Host "FAIL strip: empty.exe is $size bytes, expected at most 4096"; $fail = $true }
 else { Write-Host "ok   strip (empty.exe is $size bytes with no unused runtime functions)" }
+
+# Two program files that import the same file link into one exe, sharing the imported global.
+$multi = Invoke-Captured $VizComp @("$PSScriptRoot\multi\main.vc", "$PSScriptRoot\multi\second.vc", "-o", "$out\multi\main.exe")
+if ($multi.ExitCode -ne 0) { Write-Host "FAIL multi (build):`n$($multi.Out)$($multi.Err)"; $fail = $true }
+else {
+    $run = Invoke-Captured "$out\multi\main.exe" @()
+    if (($run.Out -replace "`r`n", "`n") -ne "11`n102`n2`n") { Write-Host "FAIL multi: got:`n$($run.Out)"; $fail = $true }
+    else { Write-Host "ok   multi (two files importing one file link and share it)" }
+}
 
 foreach ($f in Get-ChildItem "$PSScriptRoot\errors\*.vc") {
     $expect = ((Get-Content $f.FullName -TotalCount 1) -replace '^// expect: ', '') -replace '\s+', ' '

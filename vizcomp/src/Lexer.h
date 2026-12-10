@@ -7,7 +7,8 @@ namespace viz {
 
 class Lexer {
 public:
-    Lexer(const std::string& src, Diagnostics& diag) : src_(src), diag_(diag) {}
+    // fileId: the file's number in diag (0 for the file being compiled), stored in every token's location.
+    Lexer(const std::string& src, Diagnostics& diag, int fileId = 0) : src_(src), diag_(diag) { loc_.file = fileId; }
     std::vector<Token> tokenize();
 
 private:

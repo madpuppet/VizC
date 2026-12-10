@@ -1,0 +1,3 @@
+// expect: an imported file can't define main
+import "imports/has_main.vc";
+i32 main() { return 1; };

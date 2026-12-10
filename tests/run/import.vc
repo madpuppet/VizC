@@ -1,0 +1,24 @@
+// import "file.vc"; brings in another file's structs, enums, function types, globals, functions and
+// extern declarations. Paths are relative to the importing file. Importing twice, or in a circle
+// (shapes.vc and util.vc import each other), reads each file once.
+import "imports/shapes.vc";
+import "imports/shapes.vc";
+import "imports/util.vc";
+
+i32 main()
+{
+    Box b;
+    print("{}\n", b.area());                 // 6: a struct with defaults and a method
+    makeBox(b, 4, 5);
+    print("{} {}\n", b.area(), boxesMade);   // 20 1: a function and a global from the import
+    boxesMade += 10;
+    print("{}\n", boxesMade);                // 11
+    Shape s = Shape.circle;
+    string name;
+    describe(s, name);
+    print("{} {}\n", name, doubled(21));     // circle 42: from util.vc, imported by shapes.vc
+    Measure m = [] (Box &x) { return x.w + x.h; };
+    print("{}\n", m(b));                     // 9: a function type from the import
+    print("{}\n", MulDiv(10, 3, 2));         // 15: an extern declared in the import
+    return 0;
+};

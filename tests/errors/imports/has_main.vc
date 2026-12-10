@@ -1,0 +1,2 @@
+// Imported by tests/errors/import_main.vc.
+i32 main() { return 0; };

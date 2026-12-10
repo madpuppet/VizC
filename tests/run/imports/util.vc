@@ -1,0 +1,6 @@
+// Imported by shapes.vc, and imports it back.
+import "shapes.vc";
+
+i32 doubled(i32 x) { return x * 2; };
+
+void describe(Shape s, string &out) { out = string.format("{}", s); };

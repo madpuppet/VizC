@@ -1,0 +1,3 @@
+// expect: can't find imported file 'imports/missing.vc'
+import "imports/missing.vc";
+i32 main() { return 0; };

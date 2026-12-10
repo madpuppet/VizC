@@ -1,0 +1,19 @@
+// Imported by tests/run/import.vc. It imports util.vc, which imports this file back: each is read once.
+import "util.vc";
+
+enum Shape { square, circle };
+
+struct Box
+{
+    i32 w = 2;
+    i32 h = 3;
+    i32 area() { return w * h; };
+};
+
+i32 boxesMade = 0;
+
+function i32 Measure(Box &b);
+
+void makeBox(Box &b, i32 w, i32 h) { boxesMade += 1; b = { w, h }; };
+
+extern i32 MulDiv(i32 number, i32 numerator, i32 denominator);

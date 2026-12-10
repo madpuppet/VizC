@@ -374,6 +374,9 @@ struct FuncDecl {
     std::vector<Param> params;
     std::unique_ptr<BlockStmt> body; // null for extern declarations
     bool isExtern = false;
+    // From an imported file: every file that imports it gets its own copy, so it's emitted linkonce_odr in a
+    // COMDAT and the linker keeps one.
+    bool imported = false;
     bool isRuntime = false;          // declared automatically: a vizrt function
     StructDecl* owner = nullptr;     // set for methods
     bool isLambda = false;           // takes the capture block as its first parameter, %env
@@ -444,12 +447,19 @@ struct GlobalVarDecl {
     TypeRef type;
     std::string name;
     SourceLoc loc;
+    bool imported = false; // from an imported file: emitted linkonce_odr, so importers share one
     ExprPtr init;
     bool initIsBind = false; // written with ':='
     VarSymbol sym;
 };
 
 struct Module {
+    // import "file.vc"; at the top level: the files whose declarations this one uses (see main.cpp).
+    struct Import {
+        std::string path;
+        SourceLoc loc;
+    };
+    std::vector<Import> imports;
     std::vector<std::unique_ptr<StructDecl>> structs;
     std::vector<std::unique_ptr<FuncTypeDecl>> funcTypes;
     std::vector<std::unique_ptr<EnumDecl>> enums;

@@ -30,7 +30,10 @@ and `tests/run/*.vc` are working examples. Check them when this skill doesn't co
      hashtables or function values.
 6. **The language is missing several C features.** There are no pointers, `for`, `break`, `continue`
    or `switch`. Use `countup`/`countdown`/`while`/`iterate`, plus a flag or an early `return`.
-7. **Declaration order doesn't matter, and there are no headers.** Every `.vc` file stands alone.
+7. **Declaration order doesn't matter, and there are no headers.** `import "other.vc";` (top level, path
+   relative to the importing file, then `-I<dir>` folders) brings in another file's structs, enums, function
+   types, globals, functions and externs. Each file is read once even if imported repeatedly or in a circle.
+   An imported file can't define `main`, and only program files go on the vizcomp command line.
 8. **Strings, arrays and hashtables have methods, not properties.** Write `a.size()`, `a.capacity()`,
    `s.size()`, `s.hash()`. `a.size` without `()` is an error. (Struct fields, such as `reflect_type`'s
    `size`, are still read without `()`.)

@@ -1,0 +1,10 @@
+// Two program files that import the same file link into one exe (see run_tests.ps1).
+import "shared.vc";
+extern i32 fromSecond();
+i32 main()
+{
+    print("{}\n", tally(10));      // 11
+    print("{}\n", fromSecond());   // 102: second.vc's call sees the same 'calls'
+    print("{}\n", calls);          // 2
+    return 0;
+};
