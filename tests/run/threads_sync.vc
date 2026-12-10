@@ -134,7 +134,8 @@ void run()
     array<i32, 5> values = { 1, 5, 9, 3, 12 };
     print("first over 4: {}\n", firstOver(m, values, 4));
     print("try_lock after: {}\n", m.try_lock());
-    print("try_lock while locked: {}\n", m.try_lock());
+    print("try_lock again by the holder (recursive): {}\n", m.try_lock());
+    m.unlock();
     m.unlock();
 
     Named n;

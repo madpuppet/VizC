@@ -1,0 +1,11 @@
+// flags: --debug
+// exit: 3
+// Unlocking a mutex this thread doesn't hold stops the program.
+i32 main()
+{
+    mutex m;
+    m.lock();
+    m.unlock();
+    m.unlock();
+    return 0;
+};

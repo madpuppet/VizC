@@ -785,10 +785,16 @@ i32 useIt()
     never deleted) are waited for before the process exits.
   * `thread_context &ctx := thread_context.current();` works anywhere. It has `index` (0 for the main thread,
     then 1, 2, ... in start order), `os_id`, `name` (`"main"`, the name given to start, or `"thread N"`) and
-    `pointer user`, for each thread's own data: `ctx.user := myData;` then `MyData &d := ctx.user;`.
+    `pointer user`, for each thread's own data: `ctx.user := myData;` then `MyData &d := ctx.user;`. `index` is
+    unique for the whole run (never reused; `os_id` can be). A thread VIZC didn't start, such as a C library's
+    callback thread, gets a context of its own (a new index, an empty name) the first time it asks; it's never freed.
   * `mutex m;`: `m.lock()`, `m.unlock()`, `m.try_lock()` (bool), and `lock (m) { ... };`, which unlocks however
-    the block ends, `return` included. It's a Windows SRW lock: 8 bytes, starts unlocked, needs no freeing, and
-    can't be locked twice by one thread.
+    the block ends, `return` included. It's **recursive**: the thread holding it can lock it again (a locked method
+    calling another that locks the same mutex, nested `lock` blocks, `try_lock`), which only counts; it's released
+    when every lock has been matched by an unlock. It records the holder's `thread_context` index. Unlocking a mutex
+    the thread doesn't hold prints `vizc: thread 'main' unlocked a mutex it doesn't hold` (with the place, in a debug
+    build) and exits with code 3. 16 bytes (a Windows SRW lock, the holder, the count), starts unlocked, needs no
+    freeing.
   * `semaphore s = { count, max };` (`max` 0, the default, means no limit): `s.signal()`, `s.signal(n)` (stops at
     `max`), `s.wait()`, and `s.wait(ms)`, which returns false if nothing came in `ms` (`s.wait(0)` polls).
   * `atomic<T>` for integers, `bool` and `rawptr`: `load()`, `store(v)`, `exchange(v)` (the old value),

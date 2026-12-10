@@ -1,0 +1,85 @@
+// flags: --debug
+// A mutex is recursive: the thread holding it can lock it again (lock blocks nest); other threads wait.
+struct Account
+{
+    mutex m;
+    i64 balance;
+    i32 depth;
+
+    void deposit(i64 n) { lock (m) { balance += n; }; };
+
+    void transfer_in(i64 a, i64 b)
+    {
+        lock (m) {
+            deposit(a);     // locks m again on this thread: it only counts
+            deposit(b);
+        };
+    };
+
+    // Locks m once per level, 10 deep, then unwinds.
+    void nest(i32 level)
+    {
+        lock (m) {
+            if (level > depth) { depth = level; };
+            if (level < 10) { nest(level + 1); };
+        };
+    };
+};
+
+struct Worker
+{
+    Account &acct;
+    void run() { countup<i> 1..5000 { acct.transfer_in(1, 2); }; };
+};
+
+void run()
+{
+    Account acct;
+    acct.transfer_in(10, 20);
+    print("balance {}\n", acct.balance);
+    acct.nest(1);
+    print("nested {} deep\n", acct.depth);
+
+    // try_lock: the owner gets it again; another thread doesn't until it's free.
+    mutex m;
+    print("owner try_lock {} {}\n", m.try_lock(), m.try_lock());
+    thread other;
+    atomic<i32> got;
+    pointer pm := m;
+    pointer pg := got;
+    other.start([pm, pg] () {
+        mutex &mm := pm;
+        atomic<i32> &g := pg;
+        if (mm.try_lock()) { g.store(1); mm.unlock(); } else { g.store(2); };
+    });
+    other.join();
+    print("other thread while held: {}\n", got.load());
+    m.unlock();
+    m.unlock();
+    other.start([pm, pg] () {
+        mutex &mm := pm;
+        atomic<i32> &g := pg;
+        if (mm.try_lock()) { g.store(1); mm.unlock(); } else { g.store(2); };
+    });
+    other.join();
+    print("other thread once free: {}\n", got.load());
+
+    // 8 threads, each nesting locks 5000 times.
+    Account shared;
+    array<Worker, 8> ws;
+    array<thread, 8> ts;
+    countup<i> 0..7 {
+        ws[i].acct := shared;
+        ts[i].start(ws[i].run);
+    };
+    countup<i> 0..7 { ts[i].join(); };
+    print("8 threads: balance {} (expected {})\n", shared.balance, 8 * 5000 * 3);
+};
+
+i32 main()
+{
+    i32 base = heapAllocations();
+    run();
+    print("leaked blocks: {}\n", heapAllocations() - base);
+    return 0;
+};

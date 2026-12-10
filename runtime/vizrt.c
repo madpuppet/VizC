@@ -1068,9 +1068,6 @@ void vizc_fn_assign(vizc_fn* dst, const vizc_fn* src) {
  * The main thread's context is rt_main_ctx (index 0, "main"). atomic<T> and atomic_flag are compiled inline.
  */
 
-void vizc_mutex_lock(void** m) { AcquireSRWLockExclusive(m); }
-void vizc_mutex_unlock(void** m) { ReleaseSRWLockExclusive(m); }
-i32 vizc_mutex_trylock(void** m) { return TryAcquireSRWLockExclusive(m) != 0; }
 
 typedef struct vizc_sem {
     void* lock;
@@ -1146,10 +1143,18 @@ void vizc_threads_init(void) {
     TlsSetValue(rt_tls, &rt_main_ctx);
 }
 
-/* The running thread's context. A thread VIZC didn't start (one a C library made) gets the main thread's. */
+/* The running thread's context. A thread VIZC didn't start (one a C library made) gets one of its own the first
+   time it asks: a new index, an empty name. It's never freed (the thread's end isn't seen) and isn't counted by
+   heapAllocations(). */
 vizc_thread_ctx* vizc_thread_current(void) {
     vizc_thread_ctx* c = (vizc_thread_ctx*)TlsGetValue(rt_tls);
-    return c ? c : &rt_main_ctx;
+    if (c) return c;
+    c = (vizc_thread_ctx*)HeapAlloc(GetProcessHeap(), 8 /* HEAP_ZERO_MEMORY */, sizeof *c);
+    if (!c) return &rt_main_ctx;
+    c->index = __atomic_fetch_add(&rt_next_index, 1, __ATOMIC_SEQ_CST);
+    c->os_id = GetCurrentThreadId();
+    TlsSetValue(rt_tls, c);
+    return c;
 }
 
 static u32 __stdcall rt_thread_main(void* p) {
@@ -1239,6 +1244,60 @@ void vizc_thread_drop(vizc_thread_rec** slot) {
     if (t->isFn) vizc_fn_release(&t->fn);
     rt_free(t);
     *slot = 0;
+}
+
+/*
+ * A mutex is recursive: the thread holding it can lock it again, which only counts; it's released when the count
+ * gets back to 0. owner is the holder's thread_context index + 1 (0: nobody). Only the holder ever writes owner
+ * while it's held, so another thread reading it (atomically) can't mistake itself for the holder.
+ */
+typedef struct vizc_mutex {
+    void* lock;
+    i32 owner;
+    i32 count;
+} vizc_mutex;
+
+void vizc_mutex_lock(vizc_mutex* m) {
+    i32 me = vizc_thread_current()->index + 1;
+    if (__atomic_load_n(&m->owner, __ATOMIC_RELAXED) == me) {
+        ++m->count;
+        return;
+    }
+    AcquireSRWLockExclusive(&m->lock);
+    __atomic_store_n(&m->owner, me, __ATOMIC_RELAXED);
+    m->count = 1;
+}
+
+i32 vizc_mutex_trylock(vizc_mutex* m) {
+    i32 me = vizc_thread_current()->index + 1;
+    if (__atomic_load_n(&m->owner, __ATOMIC_RELAXED) == me) {
+        ++m->count;
+        return 1;
+    }
+    if (!TryAcquireSRWLockExclusive(&m->lock)) return 0;
+    __atomic_store_n(&m->owner, me, __ATOMIC_RELAXED);
+    m->count = 1;
+    return 1;
+}
+
+/* where (debug builds): "at file.vc(line,col)" for the message if this thread doesn't hold m. */
+void vizc_mutex_unlock(vizc_mutex* m, const char* where) {
+    vizc_thread_ctx* c = vizc_thread_current();
+    if (__atomic_load_n(&m->owner, __ATOMIC_RELAXED) != c->index + 1 || m->count <= 0) {
+        rt_write("vizc: thread '", 14);
+        vizc_print_str(&c->name);
+        rt_write("' unlocked a mutex it doesn't hold", 34);
+        if (where) {
+            rt_write(" ", 1);
+            rt_say(where);
+        }
+        rt_write("\n", 1);
+        ExitProcess(3);
+    }
+    if (--m->count == 0) {
+        __atomic_store_n(&m->owner, 0, __ATOMIC_RELAXED);
+        ReleaseSRWLockExclusive(&m->lock);
+    }
 }
 
 /* When main returns: threads still running (in objects never deleted) finish first. */

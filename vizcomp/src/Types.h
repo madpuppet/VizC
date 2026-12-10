@@ -87,7 +87,7 @@ struct Type {
     static const Type* rawptr();
     static const Type* atomic(const Type* elem); // atomic<T>: T's size, interned
     static const Type* atomicFlag();             // 1 byte, for test-and-set spinlocks
-    static const Type* mutex();                  // a Windows SRWLOCK: 8 bytes, starts unlocked (zeroed)
+    static const Type* mutex();                  // recursive: an SRWLOCK, the owner's thread index + 1, the count
     static const Type* semaphore();              // a lock, a condition variable, the count and the maximum
     static const Type* thread();                 // the runtime's record of a started thread, or null
     static const Type* lockGuard();              // internal: a lock (m) { } statement's mutex, unlocked on exit

@@ -110,7 +110,7 @@ const Type* Type::atomicFlag() {
 }
 
 const Type* Type::mutex() {
-    static const Type t{TypeKind::Mutex, "mutex", "ptr", 64, 8, false};
+    static const Type t{TypeKind::Mutex, "mutex", "%vizc.mutex", 128, 8, false};
     return &t;
 }
 

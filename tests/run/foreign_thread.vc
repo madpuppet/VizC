@@ -1,0 +1,27 @@
+// flags: {dir}\foreign_thread_c.c
+// A thread C started (not VIZC) gets a thread_context of its own the first time it asks, with a new index, so
+// it doesn't share main's, and a mutex main holds isn't treated as its own.
+extern i32 run_on_c_thread();
+
+mutex gM;
+atomic<i32> gGot;
+
+i32 on_c_thread()
+{
+    thread_context &c := thread_context.current();
+    thread_context &again := thread_context.current();
+    if (gM.try_lock()) { gGot.store(1); gM.unlock(); } else { gGot.store(2); };
+    if (c.index == again.index) { return c.index; };
+    return -1;
+};
+
+i32 main()
+{
+    gM.lock();
+    i32 a = run_on_c_thread();
+    i32 b = run_on_c_thread();
+    gM.unlock();
+    print("C threads: index > 0 {}, distinct {}, main's mutex held for them {}\n", a > 0, a != b, gGot.load() == 2);
+    print("main still index {}\n", thread_context.current().index);
+    return 0;
+};

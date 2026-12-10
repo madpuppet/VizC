@@ -1,0 +1,2 @@
+C threads: index > 0 true, distinct true, main's mutex held for them true
+main still index 0

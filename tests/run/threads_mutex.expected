@@ -1,0 +1,7 @@
+balance 30
+nested 10 deep
+owner try_lock true true
+other thread while held: 2
+other thread once free: 1
+8 threads: balance 120000 (expected 120000)
+leaked blocks: 0

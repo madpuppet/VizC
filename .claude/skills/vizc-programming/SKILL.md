@@ -302,7 +302,7 @@ thread t2;
 t2.start([] () { sleep_ms(10); });        // or a lambda (a thread_function) or a function value
 i32 r = t.join();                         // the method's i32 result (0 for void); t.join(100) -> bool; t.running()
 mutex m;
-lock (m) { ... };                         // unlocks on every exit, return included; also m.lock(), m.unlock(), m.try_lock()
+lock (m) { ... };                         // unlocks on every exit; recursive: the holder can lock again (it counts)
 semaphore s = { 0, 10 };                  // count, max (0: no limit); s.signal(), s.signal(n), s.wait(), s.wait(ms) -> bool
 atomic_flag busy;                         // while (busy.test_and_set()) { cpu_pause(); }; ... busy.clear();
 thread_context &ctx := thread_context.current();   // index (0 = main), os_id, name, pointer user

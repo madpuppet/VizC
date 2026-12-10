@@ -106,7 +106,8 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
     usesSync_ = m.usesSync;
     if (usesSync_)
         out_ << "%vizc.sem = type { ptr, ptr, i32, i32 } ; lock, condition variable, count, max\n"
-                "declare void @vizc_mutex_lock(ptr)\ndeclare void @vizc_mutex_unlock(ptr)\ndeclare i32 @vizc_mutex_trylock(ptr)\n"
+                "%vizc.mutex = type { ptr, i32, i32 } ; lock, owning thread's index + 1 (0: none), times locked\n"
+                "declare void @vizc_mutex_lock(ptr)\ndeclare void @vizc_mutex_unlock(ptr, ptr)\ndeclare i32 @vizc_mutex_trylock(ptr)\n"
                 "declare void @vizc_sem_signal(ptr, i32)\ndeclare i32 @vizc_sem_wait(ptr, i32)\n"
                 "declare void @vizc_thread_start(ptr, ptr, ptr, i32, ptr)\ndeclare void @vizc_thread_start_fn(ptr, ptr, i32, ptr)\n"
                 "declare i32 @vizc_thread_join(ptr, i32)\ndeclare i32 @vizc_thread_result(ptr)\n"
@@ -1058,7 +1059,10 @@ std::string IrGen::emitSyncMethod(const MethodCallExpr& c) {
         return ok;
     }
     case SM::Lock: body_ << "  call void @vizc_mutex_lock(ptr " << obj << ")\n"; return "";
-    case SM::Unlock: body_ << "  call void @vizc_mutex_unlock(ptr " << obj << ")\n"; return "";
+    case SM::Unlock:
+        body_ << "  call void @vizc_mutex_unlock(ptr " << obj << ", ptr " << (debug_ ? message("at " + where(c.loc)) : "null")
+              << ")\n";
+        return "";
     case SM::TryLock: body_ << "  " << r << " = call i32 @vizc_mutex_trylock(ptr " << obj << ")\n"; return toBool(r);
     case SM::Signal:
     {
@@ -1987,7 +1991,7 @@ void IrGen::emitDrop(const std::string& p, const Type* t) {
     case TypeKind::LockGuard: { // the end of lock (m) { }: unlock m
         std::string m = tmp();
         body_ << "  " << m << " = load ptr, ptr " << p << ", align 8\n";
-        body_ << "  call void @vizc_mutex_unlock(ptr " << m << ")\n";
+        body_ << "  call void @vizc_mutex_unlock(ptr " << m << ", ptr null)\n";
         return;
     }
     case TypeKind::DynArray:
