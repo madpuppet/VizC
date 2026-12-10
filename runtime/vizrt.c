@@ -573,6 +573,23 @@ void vizc_arr_setsize(vizc_arr* a, i32 n, u64 elemSize, vizc_drop_fn drop) {
 
 /* a.insert(index, v) and a.append(v): makes room at index (0..size), doubling a full array's capacity
    (to at least 4), shifts the elements from index up by one, and returns the slot for the value. */
+void vizc_bounds_fail(i64 index, i64 size);
+
+/* a.remove(index) moves the elements above index down by one, keeping their order. a.remove_unordered(index)
+   moves the last element into index instead, which is quicker. Either way the removed element is dropped
+   first, and an index outside 0..size-1 reports it and exits with code 3. */
+void vizc_arr_remove(vizc_arr* a, i32 index, u64 elemSize, vizc_drop_fn drop, i32 unordered) {
+    if (index < 0 || index >= a->size) vizc_bounds_fail(index, a->size);
+    u8* slot = (u8*)a->data + (u64)index * elemSize;
+    vizc_each_drop(slot, 1, elemSize, drop);
+    i32 last = a->size - 1;
+    if (index < last) {
+        if (unordered) memcpy(slot, (u8*)a->data + (u64)last * elemSize, (usize)elemSize);
+        else memmove(slot, slot + elemSize, (usize)((u64)(last - index) * elemSize));
+    }
+    a->size = last;
+}
+
 void* vizc_arr_insert_slot(vizc_arr* a, i32 index, u64 elemSize) {
     if (index < 0 || index > a->size) {
         rt_write("vizc: insert index ", 19);

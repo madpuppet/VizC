@@ -202,7 +202,7 @@ struct MethodCallExpr : Expr {
     std::vector<ExprPtr> args;
     FuncDecl* fn = nullptr;
     // A dynamic array's built-in method: setsize, setcapacity, insert, append, clear, free.
-    enum class ArrayMethod { None, SetSize, SetCapacity, Insert, Append, Clear, Free } arrayMethod = ArrayMethod::None;
+    enum class ArrayMethod { None, SetSize, SetCapacity, Insert, Append, Remove, RemoveUnordered, Clear, Free } arrayMethod = ArrayMethod::None;
     // A hashtable's built-in method. find(hash) is a reference to the item, empty if the hash isn't there.
     enum class HashMethod { None, Insert, Find, Contains, Remove, Clear, Free } hashMethod = HashMethod::None;
     // A string's built-in method: size() (bytes, i32), hash() (64-bit FNV-1a, i64), lower() (a new string,

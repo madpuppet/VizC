@@ -102,6 +102,7 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
                 "declare void @vizc_arr_setsize(ptr, i32, i64, ptr)\n"
                 "declare void @vizc_arr_setcapacity(ptr, i32, i64, ptr)\n"
                 "declare ptr @vizc_arr_insert_slot(ptr, i32, i64)\n"
+                "declare void @vizc_arr_remove(ptr, i32, i64, ptr, i32)\n"
                 "declare void @vizc_arr_clear(ptr, i64, ptr)\n"
                 "declare ptr @vizc_ht_insert_slot(ptr, i64, i64, i64, ptr)\n"
                 "declare ptr @vizc_ht_find(ptr, i64, i64, i64)\n"
@@ -1122,7 +1123,7 @@ std::string IrGen::tempSlot(const Type* t) {
     return s;
 }
 
-// a.setsize(n), a.setcapacity(n), a.insert(i, v), a.append(v), a.clear(), a.free()
+// a.setsize(n), a.setcapacity(n), a.insert(i, v), a.append(v), a.remove(i), a.remove_unordered(i), a.clear(), a.free()
 void IrGen::emitArrayMethod(const MethodCallExpr& c) {
     using AM = MethodCallExpr::ArrayMethod;
     const Type* et = c.object->type->elem;
@@ -1158,6 +1159,14 @@ void IrGen::emitArrayMethod(const MethodCallExpr& c) {
               << ")\n";
         if (built) emitMove(slot, v, et);
         else body_ << "  store " << et->llvmName << " " << v << ", ptr " << slot << alignSuffix(et) << "\n";
+        return;
+    }
+    case AM::Remove:
+    case AM::RemoveUnordered: {
+        std::string index = emitExpr(*c.args[0]);
+        std::string arr = emitAddr(*c.object);
+        body_ << "  call void @vizc_arr_remove(ptr " << arr << ", i32 " << index << ", i64 " << es << ", ptr " << dropFn(et)
+              << ", i32 " << (c.arrayMethod == AM::RemoveUnordered ? 1 : 0) << ")\n";
         return;
     }
     case AM::Clear:

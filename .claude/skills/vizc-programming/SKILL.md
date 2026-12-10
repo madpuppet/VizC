@@ -132,6 +132,8 @@ i32 main()
 - Dynamic array methods take `i32` counts and indexes:
   - `append(v)` and `insert(i, v)` double the capacity when the array is full, to at least 4.
   - `setsize(n)` zeroes any new elements.
+  - `remove(i)` shifts the later elements down (keeps order); `remove_unordered(i)` moves the last
+    element into slot `i` (faster). A removed element that owns memory is freed.
   - `setcapacity(n)`, `clear()` (keeps the buffer) and `free()`.
 - Elements can be numbers, bools, enums, strings, structs or static arrays, but not dynamic arrays,
   hashtables or function values.

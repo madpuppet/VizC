@@ -1,0 +1,9 @@
+10 30 40 50 | size 4
+50 30 40 | size 3
+50 | size 1
+| size 0
+Bo 1
+Ada 7
+oll
+heap 0
+vizc: array index 1 is out of range (size 1)

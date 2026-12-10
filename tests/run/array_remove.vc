@@ -1,0 +1,41 @@
+// a.remove(i) shifts the higher elements down; a.remove_unordered(i) moves the last element into i.
+// exit: 3
+struct Pet { string name; i32 age; };
+
+void show(array<i32> &a) {
+    iterate<i, v> a { print("{} ", v); };
+    print("| size {}\n", a.size());
+};
+
+void run()
+{
+    array<i32> a = { 10, 20, 30, 40, 50 };
+    a.remove(1);
+    show(a);                                  // 10 30 40 50
+    a.remove_unordered(0);
+    show(a);                                  // 50 30 40
+    a.remove(a.size() - 1);
+    a.remove_unordered(a.size() - 1);
+    show(a);                                  // 50
+    a.remove(0);
+    show(a);                                  // empty
+
+    array<Pet> pets = { { "Rex", 3 }, { "Tom", 5 }, { "Ada", 7 }, { "Bo", 1 } };
+    pets.remove(0);                           // frees "Rex"
+    pets.remove_unordered(0);                 // frees "Tom", moves Bo in
+    iterate<i, p&> pets { print("{} {}\n", p.name, p.age); };
+
+    string s = "hello";
+    s.remove(1);
+    s.remove_unordered(0);
+    print("{}\n", s);                         // "hllo", then the last o moves to 0: "oll"
+};
+
+i32 main()
+{
+    run();
+    print("heap {}\n", heapAllocations());
+    array<i32> b = { 1 };
+    b.remove(1);                              // out of range: exits with code 3
+    return 0;
+};

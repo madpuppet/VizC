@@ -318,13 +318,22 @@ struct ContainerMethod {
 };
 // A string is an array<u8>, so it has every dynamic array method, plus its own.
 const ContainerMethod kContainerMethods[] = {
-    {"size", 0, true, true, true, true},         {"capacity", 0, false, true, true, true},
-    {"setsize", 1, false, true, true, false},     {"setcapacity", 1, false, true, true, false},
-    {"insert", 2, false, true, true, true},       {"append", 1, false, true, true, false},
-    {"find", 1, false, false, false, true},       {"contains", 1, false, false, false, true},
-    {"remove", 1, false, false, false, true},     {"clear", 0, false, true, true, true},
-    {"free", 0, false, true, true, true},         {"hash", 0, false, false, true, false},
-    {"lower", 0, false, false, true, false},      {"endswith", 1, false, false, true, false},
+    // name                args static dyn  string hashtable
+    {"size",                0, true,  true,  true,  true},
+    {"capacity",            0, false, true,  true,  true},
+    {"setsize",             1, false, true,  true,  false},
+    {"setcapacity",         1, false, true,  true,  false},
+    {"insert",              2, false, true,  true,  true},
+    {"append",              1, false, true,  true,  false},
+    {"remove",              1, false, true,  true,  true},
+    {"remove_unordered",    1, false, true,  true,  false},
+    {"find",                1, false, false, false, true},
+    {"contains",            1, false, false, false, true},
+    {"clear",               0, false, true,  true,  true},
+    {"free",                0, false, true,  true,  true},
+    {"hash",                0, false, false, true,  false},
+    {"lower",               0, false, false, true,  false},
+    {"endswith",            1, false, false, true,  false},
 };
 bool hasMethod(const ContainerMethod& m, const Type* t) {
     return t->isArray()       ? m.staticArray
@@ -1896,7 +1905,8 @@ void Sema::checkExpr(ExprPtr& e) {
             using AM = MethodCallExpr::ArrayMethod;
             static const struct { const char* name; AM m; int args; } methods[] = {
                 {"setsize", AM::SetSize, 1}, {"setcapacity", AM::SetCapacity, 1}, {"insert", AM::Insert, 2},
-                {"append", AM::Append, 1},   {"clear", AM::Clear, 0},             {"free", AM::Free, 0},
+                {"append", AM::Append, 1},   {"remove", AM::Remove, 1},           {"remove_unordered", AM::RemoveUnordered, 1},
+                {"clear", AM::Clear, 0},     {"free", AM::Free, 0},
             };
             const Type* at = c.object->type;
             int nargs = -1;
