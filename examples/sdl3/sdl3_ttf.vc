@@ -1,0 +1,52 @@
+// A small SDL3_ttf wrapper (SDL_ttf 3.2): fonts, and text drawn with a renderer text engine.
+// Link with -lSDL3_ttf as well as -lSDL3, and put SDL3_ttf.dll next to the exe (build.ps1 does both).
+//
+// It uses SDL_ttf's text engine API (TTF_CreateText / TTF_DrawRendererText) rather than rendering to a
+// surface: the surface functions take an SDL_Color by value, and VIZC can't pass a struct by value to C yet.
+import "sdl3.vc";
+
+enum TTF_FontStyleFlags : u32
+{
+    normal = 0x00,
+    bold = 0x01,
+    italic = 0x02,
+    underline = 0x04,
+    strikethrough = 0x08,
+};
+
+extern bool TTF_Init();
+extern void TTF_Quit();
+
+extern rawptr TTF_OpenFont(rawptr file, f32 ptsize);                  // TTF_Font*
+extern void TTF_CloseFont(rawptr font);
+extern void TTF_SetFontStyle(rawptr font, TTF_FontStyleFlags style);
+
+extern rawptr TTF_CreateRendererTextEngine(rawptr renderer);          // TTF_TextEngine*
+extern void TTF_DestroyRendererTextEngine(rawptr engine);
+
+extern rawptr TTF_CreateText(rawptr engine, rawptr font, rawptr text, u64 length);   // TTF_Text*
+extern void TTF_DestroyText(rawptr text);
+extern bool TTF_SetTextString(rawptr text, rawptr chars, u64 length);
+extern bool TTF_SetTextColor(rawptr text, u8 r, u8 g, u8 b, u8 a);
+extern bool TTF_GetTextSize(rawptr text, i32 &w, i32 &h);
+extern bool TTF_DrawRendererText(rawptr text, f32 x, f32 y);
+
+// ------------------------------------------------------------------ helpers taking VIZC strings
+
+// TTF_OpenFont with a VIZC string path; null (and SDL_GetError says why) if it can't.
+rawptr ttf_open_font(string &path, f32 ptsize)
+{
+    return TTF_OpenFont(path.cstr(), ptsize);
+};
+
+// A TTF_Text holding a copy of `text` (UTF-8), drawn with the engine's renderer.
+rawptr ttf_create_text(rawptr engine, rawptr font, string &text)
+{
+    return TTF_CreateText(engine, font, text.cstr(), cast<u64>(text.size()));
+};
+
+// Replaces a TTF_Text's string.
+bool ttf_set_text(rawptr text, string &value)
+{
+    return TTF_SetTextString(text, value.cstr(), cast<u64>(value.size()));
+};

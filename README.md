@@ -107,14 +107,19 @@ i32 main() { string title = "Game"; rawptr window = SDL_CreateWindow(title.cstr(
 
 `examples\sdl3\sdl3.vc` is a small SDL3 wrapper: `extern` declarations, `enum : u32`/`u64` flags, `SDL_FRect`,
 and `SDL_Event` as a 128-byte union. `examples\sdl3\bouncing_quad.vc` imports it, opens a borderless
-800x600 window, bounces a quad off its edges for 3.5 seconds (Escape quits early) and closes.
+800x600 window, bounces a quad off its edges for 3.5 seconds (Escape quits early) and closes. It also draws text
+with `examples\sdl3\sdl3_ttf.vc`, an SDL3_ttf wrapper: a title, a live frames/fps/bounces line (rebuilt only when it
+changes) and a label riding on the quad, in Windows' Segoe UI font. The wrapper uses SDL_ttf's text engine
+(`TTF_CreateText`, `TTF_DrawRendererText`) rather than `TTF_RenderText_*`, which take an `SDL_Color` by value,
+something VIZC can't pass to C yet.
 
 ```
 powershell -ExecutionPolicy Bypass -File examples\sdl3\build.ps1 -Run
 ```
 
-The script builds `build\examples\bouncing_quad.exe` with `-lSDL3 -L<dir>` and copies `SDL3.dll` beside it.
-It looks for `SDL3.lib` and `SDL3.dll` (x64, from an `SDL3-devel-3.x-VC` release) in
+The script builds `build\examples\bouncing_quad.exe` with `-lSDL3 -lSDL3_ttf -L<dir>` and copies `SDL3.dll` and
+`SDL3_ttf.dll` beside it. It looks for `SDL3.lib`, `SDL3.dll`, `SDL3_ttf.lib` and `SDL3_ttf.dll` (x64, from the
+`SDL3-devel-3.x-VC` and `SDL3_ttf-devel-3.x-VC` releases) in
 `third_party\SDL3\lib\x64`, which git ignores, or in the folder named by `SDL3_DIR`.
 
 ### Runtime functions

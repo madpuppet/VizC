@@ -1,27 +1,91 @@
 // Opens a borderless 800x600 SDL3 window, bounces a coloured quad off its edges for a few seconds, then
-// closes. Escape or a quit event ends it early. Build and run with build.ps1 in this folder.
+// closes. Text drawn with SDL3_ttf shows a title, live frame/fps/bounce counts, and a label riding on the
+// quad. Escape or a quit event ends it early. Build and run with build.ps1 in this folder.
 import "sdl3.vc";
+import "sdl3_ttf.vc";
+
+// Frees whatever was made, in reverse order; anything not made yet is null and skipped.
+struct Scene
+{
+    rawptr window;
+    rawptr renderer;
+    rawptr engine;
+    rawptr titleFont;
+    rawptr smallFont;
+    rawptr title;
+    rawptr stats;
+    rawptr label;
+    bool ttf;
+
+    void destroy()
+    {
+        if (label.valid) { TTF_DestroyText(label); };
+        if (stats.valid) { TTF_DestroyText(stats); };
+        if (title.valid) { TTF_DestroyText(title); };
+        if (smallFont.valid) { TTF_CloseFont(smallFont); };
+        if (titleFont.valid) { TTF_CloseFont(titleFont); };
+        if (engine.valid) { TTF_DestroyRendererTextEngine(engine); };
+        if (ttf) { TTF_Quit(); };
+        if (renderer.valid) { SDL_DestroyRenderer(renderer); };
+        if (window.valid) { SDL_DestroyWindow(window); };
+        SDL_Quit();
+    };
+};
+
+// Reports what failed, frees the scene and gives the exit code for main.
+i32 fail(Scene &scene, string &what)
+{
+    sdl_report(what);
+    scene.destroy();
+    return 1;
+};
 
 i32 main()
 {
+    Scene scene;
     if (!SDL_Init(SDL_InitFlags.video)) { sdl_report("SDL_Init"); return 1; };
 
     i32 width = 800;
     i32 height = 600;
-    rawptr window = sdl_create_window("VIZC bouncing quad", width, height, SDL_WindowFlags.borderless);
-    if (!window.valid) { sdl_report("SDL_CreateWindow"); SDL_Quit(); return 1; };
+    scene.window = sdl_create_window("VIZC bouncing quad", width, height, SDL_WindowFlags.borderless);
+    if (!scene.window.valid) { return fail(scene, "SDL_CreateWindow"); };
+    scene.renderer = SDL_CreateRenderer(scene.window, cast<rawptr>(0));
+    if (!scene.renderer.valid) { return fail(scene, "SDL_CreateRenderer"); };
 
-    rawptr renderer = SDL_CreateRenderer(window, cast<rawptr>(0));
-    if (!renderer.valid) { sdl_report("SDL_CreateRenderer"); SDL_DestroyWindow(window); SDL_Quit(); return 1; };
+    // Text: a font from Windows, so none is kept in the repo.
+    if (!TTF_Init()) { return fail(scene, "TTF_Init"); };
+    scene.ttf = true;
+    string fontPath = "C:\\Windows\\Fonts\\segoeui.ttf";
+    scene.titleFont = ttf_open_font(fontPath, 30.0);
+    if (!scene.titleFont.valid) { return fail(scene, "TTF_OpenFont(" + fontPath + ")"); };
+    TTF_SetFontStyle(scene.titleFont, TTF_FontStyleFlags.bold);
+    scene.smallFont = ttf_open_font(fontPath, 18.0);
+    if (!scene.smallFont.valid) { return fail(scene, "TTF_OpenFont(" + fontPath + ")"); };
+    scene.engine = TTF_CreateRendererTextEngine(scene.renderer);
+    if (!scene.engine.valid) { return fail(scene, "TTF_CreateRendererTextEngine"); };
+
+    scene.title = ttf_create_text(scene.engine, scene.titleFont, "VIZC + SDL3_ttf");
+    scene.stats = ttf_create_text(scene.engine, scene.smallFont, "starting");
+    scene.label = ttf_create_text(scene.engine, scene.smallFont, "VIZC");
+    if (!scene.title.valid || !scene.stats.valid || !scene.label.valid) { return fail(scene, "TTF_CreateText"); };
+    bool coloured = TTF_SetTextColor(scene.title, 240, 240, 255, 255) &&
+                    TTF_SetTextColor(scene.stats, 150, 200, 255, 255) &&
+                    TTF_SetTextColor(scene.label, 20, 20, 40, 255);
+    if (!coloured) { return fail(scene, "TTF_SetTextColor"); };
+    i32 labelW = 0;
+    i32 labelH = 0;
+    if (!TTF_GetTextSize(scene.label, labelW, labelH)) { return fail(scene, "TTF_GetTextSize"); };
 
     SDL_FRect quad = { 100.0, 80.0, 120.0, 120.0 };
     f32 dx = 360.0;                      // pixels per second
     f32 dy = 260.0;
     u64 start = SDL_GetTicks();
     u64 last = start;
+    u64 lastStats = start;
     u64 runFor = 3500;                   // milliseconds
     i32 frames = 0;
     i32 bounces = 0;
+    i32 shownBounces = -1;
     i32 result = 0;
     bool running = true;
     SDL_Event event;
@@ -47,21 +111,38 @@ i32 main()
         if (quad.x + quad.w > cast<f32>(width)) { quad.x = cast<f32>(width) - quad.w; dx = -dx; bounces += 1; };
         if (quad.y + quad.h > cast<f32>(height)) { quad.y = cast<f32>(height) - quad.h; dy = -dy; bounces += 1; };
 
+        // The stats line is rebuilt only when it changes: on a bounce, or every quarter second for the fps.
+        if (bounces != shownBounces || now - lastStats >= 250)
+        {
+            u64 elapsed = now - start;
+            f64 fps = 0.0;
+            if (elapsed > 0) { fps = cast<f64>(frames) * 1000.0 / cast<f64>(elapsed); };
+            string line = string.format("frames {}   fps {:.0f}   bounces {}   {:.1f}s", frames, fps, bounces,
+                                        cast<f64>(elapsed) / 1000.0);
+            if (!ttf_set_text(scene.stats, line)) { sdl_report("TTF_SetTextString"); running = false; result = 1; };
+            shownBounces = bounces;
+            lastStats = now;
+        };
+
         // The colour drifts with the position.
         u8 red = cast<u8>(cast<i32>(quad.x) * 255 / width);
         u8 green = cast<u8>(cast<i32>(quad.y) * 255 / height);
+        f32 labelX = quad.x + (quad.w - cast<f32>(labelW)) / 2.0;
+        f32 labelY = quad.y + (quad.h - cast<f32>(labelH)) / 2.0;
 
-        bool ok = SDL_SetRenderDrawColor(renderer, 16, 18, 32, 255) && SDL_RenderClear(renderer) &&
-                  SDL_SetRenderDrawColor(renderer, red, green, 220, 255) && SDL_RenderFillRect(renderer, quad) &&
-                  SDL_RenderPresent(renderer);
+        bool ok = SDL_SetRenderDrawColor(scene.renderer, 16, 18, 32, 255) && SDL_RenderClear(scene.renderer) &&
+                  SDL_SetRenderDrawColor(scene.renderer, red, green, 220, 255) &&
+                  SDL_RenderFillRect(scene.renderer, quad) &&
+                  TTF_DrawRendererText(scene.label, labelX, labelY) &&
+                  TTF_DrawRendererText(scene.title, 20.0, 14.0) &&
+                  TTF_DrawRendererText(scene.stats, 22.0, 56.0) &&
+                  SDL_RenderPresent(scene.renderer);
         if (!ok) { sdl_report("drawing"); running = false; result = 1; };
         frames += 1;
         SDL_Delay(1);
     };
 
     print("{} frames, {} bounces in {} ms\n", frames, bounces, SDL_GetTicks() - start);
-    SDL_DestroyRenderer(renderer);
-    SDL_DestroyWindow(window);
-    SDL_Quit();
+    scene.destroy();
     return result;
 };
