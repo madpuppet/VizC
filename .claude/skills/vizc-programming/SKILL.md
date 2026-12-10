@@ -258,6 +258,9 @@ file_erase("out.txt");
 - There's no `==` on strings and there are no character literals. Use `name.lower().ends_with(".txt")`,
   `name.hash() == "x.txt".hash()` for a whole name, or `s[i]` with a code (`46` is `.`).
   `examples/print_vc_files.vc` is a complete program that lists a folder and reads files.
+- `examples/sdl3/sdl3.vc` wraps part of SDL3 (externs, flag enums, `SDL_Event` as a union) and
+  `examples/sdl3/bouncing_quad.vc` uses it; build with `examples\sdl3\build.ps1 -Run` (needs `SDL3.lib`/`SDL3.dll`
+  in `third_party\SDL3\lib\x64` or `SDL3_DIR`). C structs go to externs as `T&` parameters, C strings as `s.cstr()`.
 
 ## Output and formatting
 

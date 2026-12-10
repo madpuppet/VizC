@@ -1,0 +1,148 @@
+// A small SDL3 wrapper: just enough to open a window, draw filled rectangles and read events.
+// Signatures follow the SDL 3.4 headers. Link with -lSDL3 -L<folder holding SDL3.lib>, and put SDL3.dll
+// next to the exe (see build.ps1 here).
+//
+// SDL3 functions that can fail return a C bool (1 byte, as VIZC's bool); call sdl_report to print why.
+// Pointers to SDL objects (SDL_Window*, SDL_Renderer*) are rawptrs; pointers to small structs are passed as
+// VIZC references.
+
+// ------------------------------------------------------------------ flags
+
+enum SDL_InitFlags : u32
+{
+    none = 0,
+    audio = 0x10,
+    video = 0x20,
+    joystick = 0x200,
+    haptic = 0x1000,
+    gamepad = 0x2000,
+    events = 0x4000,
+};
+
+enum SDL_WindowFlags : u64
+{
+    none = 0,
+    fullscreen = 0x1,
+    opengl = 0x2,
+    hidden = 0x8,
+    borderless = 0x10,
+    resizable = 0x20,
+    minimized = 0x40,
+    maximized = 0x80,
+    always_on_top = 0x10000,
+    vulkan = 0x10000000,
+    high_pixel_density = 0x2000,
+};
+
+// ------------------------------------------------------------------ events
+
+// SDL_EventType values. An event's type is read as a u32 (SDL_Event.type), since user events go beyond the list.
+enum SDL_EventType : u32
+{
+    first = 0,
+    quit = 0x100,
+    window_close_requested = 0x210,
+    key_down = 0x300,
+    key_up = 0x301,
+    mouse_motion = 0x400,
+    mouse_button_down = 0x401,
+    mouse_button_up = 0x402,
+};
+
+// A few SDL_Keycode values (SDL keycodes are u32s; printable keys are their ASCII codes).
+enum SDL_Keycode : u32
+{
+    unknown = 0,
+    return_key = 0x0d,
+    escape = 0x1b,
+    space = 0x20,
+};
+
+struct SDL_CommonEvent
+{
+    u32 type;
+    u32 reserved;
+    u64 timestamp;        // nanoseconds
+};
+
+struct SDL_KeyboardEvent
+{
+    u32 type;             // key_down or key_up
+    u32 reserved;
+    u64 timestamp;
+    u32 windowID;
+    u32 which;
+    u32 scancode;
+    SDL_Keycode key;
+    u16 mod;
+    u16 raw;
+    bool down;
+    bool repeat;
+};
+
+// SDL_Event is a 128-byte C union; every member starts with the u32 event type.
+union SDL_Event
+{
+    u32 type;
+    SDL_CommonEvent common;
+    SDL_KeyboardEvent key;
+    array<u8, 128> padding;
+};
+
+// ------------------------------------------------------------------ geometry
+
+struct SDL_FRect
+{
+    f32 x;
+    f32 y;
+    f32 w;
+    f32 h;
+};
+
+// ------------------------------------------------------------------ functions
+
+extern bool SDL_Init(SDL_InitFlags flags);
+extern void SDL_Quit();
+extern rawptr SDL_GetError();                 // const char*: the last error, as a C string
+
+extern rawptr SDL_CreateWindow(rawptr title, i32 w, i32 h, SDL_WindowFlags flags);   // SDL_Window*
+extern void SDL_DestroyWindow(rawptr window);
+
+extern rawptr SDL_CreateRenderer(rawptr window, rawptr name);    // SDL_Renderer*; name null for the default
+extern void SDL_DestroyRenderer(rawptr renderer);
+extern bool SDL_SetRenderDrawColor(rawptr renderer, u8 r, u8 g, u8 b, u8 a);
+extern bool SDL_RenderClear(rawptr renderer);
+extern bool SDL_RenderFillRect(rawptr renderer, SDL_FRect &rect);
+extern bool SDL_RenderPresent(rawptr renderer);
+
+extern bool SDL_PollEvent(SDL_Event &event);  // true if it filled event
+extern u64 SDL_GetTicks();                    // milliseconds since SDL_Init
+extern void SDL_Delay(u32 ms);
+
+// ------------------------------------------------------------------ helpers
+
+// Prints "<what> failed: <SDL_GetError()>".
+void sdl_report(string &what)
+{
+    rawptr text = SDL_GetError();
+    string message;
+    if (text.valid)
+    {
+        // Copy the C string's bytes, up to its 0.
+        u64 address = cast<u64>(text);
+        bool more = true;
+        while (more)
+        {
+            rawptr at = cast<rawptr>(address);
+            u8 &c := at;
+            if (c == 0) { more = false; } else { message.append(c); address += 1; };
+        };
+    };
+    print("{} failed: {}\n", what, message);
+};
+
+// SDL_CreateWindow with a VIZC string title.
+rawptr sdl_create_window(string &title, i32 w, i32 h, SDL_WindowFlags flags)
+{
+    return SDL_CreateWindow(title.cstr(), w, h, flags);
+};

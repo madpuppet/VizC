@@ -103,6 +103,20 @@ i32 main() { string title = "Game"; rawptr window = SDL_CreateWindow(title.cstr(
   duplicate, as it would be in one file. Errors in an imported file are reported with that file's name and
   line.
 
+### SDL3 example
+
+`examples\sdl3\sdl3.vc` is a small SDL3 wrapper: `extern` declarations, `enum : u32`/`u64` flags, `SDL_FRect`,
+and `SDL_Event` as a 128-byte union. `examples\sdl3\bouncing_quad.vc` imports it, opens a borderless
+800x600 window, bounces a quad off its edges for 3.5 seconds (Escape quits early) and closes.
+
+```
+powershell -ExecutionPolicy Bypass -File examples\sdl3\build.ps1 -Run
+```
+
+The script builds `build\examples\bouncing_quad.exe` with `-lSDL3 -L<dir>` and copies `SDL3.dll` beside it.
+It looks for `SDL3.lib` and `SDL3.dll` (x64, from an `SDL3-devel-3.x-VC` release) in
+`third_party\SDL3\lib\x64`, which git ignores, or in the folder named by `SDL3_DIR`.
+
 ### Runtime functions
 
 These are available in every VIZC program without an `extern` declaration. All output goes through

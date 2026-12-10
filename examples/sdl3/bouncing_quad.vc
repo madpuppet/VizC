@@ -1,0 +1,67 @@
+// Opens a borderless 800x600 SDL3 window, bounces a coloured quad off its edges for a few seconds, then
+// closes. Escape or a quit event ends it early. Build and run with build.ps1 in this folder.
+import "sdl3.vc";
+
+i32 main()
+{
+    if (!SDL_Init(SDL_InitFlags.video)) { sdl_report("SDL_Init"); return 1; };
+
+    i32 width = 800;
+    i32 height = 600;
+    rawptr window = sdl_create_window("VIZC bouncing quad", width, height, SDL_WindowFlags.borderless);
+    if (!window.valid) { sdl_report("SDL_CreateWindow"); SDL_Quit(); return 1; };
+
+    rawptr renderer = SDL_CreateRenderer(window, cast<rawptr>(0));
+    if (!renderer.valid) { sdl_report("SDL_CreateRenderer"); SDL_DestroyWindow(window); SDL_Quit(); return 1; };
+
+    SDL_FRect quad = { 100.0, 80.0, 120.0, 120.0 };
+    f32 dx = 360.0;                      // pixels per second
+    f32 dy = 260.0;
+    u64 start = SDL_GetTicks();
+    u64 last = start;
+    u64 runFor = 3500;                   // milliseconds
+    i32 frames = 0;
+    i32 bounces = 0;
+    i32 result = 0;
+    bool running = true;
+    SDL_Event event;
+
+    while (running)
+    {
+        while (SDL_PollEvent(event))
+        {
+            if (event.type == cast<u32>(SDL_EventType.quit)) { running = false; };
+            if (event.type == cast<u32>(SDL_EventType.key_down) && event.key.key == SDL_Keycode.escape) { running = false; };
+        };
+
+        u64 now = SDL_GetTicks();
+        if (now - start >= runFor) { running = false; };
+        f32 seconds = cast<f32>(now - last) / 1000.0;
+        last = now;
+
+        // Move, and bounce off each edge.
+        quad.x += dx * seconds;
+        quad.y += dy * seconds;
+        if (quad.x < 0.0) { quad.x = 0.0; dx = -dx; bounces += 1; };
+        if (quad.y < 0.0) { quad.y = 0.0; dy = -dy; bounces += 1; };
+        if (quad.x + quad.w > cast<f32>(width)) { quad.x = cast<f32>(width) - quad.w; dx = -dx; bounces += 1; };
+        if (quad.y + quad.h > cast<f32>(height)) { quad.y = cast<f32>(height) - quad.h; dy = -dy; bounces += 1; };
+
+        // The colour drifts with the position.
+        u8 red = cast<u8>(cast<i32>(quad.x) * 255 / width);
+        u8 green = cast<u8>(cast<i32>(quad.y) * 255 / height);
+
+        bool ok = SDL_SetRenderDrawColor(renderer, 16, 18, 32, 255) && SDL_RenderClear(renderer) &&
+                  SDL_SetRenderDrawColor(renderer, red, green, 220, 255) && SDL_RenderFillRect(renderer, quad) &&
+                  SDL_RenderPresent(renderer);
+        if (!ok) { sdl_report("drawing"); running = false; result = 1; };
+        frames += 1;
+        SDL_Delay(1);
+    };
+
+    print("{} frames, {} bounces in {} ms\n", frames, bounces, SDL_GetTicks() - start);
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroyWindow(window);
+    SDL_Quit();
+    return result;
+};

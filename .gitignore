@@ -8,3 +8,4 @@ obj/
 *.pdb
 *.ilk
 build/
+third_party/
