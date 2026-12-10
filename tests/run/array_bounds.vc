@@ -5,8 +5,8 @@ i32 main()
 {
     array<i32> values = { 1, 2, 3 };
     i32 i = 2;
-    printI32(values[i]); printNewline();
+    print("{}\n", values[i]);
     i += 1;
-    printI32(values[i]); printNewline();
+    print("{}\n", values[i]);
     return 0;
 };

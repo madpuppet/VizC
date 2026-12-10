@@ -6,10 +6,10 @@ extern i32 GetCurrentProcessId();
 
 i32 main()
 {
-    printI32(MulDiv(10, 3, 2)); printNewline();       // 15
-    printI32(MulDiv(1000000, 1000000, 1000)); printNewline(); // 1000000000 (no 32-bit overflow)
-    printI32(MulDiv(1, 1, 0)); printNewline();        // -1: MulDiv reports division by zero
+    print("{}\n", MulDiv(10, 3, 2));       // 15
+    print("{}\n", MulDiv(1000000, 1000000, 1000)); // 1000000000 (no 32-bit overflow)
+    print("{}\n", MulDiv(1, 1, 0));        // -1: MulDiv reports division by zero
     i32 pid = GetCurrentProcessId();
-    printI32(pid - pid); printNewline();              // 0, but proves the call links
+    print("{}\n", pid - pid);              // 0, but proves the call links
     return 0;
 };

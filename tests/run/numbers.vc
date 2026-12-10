@@ -39,19 +39,19 @@ i32 main()
     f32 x = 1.5;
     f64 y = 2.25;
 
-    printI8(a); printNewline();               // -100
-    printU8(b); printNewline();               // 200
-    printI16(c); printNewline();              // -30000
-    printU16(d); printNewline();              // 60000
-    printI32(e); printNewline();              // -2000000000
-    printU32(f); printNewline();              // 4000000000
-    printI64(g); printNewline();              // -9000000000000000000
-    printU64(h); printNewline();              // 18000000000000000000
-    printF32(x); printNewline();              // 1.5
-    printF64(y); printNewline();              // 2.25
-    printI8(gSmall); printNewline();          // -128
-    printU64(gHuge); printNewline();          // 18446744073709551615
-    printF32(gThird); printNewline();         // 0.333333
+    print("{}\n", a);               // -100
+    print("{}\n", b);               // 200
+    print("{}\n", c);              // -30000
+    print("{}\n", d);              // 60000
+    print("{}\n", e);              // -2000000000
+    print("{}\n", f);              // 4000000000
+    print("{}\n", g);              // -9000000000000000000
+    print("{}\n", h);              // 18000000000000000000
+    print("{}\n", x);              // 1.5
+    print("{}\n", y);              // 2.25
+    print("{}\n", gSmall);          // -128
+    print("{}\n", gHuge);          // 18446744073709551615
+    print("{}\n", gThird);         // 0.333333
 
     // Converting to a larger type keeps the value; it still needs cast<T>.
     i16 ab = cast<i16>(a);
@@ -61,43 +61,43 @@ i32 main()
     f32 cx = cast<f32>(c);
     f64 ey = cast<f64>(e);
     f64 xy = cast<f64>(x);
-    printI16(ab); printNewline();             // -100
-    printI32(bd); printNewline();             // 60000
-    printU64(fh); printNewline();             // 4000000000
-    printI64(ef); printNewline();             // 4000000000
-    printF32(cx); printNewline();             // -30000.0
-    printF64(ey); printNewline();             // -2000000000.0
-    printF64(xy); printNewline();             // 1.5
+    print("{}\n", ab);             // -100
+    print("{}\n", bd);             // 60000
+    print("{}\n", fh);             // 4000000000
+    print("{}\n", ef);             // 4000000000
+    print("{}\n", cx);             // -30000.0
+    print("{}\n", ey);             // -2000000000.0
+    print("{}\n", xy);             // 1.5
 
     // Both sides of an operator must be the same type.
-    printI16(cast<i16>(a) + cast<i16>(b)); printNewline();   // 100
-    printI64(cast<i64>(e) + cast<i64>(f)); printNewline();   // 2000000000
-    printF64(cast<f64>(x) + cast<f64>(e)); printNewline();   // -1999999998.5
-    printF32(x * 2); printNewline();          // the literal adapts to f32: 3.0
+    print("{}\n", cast<i16>(a) + cast<i16>(b));   // 100
+    print("{}\n", cast<i64>(e) + cast<i64>(f));   // 2000000000
+    print("{}\n", cast<f64>(x) + cast<f64>(e));   // -1999999998.5
+    print("{}\n", x * 2);          // the literal adapts to f32: 3.0
 
     // Signed and unsigned division and remainder.
     i32 sneg = -7;
     u32 big = 4294967289;                     // the same bits as -7
-    printI32(sneg / 2); printNewline();       // -3
-    printU32(big / 2); printNewline();        // 2147483644
-    printI32(sneg % 4); printNewline();       // -3
-    printU32(big % 4); printNewline();        // 1
+    print("{}\n", sneg / 2);       // -3
+    print("{}\n", big / 2);        // 2147483644
+    print("{}\n", sneg % 4);       // -3
+    print("{}\n", big % 4);        // 1
 
     // Casts to smaller types wrap, and float to integer truncates.
-    printU8(cast<u8>(d)); printNewline();     // 60000 & 0xFF = 96
-    printI8(cast<i8>(b)); printNewline();     // 200 -> -56
-    printU32(cast<u32>(e)); printNewline();   // 2294967296
-    printI32(cast<i32>(y)); printNewline();   // 2
-    printF32(cast<f32>(y)); printNewline();   // 2.25
-    printU64(cast<u64>(cast<i64>(-1))); printNewline();   // 18446744073709551615
+    print("{}\n", cast<u8>(d));     // 60000 & 0xFF = 96
+    print("{}\n", cast<i8>(b));     // 200 -> -56
+    print("{}\n", cast<u32>(e));   // 2294967296
+    print("{}\n", cast<i32>(y));   // 2
+    print("{}\n", cast<f32>(y));   // 2.25
+    print("{}\n", cast<u64>(cast<i64>(-1)));   // 18446744073709551615
 
     // Wrap-around in a type's own width.
     u8 wrap = 250;
     wrap += 10;
-    printU8(wrap); printNewline();            // 4
+    print("{}\n", wrap);            // 4
     i8 wrap2 = 127;
     wrap2 += 1;
-    printI8(wrap2); printNewline();           // -128
+    print("{}\n", wrap2);           // -128
 
     // Compound assignment: += -= *= /= on variables, fields, references and in methods.
     i32 n = 10;
@@ -105,31 +105,31 @@ i32 main()
     n -= 3;
     n *= 4;
     n /= 6;
-    printI32(n); printNewline();              // 8
+    print("{}\n", n);              // 8
     f64 m = 1.0;
     m += cast<f64>(x);
     m *= 4;
     m /= 2;
     m -= 1;
-    printF64(m); printNewline();              // 4.0
+    print("{}\n", m);              // 4.0
     i32 &nr := n;
     nr += 100;
-    printI32(n); printNewline();              // 108
+    print("{}\n", n);              // 108
     Stats s;
     s.add(10);
     s.add(15);
     s.total -= 5;
     s.count *= 10;
-    printI64(s.total); printNewline();        // 20
-    printU16(s.count); printNewline();        // 20
-    printF32(s.average); printNewline();      // 12.5
+    print("{}\n", s.total);        // 20
+    print("{}\n", s.count);        // 20
+    print("{}\n", s.average);      // 12.5
     Stats &sr := s;
     sr.total /= 4;
-    printI64(s.total); printNewline();        // 5
+    print("{}\n", s.total);        // 5
 
-    printI8(negate8(-5)); printNewline();     // 5
-    printU16(twice16(30000)); printNewline(); // 60000
+    print("{}\n", negate8(-5));     // 5
+    print("{}\n", twice16(30000)); // 60000
     Shrink half = [] (i16 v) { return v / 2; };
-    printI16(half(-300)); printNewline();     // -150
+    print("{}\n", half(-300));     // -150
     return 0;
 };

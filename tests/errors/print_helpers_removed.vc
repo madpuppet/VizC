@@ -1,0 +1,2 @@
+// expect: unknown function 'printI32'; use print("{}", value) or string.format(...)
+i32 main() { printI32(5); return 0; };

@@ -46,20 +46,20 @@ i32 main()
     MyStruct s;
     s.myVar = 5;
     i32 r = s.myFunc(10, 20);
-    printI32(r); printNewline();                    // 30
+    print("{}\n", r);                    // 30
     s.addToVar(r);
-    printI32(s.myVar); printNewline();              // 35
+    print("{}\n", s.myVar);              // 35
     s.pos.x = 3.0;
     s.pos.y = 4.0;
     s.pos.scale(2.0);
-    printF64(s.pos.x); printNewline();              // 6.0
-    printF64(s.pos.lengthSquared()); printNewline(); // 100.0
+    print("{}\n", s.pos.x);              // 6.0
+    print("{}\n", s.pos.lengthSquared()); // 100.0
     MyStruct copy = s;                              // struct copy
     copy.myVar = 0;
-    printI32(s.myVar + copy.myVar); printNewline(); // 35
+    print("{}\n", s.myVar + copy.myVar); // 35
 
     gStruct.addToVar(7);
     gStruct.addToVar(8);
-    printI32(gStruct.myVar); printNewline();        // 15
+    print("{}\n", gStruct.myVar);        // 15
     return 0;
 };

@@ -4,18 +4,18 @@ struct Pair { i32 a; i32 b = 9; };
 
 void show(array<i32> &v)
 {
-    printString("[");
-    if (v.size() > 0) { printI32(v[0]); };
-    if (v.size() > 1) { printString(","); printI32(v[1]); };
-    if (v.size() > 2) { printString(","); printI32(v[2]); };
-    if (v.size() > 3) { printString(","); printI32(v[3]); };
-    if (v.size() > 4) { printString(","); printI32(v[4]); };
-    if (v.size() > 5) { printString(",..."); };
-    printString("] size ");
-    printI32(v.size());
-    printString(" capacity ");
-    printI32(v.capacity());
-    printNewline();
+    print("[");
+    if (v.size() > 0) { print("{}", v[0]); };
+    if (v.size() > 1) { print(",{}", v[1]); };
+    if (v.size() > 2) { print(",{}", v[2]); };
+    if (v.size() > 3) { print(",{}", v[3]); };
+    if (v.size() > 4) { print(",{}", v[4]); };
+    if (v.size() > 5) { print(",..."); };
+    print("] size ");
+    print("{}", v.size());
+    print(" capacity ");
+    print("{}", v.capacity());
+    print("\n");
 };
 
 void demo()
@@ -36,7 +36,7 @@ void demo()
     v.insert(3, 99);
     show(v);                    // [0,1,2,99,3,...] size 7 capacity 8
     v.insert(v.size(), 100);      // inserting at .size appends
-    printI32(v[7]); printNewline();   // 100
+    print("{}\n", v[7]);   // 100
     v.insert(2, 7);             // full: doubles to 16
     show(v);                    // [0,1,7,2,99,...] size 9 capacity 16
 
@@ -47,7 +47,7 @@ void demo()
     v.setsize(5);
     show(v);                    // [0,1,7,0,0] size 5 capacity 16
     v.setsize(20);
-    printI32(v.capacity()); printI32(v[19]); printNewline();   // 200
+    print("{}{}\n", v.capacity(), v[19]);   // 200
 
     // setcapacity: a new buffer of exactly n; a size above n is cut to n
     v.setcapacity(4);
@@ -58,10 +58,10 @@ void demo()
     // clear keeps the capacity; free releases the buffer
     v.clear();
     show(v);                    // [] size 0 capacity 10
-    printI32(heapAllocations()); printNewline();   // 1
+    print("{}\n", heapAllocations());   // 1
     v.free();
     show(v);                    // [] size 0 capacity 0
-    printI32(heapAllocations()); printNewline();   // 0
+    print("{}\n", heapAllocations());   // 0
     v.append(42);
     show(v);                    // [42] size 1 capacity 4
 
@@ -73,26 +73,26 @@ void demo()
 
     // Appending a value read from the same array, structs, and calls through a reference
     listed.append(listed[0]);
-    printI32(listed[5]); printNewline();   // 1
+    print("{}\n", listed[5]);   // 1
     array<Pair> pairs;
     Pair p;
     p.a = 3;
     pairs.append(p);
     pairs.setsize(2);           // the new element is zeroed, not set to field defaults
-    printI32(pairs[0].a + pairs[0].b + pairs[1].b); printNewline();   // 12
+    print("{}\n", pairs[0].a + pairs[0].b + pairs[1].b);   // 12
     array<i32> &ref := listed;
     ref.clear();
-    printI32(listed.size()); printNewline();   // 0
+    print("{}\n", listed.size());   // 0
 
     array<f64> floats;
     floats.append(1.5);
     floats.insert(0, 0.25);
-    printF64(floats[0] + floats[1]); printNewline();   // 1.75
+    print("{}\n", floats[0] + floats[1]);   // 1.75
 };
 
 i32 main()
 {
     demo();
-    printI32(heapAllocations()); printNewline();   // 0
+    print("{}\n", heapAllocations());   // 0
     return 0;
 };

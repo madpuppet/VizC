@@ -22,28 +22,28 @@ i32 digits(u64 n)
 void demo()
 {
     i32 i = 0;
-    while (i < 5) { printI32(i); i += 1; };
-    printNewline();                                     // 01234
+    while (i < 5) { print("{}", i); i += 1; };
+    print("\n");                                     // 01234
 
     // a false condition never runs the body
-    while (i < 0) { printString("never"); };
+    while (i < 0) { print("never"); };
 
     // && and || in the condition, nested loops
     i32 a = 0;
     i32 b = 10;
     while (a < b && a != 3) { a += 1; };
-    printI32(a); printNewline();                        // 3
+    print("{}\n", a);                        // 3
     i32 row = 0;
     while (row < 2)
     {
         i32 col = 0;
-        while (col < 3) { printI32(row * 10 + col); printString(" "); col += 1; };
+        while (col < 3) { print("{} ", row * 10 + col); col += 1; };
         row += 1;
     };
-    printNewline();                                     // 0 1 2 10 11 12
+    print("\n");                                     // 0 1 2 10 11 12
 
-    printI32(firstPowerOfTwoAbove(100)); printNewline(); // 128
-    printI32(digits(cast<u64>(1234567))); printNewline(); // 7
+    print("{}\n", firstPowerOfTwoAbove(100)); // 128
+    print("{}\n", digits(cast<u64>(1234567))); // 7
 
     // owned values in the body are released each pass; the condition can read a dynamic array
     array<i32> v = { 1, 2, 3, 4 };
@@ -54,12 +54,12 @@ void demo()
         s = s + piece;
         v.setsize(v.size() - 1);
     };
-    printString(s); printNewline();                     // xxxx
+    print("{}\n", s);                     // xxxx
 };
 
 i32 main()
 {
     demo();
-    printI32(heapAllocations()); printNewline();   // 0
+    print("{}\n", heapAllocations());   // 0
     return 0;
 };

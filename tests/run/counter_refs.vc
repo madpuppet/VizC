@@ -23,13 +23,13 @@ i32 main()
     counter2.add(10);
 
     Counter &counterCopy := counter1;
-    printI32(counterCopy.total()); printNewline();   // 5 + 6 = 11
+    print("{}\n", counterCopy.total());   // 5 + 6 = 11
     counterCopy = counter2;                          // = copies counter2 into counter1
-    printI32(counterCopy.total()); printNewline();   // 5 + 6 + 10 = 21
+    print("{}\n", counterCopy.total());   // 5 + 6 + 10 = 21
 
     i32 integral = 7;
     i32 &integralRef := integral;
     integral = integral + 1;
-    printI32(integralRef); printNewline();         // 7 + 1
+    print("{}\n", integralRef);         // 7 + 1
     return 0;
 };

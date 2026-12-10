@@ -44,9 +44,9 @@ i32 locals()
 
 void bumpCounter() { zeroed = zeroed + 1; };
 
-void showI32(i32 v) { printI32(v); printNewline(); };
-void showU8(u8 v) { printU8(v); printNewline(); };
-void showF64(f64 v) { printF64(v); printNewline(); };
+void showI32(i32 v) { print("{}\n", v); };
+void showU8(u8 v) { print("{}\n", v); };
+void showF64(f64 v) { print("{}\n", v); };
 
 i32 main()
 {

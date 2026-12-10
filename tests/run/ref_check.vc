@@ -12,13 +12,13 @@ i32 main()
     Node n;
     Node &a;
     Node &b := a;                   // binding to an empty reference copies it: not a use
-    printBool(isSet(b));            // passing one on isn't a use either: false
-    printNewline();
+    print("{}", isSet(b));            // passing one on isn't a use either: false
+    print("\n");
     a := n;
     a.value = 4;                    // fine
-    printI32(n.value); printNewline();
+    print("{}\n", n.value);
     i32 &porkRef;
     i32 x = porkRef + 1;            // reports porkRef
-    printI32(x);
+    print("{}", x);
     return 0;
 };

@@ -16,40 +16,40 @@ void demo()
 
     if (porkRef.valid)
     {
-        printString("1. pork ref is valid\n");
+        print("1. pork ref is valid\n");
     };
 
     porkRef := pork;
 
     if (porkRef.valid)
     {
-        printString("2. pork ref is valid\n");
+        print("2. pork ref is valid\n");
     };
     porkRef = 5;
-    printI32(pork); printNewline();                   // 5
+    print("{}\n", pork);                   // 5
 
     Node n;
     Node &nr;
-    printBool(nr.valid); printBool(!nr.valid); printNewline();   // falsetrue
+    print("{}{}\n", nr.valid, !nr.valid);   // falsetrue
     nr := n;
     nr.value = 3;
-    printI32(n.value); printNewline();                // 3
+    print("{}\n", n.value);                // 3
 
-    printBool(gRef.valid); printBool(gBound.valid); printNewline();   // falsetrue
+    print("{}{}\n", gRef.valid, gBound.valid);   // falsetrue
     gRef := g;
-    printI32(gRef); printNewline();                   // 7
-    printBool(isSet(gRef)); printNewline();           // true
+    print("{}\n", gRef);                   // 7
+    print("{}\n", isSet(gRef));           // true
 
     // an empty reference can be passed on, and tested by the function
     i32 &none;
-    printBool(isSet(none)); printNewline();          // false
+    print("{}\n", isSet(none));          // false
 
     // a reference in a loop can start empty and be bound to the element it's looking for
     array<i32> values = { 4, 9, 16 };
     i32 &found;
     iterate<i, v&> values { if (v == 9) { found := v; }; };
     if (found.valid) { found = 90; };
-    printI32(values[1]); printNewline();              // 90
+    print("{}\n", values[1]);              // 90
 };
 
 i32 main()

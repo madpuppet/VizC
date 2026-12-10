@@ -51,7 +51,7 @@ private:
     std::unordered_map<std::string, EnumDecl*> enums_;
     const Type* reflectType_ = nullptr;   // reflect_type
     const Type* reflectMember_ = nullptr; // reflect_member
-    bool bindingForRuntime_ = false;      // checking the arguments of a runtime function (e.g. printString)
+    bool bindingForRuntime_ = false;      // checking the arguments of a runtime function (e.g. file_open)
     std::vector<const Type*> seenTypes_;  // arrays and other types met while checking, for reflection ids
     std::unordered_map<std::string, VarSymbol*> globals_;
     std::unordered_map<std::string, FuncDecl*> funcs_;

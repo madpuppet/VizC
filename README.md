@@ -78,18 +78,13 @@ Errors are printed as `file(line,col): error: message`, so Visual Studio's Error
 
 ### Runtime functions
 
-These are available in every VIZC program without an `extern` declaration:
+These are available in every VIZC program without an `extern` declaration. All output goes through
+`print` and `string.format`; there are no separate print functions for each type.
 
 | Function | Does |
 | --- | --- |
-| `printI8`, `printU8`, `printI16`, `printU16`, `printI32`, `printU32`, `printI64`, `printU64` | Print an integer of that type in decimal |
-| `printF32(f32)`, `printF64(f64)` | Print a float, up to 6 decimal places (`10239.0`, `0.333333`, `1.5e+20`) |
-| `printBool(bool)` | Print `true` or `false` |
-| `printString(string &msg)` | Print a string (also takes a temporary: `printString("hi " + name);`) |
 | `print(fmt, args...)` | Print a formatted string, like C++'s `std::format` (see *Formatting* below). `print(s)` with a string variable prints it as is |
 | `string.format(fmt, args...)` | The same text as a new `string` |
-| `printChar(i32)` | Print one character code |
-| `printNewline()` | Print `\n` |
 | `exitProcess(i32)` | Exit immediately with a code |
 | `heapAllocations()` | Number of heap blocks (string, array and hashtable buffers and lambda captures) currently allocated (returns `i32`; `0` when all are freed) |
 | `file_...`, `dir_...` | Files and folders (see *Filesystem* below) |
@@ -186,7 +181,7 @@ Each `{}` takes the next argument; `{0}`, `{1}` pick one by number (the two styl
   an error, and an argument nothing uses is a warning. Numbers, bools, strings and enums can be formatted.
 * An enum prints the name of its entry, looked up in the reflection data (`Colour.blue` prints `blue`).
   When entries share a value, the first one's name is used; a value no entry has prints as a number.
-* `{}` on a float prints like `printF64`: up to 6 decimals (`3.141593`, `100.0`, `1.5e+20`), not C++'s
+* `{}` on a float prints up to 6 decimals (`3.141593`, `100.0`, `1.5e+20`), not C++'s
   shortest round-trip form. Fixed notation rounds halves up (`{:.0f}` of 2.5 is `3`), and digits past the
   17th are written as zeros.
 * A user function or variable named `print` hides the built-in one.
@@ -224,7 +219,7 @@ i32 add(i32 a, i32 b) { return a + b; };
 i32 main()
 {
     Counter counter;
-    printI32(counter.total(10)); // 21
+    print("{}", counter.total(10)); // 21
     Counter &ref := counter;   // a reference; ':=' binds or re-points it, '=' copies into it
     return 0;
 };
@@ -237,7 +232,7 @@ void greet()
 {
     string name = "James";
     string msg = "hello " + name + "\n";
-    printString(msg);
+    print(msg);
 };
 
 // Function types and lambdas
@@ -364,7 +359,7 @@ i32 useIt()
     `a.size()`, or a negative `setsize`/`setcapacity`, reports it and exits with code 3.
   * `iterate` loops over every element of a static or dynamic array, in order:
     ```
-    iterate<index, item> myArray  { printI32(index); printString(":"); printI32(item); printNewline(); };
+    iterate<index, item> myArray  { print("{}:{}\n", index, item); };
     iterate<index, item&> myArray { item = item * 2; };   // item& refers to the element itself
     ```
     The names are yours to choose. The first is always the index, an `i32` from 0 to `a.size() - 1`, and
@@ -378,7 +373,7 @@ i32 useIt()
     the order: the item comes first here, while the block form puts the index first.
     ```
     function void Visitor(i32 &, i32);
-    Visitor visit = [a] (i32 &item, i32 index) { printI32(item); printString(":"); printI32(index); printNewline(); };
+    Visitor visit = [a] (i32 &item, i32 index) { print("{}:{}\n", item, index); };
     iterate myArray visit;
     ```
     The function type must take `(T &item, i32 index)`, where `T` is the array's element type, to change
@@ -470,12 +465,12 @@ i32 useIt()
 
   Particle p;
   reflect_type &t := p.reflect;
-  iterate<i, m&> t.members { printString(m.name); printString(": "); printString(m.type.name); printNewline(); };
+  iterate<i, m&> t.members { print("{}: {}\n", m.name, m.type.name); };
   if (t.type == ReflectionType.struct) { ... };
   ```
   * Reflection data is read-only: it can't be assigned to or changed with array methods, and
     the `reflect_...` structs are only used by reference (`reflect_type &t`, `iterate<i, m&>`).
-    Built-in functions such as `printString` can read its strings; to pass one to your own `string&`
+    `print` and the built-in functions can read its strings; to pass one to your own `string&`
     parameter, copy it first (`string name = t.name;`).
   * Ids: void and the built-in types first, then the reflection types, then structs, enums and function
     types in declaration order, then array types. The table is only built into programs that use
@@ -490,9 +485,9 @@ i32 useIt()
   counts the other way, for as long as `index >= last`. `step` is optional: countup's default is 1 and
   countdown's is -1.
   ```
-  countup<index> 1..7 step 2 { printI32(index); printNewline(); };    // 1 3 5 7
-  countdown<index> 7..1 step -2 { printI32(index); printNewline(); }; // 7 5 3 1
-  countdown<i> v.size() - 1..0 { printI32(v[i]); };                     // an array, backwards
+  countup<index> 1..7 step 2 { print("{}\n", index); };    // 1 3 5 7
+  countdown<index> 7..1 step -2 { print("{}\n", index); }; // 7 5 3 1
+  countdown<i> v.size() - 1..0 { print("{}", v[i]); };                     // an array, backwards
   ```
   * `index` takes the type of the bounds, which must be integers of one type. Literals adapt, so
     `countup<i> 0..count` with a `u8 count` gives a `u8` index, and all literals give an `i32`.

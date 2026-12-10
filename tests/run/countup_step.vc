@@ -3,8 +3,8 @@
 i32 main()
 {
     i32 s = 0;
-    countup<i> 1..3 { printI32(i); };
-    printNewline();
-    countup<i> 1..3 step s { printI32(i); };
+    countup<i> 1..3 { print("{}", i); };
+    print("\n");
+    countup<i> 1..3 step s { print("{}", i); };
     return 0;
 };

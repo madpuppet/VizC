@@ -26,43 +26,43 @@ void demo()
     i32 b = 7;
     countup<index> a..b step 2
     {
-        printI32(index); printNewline();
+        print("{}\n", index);
     };
 
     // the end is included, the step is optional
-    countup<i> 0..3 { printI32(i); };
-    printNewline();                                     // 0123
+    countup<i> 0..3 { print("{}", i); };
+    print("\n");                                     // 0123
     // a step that jumps past the end stops before it
-    countup<i> 0..10 step 4 { printI32(i); printString(" "); };
-    printNewline();                                     // 0 4 8
+    countup<i> 0..10 step 4 { print("{} ", i); };
+    print("\n");                                     // 0 4 8
     // first > last runs zero times; first == last runs once
-    countup<i> 5..4 { printString("never"); };
-    countup<i> 5..5 { printI32(i); };
-    printNewline();                                     // 5
+    countup<i> 5..4 { print("never"); };
+    countup<i> 5..5 { print("{}", i); };
+    print("\n");                                     // 5
     // negative ranges
-    countup<i> -3..-1 { printI32(i); printString(" "); };
-    printNewline();                                     // -3 -2 -1
+    countup<i> -3..-1 { print("{} ", i); };
+    print("\n");                                     // -3 -2 -1
 
-    printI32(sumTo(100)); printNewline();               // 5050
-    printI32(firstMultiple(7, 20, 40)); printNewline(); // 21
-    printI32(firstMultiple(7, 1, 6)); printNewline();   // -1
+    print("{}\n", sumTo(100));               // 5050
+    print("{}\n", firstMultiple(7, 20, 40)); // 21
+    print("{}\n", firstMultiple(7, 1, 6));   // -1
 
     // the index takes the bounds' type
     u8 lo = 250;
-    countup<i> lo..255 { printU8(i); printString(" "); };  // stops at the u8 max, no wrap-around
-    printNewline();                                     // 250 251 252 253 254 255
+    countup<i> lo..255 { print("{} ", i); };  // stops at the u8 max, no wrap-around
+    print("\n");                                     // 250 251 252 253 254 255
     i64 big = 9223372036854775806;
-    countup<i> big..9223372036854775807 step 5 { printI64(i); };
-    printNewline();                                     // 9223372036854775806
+    countup<i> big..9223372036854775807 step 5 { print("{}", i); };
+    print("\n");                                     // 9223372036854775806
     u64 count = 0;
     countup<i> cast<u64>(0)..cast<u64>(1000000) { count += 1; };
-    printU64(count); printNewline();                    // 1000001
+    print("{}\n", count);                    // 1000001
 
     // the bounds and step are read once; changing the index doesn't change the next value
     i32 end = 3;
     i32 s = 1;
-    countup<i> 1..end step s { printI32(i); end = 100; s = 50; i = 1000; };
-    printNewline();                                     // 123
+    countup<i> 1..end step s { print("{}", i); end = 100; s = 50; i = 1000; };
+    print("\n");                                     // 123
 
     // bounds from fields and arrays, nested loops
     Range r;
@@ -70,19 +70,19 @@ void demo()
     array<i32> sizes = { 2, 3 };
     countup<x> r.lo..r.hi
     {
-        countup<y> 1..sizes[0] { printI32(x * 10 + y); printString(" "); };
+        countup<y> 1..sizes[0] { print("{} ", x * 10 + y); };
     };
-    printNewline();                                     // 11 12 21 22 31 32
+    print("\n");                                     // 11 12 21 22 31 32
 
     // iterating an array by index, with owned values in the body
     array<i32> v = { 10, 20, 30 };
-    countup<i> 0..v.size() - 1 step 2 { string t = "x"; t = t + "y"; printI32(v[i]); printString(" "); };
-    printNewline();                                     // 10 30
+    countup<i> 0..v.size() - 1 step 2 { string t = "x"; t = t + "y"; print("{} ", v[i]); };
+    print("\n");                                     // 10 30
 };
 
 i32 main()
 {
     demo();
-    printI32(heapAllocations()); printNewline();   // 0
+    print("{}\n", heapAllocations());   // 0
     return 0;
 };

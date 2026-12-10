@@ -235,8 +235,8 @@ file_erase("out.txt");
   - Enums print their entry name, or the number with `{:d}`.
   - The format string must be a literal. Mismatched specs or argument counts are compile errors.
   - `print(str)` with a single string variable prints it as it is.
-- Older helpers: `printI32` (and the other integer types), `printF64`, `printBool`, `printString(string&)`,
-  `printChar`, `printNewline`, and `exitProcess(code)`.
+- `print` and `string.format` are the only output. There are no `printI32`, `printString`, `printNewline`
+  and so on: write `print("{}\n", n);`. `exitProcess(code)` exits at once.
 
 ## Reflection
 
@@ -249,7 +249,7 @@ file_erase("out.txt");
   - Enums: `entries`, each with `name` and `value`.
   - Function types: `returnType` and `params`, each with `name`, `type` and `isRef`.
 - Use reflection structs only by reference, as in `reflect_type &t := x.reflect;` and `iterate<i, m&> t.members`.
-  - Copy a name before passing it to your own `string&` parameter. `printString` can read it directly.
+  - Copy a name before passing it to your own `string&` parameter. `print` can read it directly.
   - Fields and enum entries can't be called `reflect` or `valid`.
 
 ## Building and running

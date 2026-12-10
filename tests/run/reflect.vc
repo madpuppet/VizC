@@ -18,38 +18,38 @@ struct Particle
 
 void showType(reflect_type &t)
 {
-    printString(t.name); printString(" size "); printI32(t.size);
-    if (t.type == ReflectionType.struct) { printString(" struct"); }
-    elif (t.type == ReflectionType.array) { printString(" array of "); printI32(t.count); printString(" "); printString(t.itemType.name); }
-    elif (t.type == ReflectionType.dynarray) { printString(" dynamic array of "); printString(t.itemType.name); }
-    elif (t.type == ReflectionType.enum) { printString(" enum"); };
-    printNewline();
+    print("{} size {}", t.name, t.size);
+    if (t.type == ReflectionType.struct) { print(" struct"); }
+    elif (t.type == ReflectionType.array) { print(" array of {} {}", t.count, t.itemType.name); }
+    elif (t.type == ReflectionType.dynarray) { print(" dynamic array of {}", t.itemType.name); }
+    elif (t.type == ReflectionType.enum) { print(" enum"); };
+    print("\n");
 };
 
 void showMembers(reflect_type &t)
 {
     iterate<i, m&> t.members
     {
-        printString("  "); printString(m.name); printString(": "); printString(m.type.name);
-        printString(" at "); printI32(m.offset); printNewline();
+        print("  {}: {}", m.name, m.type.name);
+        print(" at {}\n", m.offset);
     };
 };
 
 void showEntries(reflect_type &t)
 {
-    iterate<i, e&> t.entries { printString("  "); printString(e.name); printString(" = "); printI32(e.value); printNewline(); };
+    iterate<i, e&> t.entries { print("  {} = {}\n", e.name, e.value); };
 };
 
 void showSignature(reflect_type &t)
 {
-    printString(t.returnType.name); printString(" "); printString(t.name); printString("(");
+    print("{} {}(", t.returnType.name, t.name);
     iterate<i, p&> t.params
     {
-        if (i > 0) { printString(", "); };
-        printString(p.name); printString(":"); printString(p.type.name);   // an unnamed parameter's name is ""
-        if (p.isRef) { printString("&"); };
+        if (i > 0) { print(", "); };
+        print("{}:{}", p.name, p.type.name);   // an unnamed parameter's name is ""
+        if (p.isRef) { print("&"); };
     };
-    printString(")"); printNewline();
+    print(")\n");
 };
 
 void demo()
@@ -58,15 +58,15 @@ void demo()
     reflect_type &t := p.reflect;
     showType(t);                                  // Particle size 48 struct
     showMembers(t);
-    printI32(t.members.size()); printNewline();     // 5
+    print("{}\n", t.members.size());     // 5
 
     // every type has its own id; the same type always gives the same one
     i32 a = 1;
     i32 b = 2;
     u32 c = 3;
-    printBool(a.reflect.id == b.reflect.id); printBool(a.reflect.id != c.reflect.id); printNewline();   // truetrue
-    printBool(p.pos.reflect.id == Vec2.reflect.id); printNewline();                                     // true
-    printBool(t.id == Particle.reflect.id); printBool(t.id != Vec2.reflect.id); printNewline();         // truetrue
+    print("{}{}\n", a.reflect.id == b.reflect.id, a.reflect.id != c.reflect.id);   // truetrue
+    print("{}\n", p.pos.reflect.id == Vec2.reflect.id);                                     // true
+    print("{}{}\n", t.id == Particle.reflect.id, t.id != Vec2.reflect.id);         // truetrue
 
     showType(p.history.reflect);                  // array<i32,4> size 16 array of 4 i32
     array<Vec2> points = { };
@@ -81,22 +81,22 @@ void demo()
     bool flag = true;
     showType(flag.reflect);                       // bool size 1
     // itemType is empty for anything that isn't an array
-    printBool(a.reflect.itemType.valid); printBool(p.history.reflect.itemType.valid); printNewline();   // falsetrue
+    print("{}{}\n", a.reflect.itemType.valid, p.history.reflect.itemType.valid);   // falsetrue
 
     // the expression isn't evaluated: this doesn't run off the end of the array
     showType(points[100].reflect);                // Vec2 size 8 struct
 
     // names can be copied into strings of your own
     string copy = t.name + "!";
-    printString(copy); printNewline();            // Particle!
+    print("{}\n", copy);            // Particle!
 
     // enums list their entries, function types their return type and parameters
     showEntries(Level.reflect);                   // low = -1, mid = 5, high = 6
     showEntries(col.reflect);                     // red = 0, green = 1, blue = 2
     showSignature(Mixer.reflect);                 // f64 Mixer(c:Colour&, amount:f64, :i32)
     showSignature(Callback.reflect);              // void Callback(:i32)
-    printI32(t.entries.size() + t.params.size()); printBool(t.returnType.valid); printNewline();   // 0false
-    printI32(ReflectionType.reflect.entries.size()); printNewline();   // 20
+    print("{}{}\n", t.entries.size() + t.params.size(), t.returnType.valid);   // 0false
+    print("{}\n", ReflectionType.reflect.entries.size());   // 20
 
     // reflection of the reflection types
     showType(t.reflect);                          // reflect_type size 56 struct
@@ -106,6 +106,6 @@ void demo()
 i32 main()
 {
     demo();
-    printI32(heapAllocations()); printNewline();   // 0
+    print("{}\n", heapAllocations());   // 0
     return 0;
 };

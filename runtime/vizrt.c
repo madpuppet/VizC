@@ -108,14 +108,10 @@ __attribute__((naked)) void __chkstk(void) {
 }
 
 /* ------------------------------------------------------ VIZC-visible functions */
-/* vizcomp declares these automatically, so VIZC code can call them without 'extern'. */
+/* vizcomp declares these automatically, so VIZC code can call them without 'extern'. All output goes
+   through print(...) and string.format(...) (see formatting below). */
 
-void printChar(i32 c) {
-    char ch = (char)c;
-    rt_write(&ch, 1);
-}
-
-void printNewline(void) { printChar('\n'); }
+/* Number printing for the runtime's own messages (a bad index, and so on). */
 
 static void print_u64(u64 v, int negative) {
     char buf[24];
@@ -132,65 +128,6 @@ static void print_i64(i64 v) {
     if (v < 0) print_u64((u64)0 - (u64)v, 1);
     else print_u64((u64)v, 0);
 }
-
-void printI8(i8 v) { print_i64(v); }
-void printU8(u8 v) { print_u64(v, 0); }
-void printI16(i16 v) { print_i64(v); }
-void printU16(u16 v) { print_u64(v, 0); }
-void printI32(i32 v) { print_i64(v); }
-void printU32(u32 v) { print_u64(v, 0); }
-void printI64(i64 v) { print_i64(v); }
-void printU64(u64 v) { print_u64(v, 0); }
-
-/* Prints up to 6 decimal places with trailing zeros removed, e.g. 3.5, 10239.0, -0.125.
-   Very large or very small magnitudes use scientific notation, e.g. 1.5e+20. */
-void printF64(double v) {
-    union { double d; u64 u; } bits;
-    bits.d = v;
-    int negative = (int)(bits.u >> 63);
-    u64 expBits = (bits.u >> 52) & 0x7FF;
-    if (expBits == 0x7FF) {
-        if (bits.u & 0xFFFFFFFFFFFFFull) rt_write("nan", 3);
-        else if (negative) rt_write("-inf", 4);
-        else rt_write("inf", 3);
-        return;
-    }
-    if (negative) {
-        rt_write("-", 1);
-        v = -v;
-    }
-
-    int exp10 = 0;
-    if (v != 0.0 && (v >= 1e15 || v < 1e-4)) {
-        while (v >= 10.0) { v /= 10.0; ++exp10; }
-        while (v < 1.0) { v *= 10.0; --exp10; }
-    }
-
-    u64 whole = (u64)v;
-    u64 frac = (u64)((v - (double)whole) * 1e6 + 0.5);
-    if (frac >= 1000000) { ++whole; frac -= 1000000; }
-    print_u64(whole, 0);
-
-    char buf[8];
-    buf[0] = '.';
-    int len = 7;
-    for (int i = 6; i >= 1; --i) { buf[i] = (char)('0' + frac % 10); frac /= 10; }
-    while (len > 2 && buf[len - 1] == '0') --len;
-    rt_write(buf, len);
-
-    if (exp10) {
-        rt_write(exp10 < 0 ? "e-" : "e+", 2);
-        print_u64((u64)(exp10 < 0 ? -exp10 : exp10), 0);
-    }
-}
-
-void printBool(_Bool v) {
-    if (v) rt_write("true", 4);
-    else rt_write("false", 5);
-}
-
-/* An f32 prints like the f64 it widens to, e.g. 0.1 prints as 0.1 (rounded to 6 places). */
-void printF32(float v) { printF64((double)v); }
 
 void exitProcess(i32 code) { ExitProcess((u32)code); }
 
@@ -267,7 +204,8 @@ void vizc_str_release(vizc_str* s) {
     s->capacity = 0;
 }
 
-void printString(const vizc_str* s) {
+/* print(s) with one string: writes its bytes as they are. */
+void vizc_print_str(const vizc_str* s) {
     if (s->size > 0) rt_write(s->data, (usize)s->size);
 }
 
@@ -438,7 +376,7 @@ void vizc_fmt_float(vizc_str* dst, double v, const vizc_fmtspec* s) {
     char type = s->type;
     int prec = s->precision;
     if (type == 0 && prec < 0) {
-        /* {}: like printF64: up to 6 decimals without trailing zeros (keeping one), scientific when huge or tiny */
+        /* {}: up to 6 decimals without trailing zeros (keeping one), scientific when huge or tiny */
         if (v != 0.0 && (v >= 1e15 || v < 1e-4)) {
             usize m = fmt_sci(buf + n, v, 6, 0, 0);
             n = strip_zeros(buf, prefix, n + m);
@@ -527,7 +465,7 @@ void vizc_fmt_enum(vizc_str* dst, i32 value, const vizc_reflect_type* t, const v
 
 /* print(...): writes the built text and frees it. */
 void vizc_fmt_print(vizc_str* s) {
-    printString(s);
+    vizc_print_str(s);
     vizc_str_release(s);
 }
 

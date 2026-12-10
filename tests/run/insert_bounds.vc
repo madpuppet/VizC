@@ -5,7 +5,7 @@ i32 main()
 {
     array<i32> values = { 1, 2 };
     values.insert(2, 3);
-    printI32(values.size()); printNewline();
+    print("{}\n", values.size());
     values.insert(5, 4);
     return 0;
 };

@@ -1,4 +1,5 @@
 #include "Sema.h"
+#include <set>
 #include <algorithm>
 #include <cmath>
 #include <iterator>
@@ -495,7 +496,7 @@ bool Sema::checkFormat(ExprPtr& e) {
                 e = std::move(c.args[0]);
                 return true;
             }
-            auto call = std::make_unique<CallExpr>(c.loc, "printString");
+            auto call = std::make_unique<CallExpr>(c.loc, ".print_str");
             call->args.push_back(std::move(c.args[0]));
             e = std::move(call);
             checkExpr(e);
@@ -792,22 +793,10 @@ void Sema::collect(Module& m) {
         std::vector<P> params;
     };
     const RuntimeFn runtimeFns[] = {
-        {"printI8", Type::voidTy(), {{Type::i8(), "value"}}},
-        {"printU8", Type::voidTy(), {{Type::u8(), "value"}}},
-        {"printI16", Type::voidTy(), {{Type::i16(), "value"}}},
-        {"printU16", Type::voidTy(), {{Type::u16(), "value"}}},
-        {"printI32", Type::voidTy(), {{Type::i32(), "value"}}},
-        {"printU32", Type::voidTy(), {{Type::u32(), "value"}}},
-        {"printI64", Type::voidTy(), {{Type::i64(), "value"}}},
-        {"printU64", Type::voidTy(), {{Type::u64(), "value"}}},
-        {"printF32", Type::voidTy(), {{Type::f32(), "value"}}},
-        {"printF64", Type::voidTy(), {{Type::f64(), "value"}}},
-        {"printChar", Type::voidTy(), {{Type::i32(), "c"}}},
-        {"printNewline", Type::voidTy(), {}},
         {"exitProcess", Type::voidTy(), {{Type::i32(), "code"}}},
         {"heapAllocations", Type::i32(), {}},
-        {"printString", Type::voidTy(), {{Type::string(), "msg", true}}},
-        {"printBool", Type::voidTy(), {{Type::boolean(), "value"}}},
+        // print(s) with one string becomes a call to this. Its name starts with '.', so VIZC code can't name it.
+        {".print_str", Type::voidTy(), {{Type::string(), "msg", true}}},
         // The filesystem (runtime/vizrt_fs_<os>.c). Paths are string& so literals and temporaries work too.
         {"file_open", fileError, {{Type::string(), "path", true}, {openMode, "mode"}, {Type::i64(), "handle", true}}},
         {"file_size", fileError, {{Type::i64(), "handle"}, {Type::i64(), "size", true}}},
@@ -833,7 +822,7 @@ void Sema::collect(Module& m) {
         if (isGlobal) continue;
         auto fn = std::make_unique<FuncDecl>();
         fn->name = r.name;
-        fn->irName = std::string("@") + r.name;
+        fn->irName = r.name[0] == '.' ? std::string("@vizc_") + (r.name + 1) : std::string("@") + r.name;
         fn->ret = typeRefOf(r.ret);
         for (auto& rp : r.params) {
             Param p;
@@ -1461,7 +1450,7 @@ bool Sema::bindReference(ExprPtr& e, const Type* to, const std::string& context)
         return false;
     }
     // Reflection data is read-only. A reflect_type& or reflect_member& can't change it, and runtime functions
-    // such as printString only read; any other reference could.
+    // such as file_open only read; any other reference could.
     if (isReflectionPart(*e) && !(to->isStruct() && to->structDecl->builtin) && !bindingForRuntime_) {
         diag_.error(e->loc, context + " would refer to reflection data, which is read-only; copy it first, as in "
                                       "string name = t.name;");
@@ -1843,8 +1832,15 @@ void Sema::checkExpr(ExprPtr& e) {
         if (it == funcs_.end()) {
             if (!curFn_)
                 diag_.error(c.loc, "initialisers outside functions must be constants; calls are not allowed here");
-            else
-                diag_.error(c.loc, "unknown function '" + c.callee + "'");
+            else {
+                // The old print helpers are gone: print(...) and string.format(...) do all output.
+                static const std::set<std::string> oldPrints = {
+                    "printI8",  "printU8",  "printI16", "printU16", "printI32",  "printU32",    "printI64",
+                    "printU64", "printF32", "printF64", "printBool", "printChar", "printNewline", "printString"};
+                diag_.error(c.loc, "unknown function '" + c.callee + "'" +
+                                       (oldPrints.count(c.callee) ? std::string("; use print(\"{}\", value) or string.format(...)")
+                                                                  : std::string()));
+            }
             for (auto& a : c.args) checkExpr(a);
             break;
         }

@@ -63,15 +63,15 @@ $map = Invoke-Captured $VizComp @("$PSScriptRoot\run\hello.vc", "-o", "$out\map\
 $mapText = if (Test-Path "$out\map\hello.map") { Get-Content "$out\map\hello.map" -Raw } else { "" }
 if ($map.ExitCode -ne 0) { Write-Host "FAIL map (build):`n$($map.Err)"; $fail = $true }
 elseif (-not $mapText) { Write-Host "FAIL map: hello.map was not written"; $fail = $true }
-elseif ($mapText -notmatch '\bmain\b.*hello\.obj' -or $mapText -notmatch '\bprintI32\b.*vizc_runtime\.obj') {
-    Write-Host "FAIL map: hello.map doesn't list main (hello.obj) and printI32 (vizc_runtime.obj)"; $fail = $true }
+elseif ($mapText -notmatch '\bmain\b.*hello\.obj' -or $mapText -notmatch '\bvizc_fmt_int\b.*vizc_runtime\.obj') {
+    Write-Host "FAIL map: hello.map doesn't list main (hello.obj) and vizc_fmt_int (vizc_runtime.obj)"; $fail = $true }
 elseif (Test-Path "$out\hello.map") { Write-Host "FAIL map: hello.map was written without --map"; $fail = $true }
 else { Write-Host "ok   map (hello.map lists VIZC and runtime symbols)" }
 
 # Unused functions are stripped: an empty main links none of the runtime's functions and stays tiny.
 $strip = Invoke-Captured $VizComp @("$PSScriptRoot\run\empty.vc", "-o", "$out\strip\empty.exe", "--map")
 $stripMap = if (Test-Path "$out\strip\empty.map") { Get-Content "$out\strip\empty.map" -Raw } else { "" }
-$unused = @("printI32", "printF64", "memcpy", "vizc_fn_copy", "HeapAlloc") | Where-Object { $stripMap -match "\b$_\b" }
+$unused = @("vizc_fmt_int", "vizc_fmt_float", "memcpy", "vizc_fn_copy", "HeapAlloc") | Where-Object { $stripMap -match "\b$_\b" }
 $size = if (Test-Path "$out\strip\empty.exe") { (Get-Item "$out\strip\empty.exe").Length } else { 0 }
 if ($strip.ExitCode -ne 0) { Write-Host "FAIL strip (build):`n$($strip.Err)"; $fail = $true }
 elseif ($unused) { Write-Host "FAIL strip: empty.map still contains $($unused -join ', ')"; $fail = $true }

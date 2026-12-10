@@ -34,46 +34,46 @@ i32 main()
     i32 x = 1;
     i32 &r := x;
     r = 42;                              // '=' assigns to x
-    printI32(x); printNewline();         // 42
+    print("{}\n", x);         // 42
 
     i32 &r2 := r;                        // a reference to a reference refers to the same object
     r2 = r2 + 1;
-    printI32(x); printNewline();         // 43
+    print("{}\n", x);         // 43
 
     addTo(x, 7);
-    printI32(r); printNewline();         // 50
+    print("{}\n", r);         // 50
 
     Counter a;
     Counter &ra := a;
     bumpCounter(ra);
     bumpCounter(a);
-    printI32(a.get()); printNewline();       // 7
+    print("{}\n", a.get());       // 7
 
     Pair p;
     Counter &right := p.right;           // a reference to a field
     right.add(10);
     swapCounts(p.left, right);
-    printI32(p.left.count); printNewline();   // 15
-    printI32(p.right.get()); printNewline();      // 5
+    print("{}\n", p.left.count);   // 15
+    print("{}\n", p.right.get());      // 5
 
     Counter copy = ra;                   // copying through a reference copies the object
     copy.add(100);
-    printI32(a.count); printNewline();   // 7
+    print("{}\n", a.count);   // 7
 
     gTotalRef = gTotalRef + 1;
     addTo(gTotalRef, 1);
-    printI32(gTotal); printNewline();    // 102
+    print("{}\n", gTotal);    // 102
 
     // ':=' re-points a reference at another object.
     i32 y = 5;
     r := y;
     r = r * 10;                          // changes y, not x
-    printI32(x); printNewline();         // 50
-    printI32(y); printNewline();         // 50
+    print("{}\n", x);         // 50
+    print("{}\n", y);         // 50
     ra := p.left;
     ra.add(1);
-    printI32(p.left.count); printNewline();   // 16
-    printI32(a.count); printNewline();        // 7
+    print("{}\n", p.left.count);   // 16
+    print("{}\n", a.count);        // 7
     gTotalRef := gTotal;                 // re-pointing a global reference works the same way
     return 0;
 };

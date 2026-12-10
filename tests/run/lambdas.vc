@@ -31,37 +31,37 @@ i32 main() {
     // Captures of up to 15 bytes are stored inside the 32-byte value.
     i32 val = 10;
     Callback myCall = [val] (i32 param) { return param + 5 + val; };
-    printI32(myCall(5)); printNewline();                 // 20
+    print("{}\n", myCall(5));                 // 20
 
     // The captured value is a copy taken when the lambda is made.
     val = 100;
-    printI32(myCall(5)); printNewline();                 // 20
+    print("{}\n", myCall(5));                 // 20
 
     // An explicit return type must match the function type.
     i32 a = 3;
     i32 b = 4;
     Callback sum = [a, b] i32 (i32 param) { return param * 10 + a + b; };
-    printI32(sum(1)); printNewline();                    // 17
+    print("{}\n", sum(1));                    // 17
 
     // No captures.
     Seven seven = [] () { return 7; };
-    printI32(seven()); printNewline();                   // 7
+    print("{}\n", seven());                   // 7
 
     // More than 15 bytes of captures go on the heap.
     f64 x = 1.5;
     f64 y = 2.25;
     i32 n = 4;
     Mix mix = [x, y, n] (f64 p, f64 q) { return x * p + y * q + cast<f64>(n); };
-    printF64(mix(2.0, 4.0)); printNewline();             // 16
-    printI32(heapAllocations()); printNewline();         // 1
+    print("{}\n", mix(2.0, 4.0));             // 16
+    print("{}\n", heapAllocations());         // 1
 
     // Copying a heap lambda duplicates its captures; each copy owns its own block.
     {
         Mix mix2 = mix;
-        printI32(heapAllocations()); printNewline();     // 2
-        printF64(mix2(1.0, 1.0)); printNewline();        // 7.75
+        print("{}\n", heapAllocations());     // 2
+        print("{}\n", mix2(1.0, 1.0));        // 7.75
     };
-    printI32(heapAllocations()); printNewline();         // 1: mix2 was released at the end of its block
+    print("{}\n", heapAllocations());         // 1: mix2 was released at the end of its block
 
     // Struct captures.
     Big big;
@@ -69,55 +69,55 @@ i32 main() {
     big.b = 0.25;
     big.c = 9;
     Callback useBig = [big] (i32 p) { return p + big.c; };
-    printI32(useBig(1)); printNewline();                 // 10
-    printI32(heapAllocations()); printNewline();         // 2
+    print("{}\n", useBig(1));                 // 10
+    print("{}\n", heapAllocations());         // 2
 
     // Assigning a new lambda releases the old captures first.
     useBig = [n] (i32 p) { return p * n; };
-    printI32(useBig(5)); printNewline();                 // 20
-    printI32(heapAllocations()); printNewline();         // 1
+    print("{}\n", useBig(5));                 // 20
+    print("{}\n", heapAllocations());         // 1
 
     // Assigning another function value copies it.
     useBig = sum;
-    printI32(useBig(2)); printNewline();                 // 27
+    print("{}\n", useBig(2));                 // 27
 
     // Passing by reference and calling through a reference.
-    printI32(callTwice(myCall, 0)); printNewline();      // 30
+    print("{}\n", callTwice(myCall, 0));      // 30
     Callback &r := sum;
-    printI32(r(0)); printNewline();                      // 7
+    print("{}\n", r(0));                      // 7
     r = myCall;                                          // copies into sum
-    printI32(sum(0)); printNewline();                    // 15
+    print("{}\n", sum(0));                    // 15
 
     // Captures belong to the lambda and can change between its calls.
     i32 start = 0;
     Callback next = [start] (i32 step) { start = start + step; return start; };
     next(5);
-    printI32(next(5)); printNewline();                   // 10
-    printI32(start); printNewline();                     // 0
+    print("{}\n", next(5));                   // 10
+    print("{}\n", start);                     // 0
 
     // Lambdas that take references, and lambdas inside methods.
     Counter c;
     Bump bump = [n] (Counter &k) { k.steps = k.steps + n; };
     bump(c);
     bump(c);
-    printI32(c.steps); printNewline();                   // 8
-    printI32(c.addLater(1)); printNewline();             // 14
+    print("{}\n", c.steps);                   // 8
+    print("{}\n", c.addLater(1));             // 14
 
     // A lambda can create and call its own lambdas.
     Callback outer = [n] (i32 p) {
         Callback inner = [n, p] (i32 q) { return n * 100 + p * 10 + q; };
         return inner(1);
     };
-    printI32(outer(2)); printNewline();                  // 421
+    print("{}\n", outer(2));                  // 421
 
     // Function values are released when their function returns, too.
-    printI32(makeAndDrop(3)); printNewline();            // 13.5 -> 13
-    printI32(heapAllocations()); printNewline();         // 1 (only mix is still alive)
+    print("{}\n", makeAndDrop(3));            // 13.5 -> 13
+    print("{}\n", heapAllocations());         // 1 (only mix is still alive)
 
     // A function value with no lambda yet; calling it would report an error and exit.
     Callback unset;
     unset = myCall;
-    printI32(unset(1)); printNewline();                  // 16
+    print("{}\n", unset(1));                  // 16
     return 0;
 };
 
