@@ -147,7 +147,7 @@ void Parser::parseTopLevel(Module& m) {
         return;
     }
 
-    if (check(Tok::KwStruct)) {
+    if (check(Tok::KwStruct) || check(Tok::KwUnion)) {
         m.structs.push_back(parseStruct());
         return;
     }
@@ -183,13 +183,15 @@ void Parser::parseTopLevel(Module& m) {
     m.globals.push_back(std::move(g));
 }
 
+// struct Name { fields and methods };  or  union Name { fields and methods };
 std::unique_ptr<StructDecl> Parser::parseStruct() {
-    expect(Tok::KwStruct, "");
     auto s = std::make_unique<StructDecl>();
-    const Token& name = expect(Tok::Ident, "after 'struct' (structs must be named)");
+    s->isUnion = advance().kind == Tok::KwUnion;
+    const Token& name = expect(Tok::Ident, s->isUnion ? "after 'union' (unions must be named)"
+                                                      : "after 'struct' (structs must be named)");
     s->name = name.text;
     s->loc = name.loc;
-    expect(Tok::LBrace, "to open struct body");
+    expect(Tok::LBrace, s->isUnion ? "to open union body" : "to open struct body");
     while (!check(Tok::RBrace) && !check(Tok::Eof)) {
         if (match(Tok::Semi)) continue;
         TypeRef type = parseType();

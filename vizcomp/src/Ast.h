@@ -392,6 +392,9 @@ struct FieldDecl {
 
 struct StructDecl {
     bool builtin = false; // reflect_type and reflect_member: made by the compiler, read-only
+    // union Name { ... };  every field starts at offset 0 and the size is the largest field's. A union holds
+    // plain data only (nothing that owns memory), since nothing records which field is in use.
+    bool isUnion = false;
     std::string name;
     SourceLoc loc;
     std::vector<FieldDecl> fields;

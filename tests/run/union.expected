@@ -1,0 +1,14 @@
+0 0.0
+3f800000
+0 0 128 63
+3.1416
+40000000
+40490fdb
+7 5
+1.5 2.5
+point 3.0
+34 1234
+7
+union 4 8
+whole:i64@0 point:Vec2@0 kind:Kind@0 address:rawptr@0 
+2 16

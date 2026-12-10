@@ -1,0 +1,4 @@
+// expect: a global union starts zeroed and can't be given values with { ... }
+union U { i32 n; f32 f; };
+U g = { 5 };
+i32 main() { return 0; };

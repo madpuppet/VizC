@@ -22,6 +22,7 @@ public:
 
 private:
     void emitStructType(const StructDecl& s);
+    std::string fieldAddr(const Type* t, const std::string& base, size_t index);
     void emitReflection(const Module& m);
     std::string reflectName(const Type* t) const;
     void emitGlobal(const GlobalVarDecl& g);

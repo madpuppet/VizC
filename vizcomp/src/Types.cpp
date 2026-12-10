@@ -159,6 +159,7 @@ unsigned typeAlign(const Type* t) {
 }
 
 unsigned fieldOffset(const Type* t, size_t index) {
+    if (t->structDecl->isUnion) return 0; // every field of a union starts at its beginning
     unsigned off = 0;
     auto& fields = t->structDecl->fields;
     for (size_t i = 0; i < fields.size(); ++i) {
@@ -178,7 +179,9 @@ unsigned typeSize(const Type* t) {
         unsigned off = 0;
         for (auto& f : t->structDecl->fields) {
             unsigned a = f.type.isRef ? 8u : typeAlign(f.type.type);
-            off = (off + a - 1) / a * a + (f.type.isRef ? 8u : typeSize(f.type.type)); // a reference is a pointer
+            unsigned size = f.type.isRef ? 8u : typeSize(f.type.type); // a reference is a pointer
+            if (t->structDecl->isUnion) off = std::max(off, size);     // a union: its largest field
+            else off = (off + a - 1) / a * a + size;
         }
         unsigned a = typeAlign(t);
         return (off + a - 1) / a * a;

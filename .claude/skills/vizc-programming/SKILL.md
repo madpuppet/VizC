@@ -52,6 +52,7 @@ and `tests/run/*.vc` are working examples. Check them when this skill doesn't co
 | `hashtable<T>`, `hashtable<T&>` | Items (or references) keyed by an `i64` hash; see below |
 | `enum E { a, b = 5, c };` | Values written `E.a`, stored as `i32`; `enum F : u32 { ... }` picks the integer type. `E.count`, `E.max`. Comparisons, and `\| & ^ ~` (and `\|= &= ^=`) between values of one enum for flags; `cast<bool>(f & F.x)` tests a flag; no arithmetic |
 | `struct S { ... };` | Fields with constant defaults (not strings), and methods; `S s = { a, b };` |
+| `union U { ... };` | Like a struct, but every field is at offset 0 and the size is the largest field's (C layout). Plain data only (no strings, dynamic arrays, hashtables, function values or `pointer`s); no field defaults, starts zeroed; `U u = { v };` sets the first field. Keep your own tag field to know which is in use |
 | `function R Name(params);` | A function type; values are lambdas |
 | `pointer` | Points at an object of any type and remembers the type (see below) |
 | `rawptr` | A plain 8-byte C pointer (`void*`) for extern functions; `==`, `!=`, `.valid` only (see below) |
@@ -277,7 +278,7 @@ file_erase("out.txt");
 - Its fields are `id`, `name`, `type` (a `ReflectionType` enum, e.g. `ReflectionType.struct`), `size`
   and `count`. The rest depend on the kind of type:
   - Arrays: `itemType` (a `reflect_type&`, empty for non-arrays).
-  - Structs: `members`, each with `name`, `type` and `offset`.
+  - Structs: `members`, each with `name`, `type` and `offset`. Unions too (`ReflectionType.union`), with every offset 0.
   - Enums: `entries`, each with `name` and `value`.
   - Function types: `returnType` and `params`, each with `name`, `type` and `isRef`.
 - Use reflection structs only by reference, as in `reflect_type &t := x.reflect;` and `iterate<i, m&> t.members`.

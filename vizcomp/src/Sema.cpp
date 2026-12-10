@@ -390,7 +390,7 @@ std::string containerMethodList(const Type* t) {
 // The compiler emits one constant reflect_type per known type; x.reflect refers to it. All of it is read-only.
 void Sema::makeReflectionTypes(Module& m) {
     static const char* kinds[] = {"i8", "i16", "i32", "f32", "f64", "struct", "enum", "string", "array",
-                                  "function", "u8", "u16", "u32", "i64", "u64", "bool", "dynarray", "void", "hashtable", "pointer", "file", "dir", "rawptr"};
+                                  "function", "u8", "u16", "u32", "i64", "u64", "bool", "dynarray", "void", "hashtable", "pointer", "file", "dir", "rawptr", "union"};
     auto en = std::make_unique<EnumDecl>();
     en->name = "ReflectionType";
     for (size_t i = 0; i < std::size(kinds); ++i) {
@@ -813,10 +813,24 @@ void Sema::collect(Module& m) {
         }
     }
 
+    // A union holds plain data: nothing records which field is in use, so nothing could know what to copy or
+    // free. Its fields start zeroed, so they have no defaults. (Checked once every struct's fields are known.)
+    for (auto& s : m.structs) {
+        if (!s->isUnion) continue;
+        if (s->fields.empty()) diag_.error(s->loc, "union '" + s->name + "' needs at least one field");
+        for (auto& f : s->fields) {
+            if (f.init) diag_.error(f.init->loc, "union fields can't have a default value; a union starts zeroed");
+            if (f.type.type && !f.type.isRef && needsDrop(f.type.type))
+                diag_.error(f.loc, "union field '" + f.name + "' can't be " + f.type.type->name +
+                                       ": a union holds plain data (numbers, bools, enums, rawptrs, static arrays and "
+                                       "structs of those), not anything that owns memory");
+        }
+    }
+
     // Default field values must be constants, e.g. "i32 count = 5;".
     for (auto& s : m.structs) {
         for (auto& f : s->fields) {
-            if (!f.init || !f.type.type) continue;
+            if (!f.init || !f.type.type || s->isUnion) continue;
             if (f.type.type->isString()) {
                 diag_.error(f.init->loc, "string fields can't have a default value yet; they start empty");
                 continue;
@@ -1005,7 +1019,13 @@ void Sema::checkGlobal(GlobalVarDecl& g) {
         if (!checkInitList(g.init, g.type.type, "'" + g.name + "'")) return;
         std::function<void(const Expr&)> requireConst = [&](const Expr& x) {
             if (x.kind == ExprKind::InitList) {
-                for (auto& item : static_cast<const InitListExpr&>(x).items) requireConst(*item);
+                auto& l = static_cast<const InitListExpr&>(x);
+                if (l.type && l.type->isStruct() && l.type->structDecl->isUnion && !l.items.empty()) {
+                    diag_.error(l.loc, "a global union starts zeroed and can't be given values with { ... }; use {} "
+                                       "and set a field in code");
+                    return;
+                }
+                for (auto& item : l.items) requireConst(*item);
                 return;
             }
             ConstValue cv;
@@ -2348,6 +2368,11 @@ bool Sema::checkInitList(ExprPtr& e, const Type* to, const std::string& target) 
         }
         l.type = to;
         bool ok = true;
+        if (sd->isUnion && l.items.size() > 1) { // { v } sets the first field; the rest of the bytes are 0
+            diag_.error(l.loc, "a { ... } list for union '" + sd->name + "' can only set its first field (" +
+                                   sd->fields[0].name + "); set another field by name after");
+            return false;
+        }
         if (l.items.size() > sd->fields.size()) {
             diag_.error(l.loc, "struct '" + sd->name + "' has " + std::to_string(sd->fields.size()) +
                                    " field(s), but the list has " + std::to_string(l.items.size()) + " values");

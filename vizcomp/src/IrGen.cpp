@@ -37,6 +37,7 @@ static std::string defaultValue(const Type* t) {
         return s + "]";
     }
     if (!t->isStruct()) return t->isFloat() ? "0.0" : "0";
+    if (t->structDecl->isUnion) return "zeroinitializer"; // a union starts with every byte 0
     std::string s = "{ ";
     const StructDecl* sd = t->structDecl;
     for (size_t i = 0; i < sd->fields.size(); ++i)
@@ -249,6 +250,7 @@ std::string IrGen::reflectName(const Type* t) const {
 
 // ReflectionType's value for a type (see Sema::makeReflectionTypes).
 static int reflectKind(const Type* t) {
+    if (t->isStruct() && t->structDecl->isUnion) return 23;
     switch (t->kind) {
     case TypeKind::I8: return 0;
     case TypeKind::I16: return 1;
@@ -347,7 +349,14 @@ void IrGen::emitReflection(const Module& m) {
     out_ << "\n";
 }
 
+// A struct's fields as LLVM fields. A union is its size in blocks of its alignment: every field is read and
+// written at its start (see fieldAddr), so LLVM only needs the size and alignment right.
 void IrGen::emitStructType(const StructDecl& s) {
+    if (s.isUnion) {
+        unsigned align = typeAlign(&s.type), size = typeSize(&s.type);
+        out_ << s.type.llvmName << " = type { [" << size / align << " x i" << align * 8 << "] }\n";
+        return;
+    }
     out_ << s.type.llvmName << " = type { ";
     for (size_t i = 0; i < s.fields.size(); ++i) {
         if (i) out_ << ", ";
@@ -807,9 +816,7 @@ std::string IrGen::emitAddr(const Expr& e) {
             return t;
         }
         std::string base = emitAddr(*m.object);
-        std::string t = tmp();
-        body_ << "  " << t << " = getelementptr inbounds " << m.object->type->llvmName << ", ptr " << base
-              << ", i32 0, i32 " << m.fieldIndex << "\n";
+        std::string t = fieldAddr(m.object->type, base, m.fieldIndex);
         if (m.object->type->isStruct() && m.object->type->structDecl->fields[m.fieldIndex].type.isRef) {
             std::string p = tmp(); // a reference field (reflection data only) holds the address it refers to
             body_ << "  " << p << " = load ptr, ptr " << t << ", align 8\n";
@@ -1311,6 +1318,7 @@ std::string IrGen::constInit(const Expr& e, const Type* t) {
     if (e.kind == ExprKind::InitList && t->isStruct()) { // fields left out keep their defaults
         auto& l = static_cast<const InitListExpr&>(e);
         auto& fields = t->structDecl->fields;
+        if (t->structDecl->isUnion) return "zeroinitializer"; // Sema allows only {} for a global union
         if (fields.empty()) return "{}";
         std::string s = "{ ";
         for (size_t i = 0; i < fields.size(); ++i)
@@ -1496,10 +1504,18 @@ void IrGen::emitStructInto(const InitListExpr& l, const std::string& dst) {
     const Type* t = l.type;
     body_ << "  store " << t->llvmName << " " << defaultValue(t) << ", ptr " << dst << alignSuffix(t) << "\n";
     for (size_t i = 0; i < l.items.size(); ++i) {
-        std::string p = tmp();
-        body_ << "  " << p << " = getelementptr inbounds " << t->llvmName << ", ptr " << dst << ", i32 0, i32 " << i << "\n";
+        std::string p = fieldAddr(t, dst, i);
         emitValueInto(*l.items[i], p); // the default of a field that owns memory is empty, so nothing is lost
     }
+}
+
+// The address of field `index` of the struct at `base`. A union's fields are all at its start.
+std::string IrGen::fieldAddr(const Type* t, const std::string& base, size_t index) {
+    if (t->isStruct() && t->structDecl->isUnion) return base;
+    std::string p = tmp();
+    body_ << "  " << p << " = getelementptr inbounds " << t->llvmName << ", ptr " << base << ", i32 0, i32 " << index
+          << "\n";
+    return p;
 }
 
 // Moves the value at src to dst (a byte copy: src must not be dropped afterwards).

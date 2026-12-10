@@ -333,6 +333,25 @@ i32 useIt()
     them: copying the struct copies its strings, and they're freed with the struct, including when the
     struct is an array element or hashtable item. String fields start empty and can't have a default yet.
     A struct holding strings can't be a global or a lambda capture yet.
+* **Unions:** `union Name { ... };` is written like a struct, but every field starts at the same place
+  (offset 0), so writing one field changes what the others read. Its size is its largest field's, rounded
+  up to its strictest alignment, as a C union's is, so it can match a C union in a struct or `extern` call.
+  ```
+  union Bits { f32 f; u32 u; array<u8, 4> bytes; };
+  Bits b;            // starts with every byte 0
+  b.f = 1.0;
+  print("{:x}", b.u); // 3f800000
+  ```
+  * A union holds plain data: numbers, bools, enums, `rawptr`s, static arrays and structs of those (and
+    other unions). Nothing records which field is in use, so it can't hold anything that owns memory
+    (strings, dynamic arrays, hashtables, function values, `pointer`s), since copying or freeing it
+    wouldn't know what to do.
+  * Its fields have no defaults: a union starts zeroed. `{ v }` sets the first field (`Bits c = { 2.0 };`).
+    A global union starts zeroed and can't take a `{ ... }` list with values.
+  * Otherwise it works like a struct: methods, copies (every byte), fields of structs, array elements,
+    references and reflection, where `Bits.reflect.type` is `ReflectionType.union` and every member's
+    offset is 0. To know which field is in use, keep a tag next to it yourself:
+    `struct Value { Kind kind; Payload data; };`.
 * **References:** `Counter &ref := counter1;` or `i32 &r := x;` gives another name for an existing object.
   `:=` is the only way to bind a reference, and it can re-point one later: `ref := counter2;`.
   `=` always copies a value into the object the reference points at, so `ref = counter2;` copies `counter2` into
@@ -538,7 +557,7 @@ i32 useIt()
   ```
   enum ReflectionType { i8, i16, i32, f32, f64, struct, enum, string, array, function,
                         u8, u16, u32, i64, u64, bool, dynarray, void, hashtable, pointer, file, dir,
-                          rawptr };
+                          rawptr, union };
 
   struct reflect_member     { string name; reflect_type &type; i32 offset; };   // offset in bytes
   struct reflect_enum_entry { string name; i64 value; };   // value: any enum type's value fits

@@ -1,0 +1,73 @@
+// union Name { ... };  every field starts at offset 0; the size is the largest field's, rounded to the alignment.
+union Bits
+{
+    f32 f;
+    u32 u;
+    array<u8, 4> bytes;
+};
+
+struct Vec2 { f32 x; f32 y; };
+
+enum Kind : u8 { number, point };
+
+union Payload
+{
+    i64 whole;
+    Vec2 point;          // a struct of plain data
+    Kind kind;
+    rawptr address;
+    u32 high() { return cast<u32>(whole >> 32); };   // methods work as they do on structs
+};
+
+// A union inside a struct: a hand-made tagged value.
+struct Value
+{
+    Kind kind;
+    Payload data;
+};
+
+union Small { u8 a; u16 b; };
+
+Bits global;             // zeroed
+
+i32 main()
+{
+    Bits b;
+    print("{} {}\n", b.u, b.f);                          // 0 0.0
+    b.f = 1.0;
+    print("{:x}\n", b.u);                                // 3f800000: the same 4 bytes, read as a u32
+    print("{} {} {} {}\n", b.bytes[0], b.bytes[1], b.bytes[2], b.bytes[3]);  // 0 0 128 63
+    b.u = 0x40490fdb;
+    print("{:.5}\n", b.f);                               // 3.1416
+
+    Bits c = { 2.0 };                                     // { v } sets the first field
+    print("{:x}\n", c.u);                                // 40000000
+    Bits d = b;                                          // copies every byte
+    print("{:x}\n", d.u);                                // 40490fdb
+
+    Payload p;
+    p.whole = 0x0000000700000005;
+    print("{} {}\n", p.high(), p.kind);                  // 7 5
+    p.point.x = 1.5;
+    p.point.y = 2.5;
+    print("{} {}\n", p.point.x, p.point.y);              // 1.5 2.5
+
+    Value v;
+    v.kind = Kind.point;
+    v.data.point.x = 3.0;
+    if (v.kind == Kind.point) { print("point {}\n", v.data.point.x); };  // point 3.0
+
+    array<Small, 3> list;
+    list[1].b = 0x1234;
+    print("{:x} {:x}\n", list[1].a, list[1].b);           // 34 1234
+
+    global.u = 7;
+    print("{}\n", global.bytes[0]);                      // 7
+
+    // Reflection: kind union, every member at offset 0, the size of the largest.
+    print("{} {} {}\n", Bits.reflect.type, Bits.reflect.size, Payload.reflect.size);  // union 4 8
+    iterate<i, m&> Payload.reflect.members { print("{}:{}@{} ", m.name, m.type.name, m.offset); };
+    print("\n");                                         // whole:i64@0 point:Vec2@0 kind:Kind@0 address:rawptr@0
+    print("{} {}\n", Small.reflect.size, Value.reflect.size);  // 2 16
+    return 0;
+};

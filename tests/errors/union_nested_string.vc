@@ -1,0 +1,4 @@
+// expect: union field 'inner' can't be Named: a union holds plain data
+union U { i32 n; Named inner; };
+struct Named { string name; };
+i32 main() { return 0; };
