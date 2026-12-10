@@ -1,0 +1,2 @@
+// expect: nullptr can't be i32 in assignment; it's a null rawptr, handle or pointer. To empty a reference bind it with r := nullptr;
+i32 main() { i32 x = 1; i32 &r := x; r = nullptr; return 0; };

@@ -1,0 +1,2 @@
+// expect: nullptr can't be bool in initialiser of 'b'
+i32 main() { bool b = nullptr; return 0; };

@@ -1,0 +1,2 @@
+// expect: operator '+' can't be used on a rawptr
+i32 main() { rawptr p; rawptr q = p + nullptr; return 0; };

@@ -1,0 +1,11 @@
+// A reference emptied with := nullptr is still checked when it's used in a debug build.
+// flags: --debug
+// exit: 3
+i32 main()
+{
+    i32 x = 1;
+    i32 &r := x;
+    r := nullptr;
+    print("{}\n", r.valid);
+    return r;
+};

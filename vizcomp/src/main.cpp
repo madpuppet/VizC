@@ -553,6 +553,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     if (!run) return 0;
-    timings.report(); // before the program's own output
+    timings.optLevel = optLevel; // (otherwise set as main returns)
+    timings.report();            // before the program's own output
     return runProgram(fs::absolute(output).string(), runArgs, verbose);
 }

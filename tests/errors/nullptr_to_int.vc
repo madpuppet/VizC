@@ -1,0 +1,2 @@
+// expect: nullptr can't be i32 in initialiser of 'x'
+i32 main() { i32 x = nullptr; return x; };

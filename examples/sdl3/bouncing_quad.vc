@@ -49,7 +49,7 @@ i32 main()
     i32 height = 600;
     scene.window = sdl_create_window("VIZC bouncing quad", width, height, SDL_WindowFlags.borderless);
     if (!scene.window.valid) { return fail(scene, "SDL_CreateWindow"); };
-    scene.renderer = SDL_CreateRenderer(scene.window, cast<rawptr>(0));
+    scene.renderer = SDL_CreateRenderer(scene.window, nullptr);   // nullptr: the default renderer
     if (!scene.renderer.valid) { return fail(scene, "SDL_CreateRenderer"); };
     SDL_WindowID windowId = SDL_GetWindowID(scene.window);
 
@@ -144,7 +144,7 @@ i32 main()
                   SDL_SetRenderDrawColor(scene.renderer, red, green, 220, 255) &&
                   SDL_RenderFillRect(scene.renderer, quad) &&
                   TTF_DrawRendererText(scene.label, labelX, labelY) &&
-                  SDL_RenderTexture(scene.renderer, scene.title, cast<rawptr>(0), titleRect) &&
+                  SDL_RenderTexture(scene.renderer, scene.title, nullptr, titleRect) &&
                   TTF_DrawRendererText(scene.stats, 22.0, 56.0) &&
                   SDL_RenderPresent(scene.renderer);
         if (!ok) { sdl_report("drawing"); running = false; result = 1; };

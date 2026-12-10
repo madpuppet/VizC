@@ -1,0 +1,69 @@
+// nullptr: a null rawptr or handle, an empty pointer, and bound to a reference (:=), an empty reference.
+
+typedef Heap : rawptr;
+typedef Block : rawptr;
+
+extern Heap GetProcessHeap();
+extern Block HeapAlloc(Heap heap, u32 flags, u64 bytes);
+extern bool HeapFree(Heap heap, u32 flags, Block mem);
+extern u32 GetModuleFileNameA(rawptr module, rawptr buffer, u32 size);   // module null: this exe
+
+rawptr gNothing = nullptr;                    // a constant global
+
+struct Node { i32 value; Block mem; };
+
+Block maybeAlloc(Heap heap, bool really)
+{
+    if (!really) { return nullptr; };         // a return value
+    return HeapAlloc(heap, 8, 16);
+};
+
+// A reference parameter given nullptr is empty.
+i32 valueOr(i32 &r, i32 fallback)
+{
+    if (!r.valid) { return fallback; };
+    return r;
+};
+
+i32 main()
+{
+    rawptr p = nullptr;
+    print("{} {} {}\n", p.valid, p == nullptr, nullptr == p);     // false true true
+    print("{}\n", gNothing == nullptr);                           // true
+
+    Heap heap = GetProcessHeap();
+    Block b = maybeAlloc(heap, true);
+    print("{} {}\n", b != nullptr, maybeAlloc(heap, false) == nullptr);   // true true
+    print("{}\n", HeapFree(heap, 0, b));                          // true
+    b = nullptr;                                                  // a handle reset
+    print("{}\n", b.valid);                                       // false
+
+    array<u8, 260> path;
+    rawptr buf := path;
+    u32 n = GetModuleFileNameA(nullptr, buf, 260);                 // nullptr as an extern's argument
+    print("{}\n", n > 0);                                         // true
+
+    Node node = { 7, nullptr };                                   // in a { ... } list
+    print("{} {}\n", node.value, node.mem.valid);                 // 7 false
+
+    i32 x = 5;
+    i32 &r := x;
+    print("{} {}\n", r.valid, valueOr(r, -1));                    // true 5
+    r := nullptr;                                                 // emptied
+    print("{} {}\n", r.valid, valueOr(r, -1));                    // false -1
+    print("{}\n", valueOr(nullptr, 42));                          // 42: an empty reference argument
+    i32 &none := nullptr;
+    print("{}\n", none.valid);                                    // false
+    r := x;
+    r = 9;                                                        // = still writes through a bound reference
+    print("{}\n", x);                                             // 9
+
+    pointer ptr := x;
+    print("{}\n", ptr.valid);                                     // true
+    ptr := nullptr;
+    print("{}\n", ptr.valid);                                     // false
+    ptr := x;
+    ptr = nullptr;
+    print("{}\n", ptr.valid);                                     // false
+    return 0;
+};

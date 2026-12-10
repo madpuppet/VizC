@@ -51,7 +51,7 @@ struct VarSymbol {
 
 // ---------------------------------------------------------------- expressions
 
-enum class ExprKind { IntLit, FloatLit, StringLit, BoolLit, Index, InitList, VarRef, This, Member, Unary, Binary, Call, MethodCall, Cast, Lambda, EnumValue, Reflect, Valid, Format, PtrDeref, CompoundTarget };
+enum class ExprKind { IntLit, FloatLit, StringLit, BoolLit, Index, InitList, VarRef, This, Member, Unary, Binary, Call, MethodCall, Cast, Lambda, EnumValue, Reflect, Valid, Format, PtrDeref, CompoundTarget, NullPtr };
 
 // What an expression is, beyond its type. Sema works it out once (Sema::category) and IrGen reads it.
 enum class ValueCat {
@@ -82,6 +82,11 @@ struct IntLitExpr : Expr {
 struct FloatLitExpr : Expr {
     double value;
     FloatLitExpr(SourceLoc l, double v) : Expr(ExprKind::FloatLit, l), value(v) {}
+};
+
+// nullptr: a null rawptr (or handle), an empty pointer, or bound to a reference, an empty reference.
+struct NullPtrExpr : Expr {
+    explicit NullPtrExpr(SourceLoc l) : Expr(ExprKind::NullPtr, l) {}
 };
 
 struct BoolLitExpr : Expr {

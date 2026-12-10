@@ -877,6 +877,7 @@ std::string IrGen::emitAddr(const Expr& e) {
         return t;
     }
     case ExprKind::This: return "%this";
+    case ExprKind::NullPtr: return "null"; // bound to a reference: an empty one
     case ExprKind::Index: {
         auto& ix = static_cast<const IndexExpr&>(e);
         const Type* at = ix.object->type;
@@ -1078,6 +1079,7 @@ std::string IrGen::emitExpr(const Expr& e) {
     case ExprKind::StringLit: break; // strings are built in place by emitStringInto
     case ExprKind::InitList: break;  // arrays are built in place by emitArrayInto / emitDynArrayInto
     case ExprKind::BoolLit: return static_cast<const BoolLitExpr&>(e).value ? "true" : "false";
+    case ExprKind::NullPtr: return e.type->isPointer() ? defaultValue(e.type) : "null"; // an empty pointer, or null
 
     case ExprKind::VarRef:
     case ExprKind::This:

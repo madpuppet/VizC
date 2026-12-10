@@ -1529,6 +1529,15 @@ bool Sema::requireValue(Expr& e, const char* what) {
 // Integer literals adapt to the target type if they fit; narrowing needs an explicit cast.
 bool Sema::coerce(ExprPtr& e, const Type* to, const std::string& context) {
     if (!e->type || !to) return false;
+    if (e->kind == ExprKind::NullPtr) { // null for any rawptr or handle typedef, empty for a pointer; nothing else
+        if (to->isRawPtr() || to->isPointer()) {
+            e->type = to;
+            return true;
+        }
+        diag_.error(e->loc, "nullptr can't be " + to->name + " in " + context + "; it's a null rawptr, handle or pointer. "
+                            "To empty a reference bind it with r := nullptr;, and test one with r.valid");
+        return false;
+    }
     if (e->type == to) return true;
 
     if (e->type->isVoid()) {
@@ -1619,6 +1628,10 @@ bool Sema::coerce(ExprPtr& e, const Type* to, const std::string& context) {
 // or another reference (which binds to the same object). No conversions happen.
 bool Sema::bindReference(ExprPtr& e, const Type* to, const std::string& context) {
     if (!e->type) return false;
+    if (e->kind == ExprKind::NullPtr) { // r := nullptr; (or a T& argument): an empty reference, as r.valid tells
+        e->cat = ValueCat::Ref;
+        return true;
+    }
     if (e->type->isRawPtr() && e->type->typedefBase && to && !to->isRawPtr()) {
         diag_.error(e->loc, e->type->name + " is an opaque handle (a typedef of rawptr), so it can't be read through as " +
                                 to->name + " data; cast<rawptr>(value) first if you really mean to");
@@ -1666,6 +1679,10 @@ bool Sema::bindReference(ExprPtr& e, const Type* to, const std::string& context)
 // rawptr p := object; (raw) stores just the object's address, with no type; p := q; copies another rawptr.
 bool Sema::bindPointer(ExprPtr& e, const std::string& context, bool raw, const Type* target) {
     if (!e->type) return false;
+    if (e->kind == ExprKind::NullPtr) { // p := nullptr; empties it, as p = nullptr; does
+        if (target) e->type = target;
+        return true;
+    }
     if (raw && target && (target->typedefBase || e->type->typedefBase)) { // handles come from C, never from := x
         const Type* td = target->typedefBase ? target : e->type;
         diag_.error(e->loc, "':=' can't be used with " + td->name + ", an opaque handle (a typedef of rawptr): copy one with "
@@ -1735,6 +1752,10 @@ void Sema::checkExprKind(ExprPtr& e) {
 
     case ExprKind::BoolLit:
         e->type = Type::boolean();
+        break;
+
+    case ExprKind::NullPtr: // a rawptr until it meets the type it's used as (a handle, a pointer) or a reference
+        e->type = Type::rawptr();
         break;
 
     case ExprKind::StringLit: {
@@ -1977,8 +1998,10 @@ void Sema::checkExprKind(ExprPtr& e) {
         // Both sides must have the same type. A literal side adapts to the other side's type;
         // arithmetic on literals alone uses the type that holds both (1 + 2.5 is f64).
         bool litL = isLiteral(*b.lhs), litR = isLiteral(*b.rhs);
+        bool nullL = b.lhs->kind == ExprKind::NullPtr, nullR = b.rhs->kind == ExprKind::NullPtr;
         const Type* common = nullptr;
-        if (litR && !litL) common = b.lhs->type;
+        if (nullL || nullR) common = nullL && nullR ? Type::rawptr() : nullL ? b.rhs->type : b.lhs->type; // p == nullptr
+        else if (litR && !litL) common = b.lhs->type;
         else if (litL && !litR) common = b.rhs->type;
         else if (litL && litR) common = commonType(b.lhs->type, b.rhs->type);
         else if (b.lhs->type == b.rhs->type) common = b.lhs->type;
@@ -2625,6 +2648,9 @@ bool evalConstant(const Expr& e, ConstValue& out, Diagnostics* diag) {
         return true;
     case ExprKind::BoolLit:
         out = {false, static_cast<const BoolLitExpr&>(e).value ? 1 : 0, 0.0};
+        return true;
+    case ExprKind::NullPtr: // a null rawptr
+        out = {false, 0, 0.0};
         return true;
     case ExprKind::Unary: {
         if (!evalConstant(*static_cast<const UnaryExpr&>(e).operand, out, diag)) return false;

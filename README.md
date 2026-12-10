@@ -388,6 +388,10 @@ i32 useIt()
     (`:=`), passing one on to a reference parameter and `.valid` aren't uses. A release build (the default)
     doesn't check, so using an empty reference crashes, like a null pointer in C. An empty reference can be passed to a
     reference parameter, which can test it the same way. A field can't be called `valid`.
+  * `r := nullptr;` empties a reference (`T &r := nullptr;` declares an empty one), and passing `nullptr` to a `T&`
+    parameter gives the function an empty reference, so a C function's optional pointer can be a reference
+    (`SDL_FRect &srcrect`, then `nullptr` for none). `r = nullptr;` is an error, since `=` writes through a
+    reference: bind with `:=`. A reference is tested with `r.valid`, not compared with `nullptr`.
 
   Parameters can be references (`void bump(Counter &c)`), and arguments bind to them automatically. A global
   reference must refer to a global. Fields and return values can't be references yet.
@@ -463,6 +467,10 @@ i32 useIt()
   * `cast<u64>(p)` and `cast<i64>(p)` give the address as a number, and `cast<rawptr>(n)` turns an `i64`,
     `u64` or integer literal back into one (`cast<rawptr>(0)` is null). A literal never converts on its
     own, so `rawptr p = 0;` is an error.
+  * `nullptr` is the null rawptr: `rawptr p = nullptr;`, `p == nullptr`, `SDL_CreateRenderer(window, nullptr)`.
+    It also works for every `rawptr` typedef (`SDL_Window w = nullptr;`), as a constant global initialiser, and as
+    an empty `pointer` (`p = nullptr;` or `p := nullptr;`). It never becomes a number or a bool
+    (`i32 x = nullptr;` and `if (nullptr)` are errors), and on its own (`print("{}", nullptr)`) it's a rawptr.
   * `print("{}", p)` prints the address in hex with `0x`; an integer spec such as `{:x}` or `{:d}` prints it
     like a `u64`.
   * It can be a local, global, struct field (laid out like a C pointer), array element, hashtable item,

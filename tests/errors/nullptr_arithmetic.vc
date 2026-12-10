@@ -1,0 +1,2 @@
+// expect: nullptr can't be i32 in operator '+'
+i32 main() { i32 n = 1; i32 m = n + nullptr; return m; };

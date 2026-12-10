@@ -1,0 +1,2 @@
+// expect: nullptr can't be i32 in operator '=='
+i32 main() { i32 x = 1; i32 &r := x; bool b = r == nullptr; return 0; };

@@ -741,6 +741,9 @@ ExprPtr Parser::parsePrimary() {
         expect(Tok::RBrace, "to close the { ... } list");
         return list;
     }
+    case Tok::KwNullptr:
+        advance();
+        return std::make_unique<NullPtrExpr>(t.loc);
     case Tok::KwTrue:
     case Tok::KwFalse:
         advance();

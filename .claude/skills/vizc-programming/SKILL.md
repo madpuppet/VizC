@@ -20,7 +20,7 @@ and `tests/run/*.vc` are working examples. Check them when this skill doesn't co
    The C-style cast `(u8)x` is an error.
 3. **Conditions must be `bool`.** Write `if (n != 0)`, not `if (n)`. `&&`, `||` and `!` only take bools.
 4. **Bind references with `:=`.** `=` copies a value through a reference. `T &r;` starts empty;
-   test it with `r.valid`.
+   test it with `r.valid`. `r := nullptr;` empties one, and `nullptr` passed to a `T&` parameter is an empty reference.
 5. **Pass strings, arrays, hashtables and function values by reference; structs either way.**
    - Strings, arrays, hashtables and function values can't be by-value parameters (`void g(string &s)`).
    - A struct or union parameter without `&` (`f32 len(Vec2 v)`) is a copy the function can change; the argument
@@ -217,7 +217,8 @@ if (mem.valid) { print("{}\n", mem); };     // prints the address in hex, e.g. 0
   type is the programmer's promise, as with a C cast. A null rawptr gives an empty reference.
 - Only `=`, `:=`, `==`, `!=` and `.valid` (non-null) work on it. `cast<u64>(p)` / `cast<i64>(p)` give the address
   and `cast<rawptr>(n)` makes one from an `i64`, `u64` or literal (`cast<rawptr>(0)` is null). A literal
-  never converts to a rawptr on its own: `rawptr p = 0;` is an error.
+  never converts to a rawptr on its own: `rawptr p = 0;` is an error. `nullptr` is the null rawptr (or handle, or
+  empty `pointer`): `rawptr p = nullptr;`, `p == nullptr`, `f(nullptr)`; it never becomes a number or bool.
 - It can be a local, global, field, element, hashtable item, capture, parameter and return value.
 
 ## Files and folders

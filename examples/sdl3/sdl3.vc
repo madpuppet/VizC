@@ -130,7 +130,7 @@ extern SDL_Window SDL_CreateWindow(rawptr title, i32 w, i32 h, SDL_WindowFlags f
 extern void SDL_DestroyWindow(SDL_Window window);
 extern SDL_WindowID SDL_GetWindowID(SDL_Window window);
 
-extern SDL_Renderer SDL_CreateRenderer(SDL_Window window, rawptr name);    // name null for the default
+extern SDL_Renderer SDL_CreateRenderer(SDL_Window window, rawptr name);    // name nullptr for the default
 extern void SDL_DestroyRenderer(SDL_Renderer renderer);
 extern bool SDL_SetRenderDrawColor(SDL_Renderer renderer, u8 r, u8 g, u8 b, u8 a);
 extern bool SDL_RenderClear(SDL_Renderer renderer);
@@ -140,8 +140,8 @@ extern bool SDL_RenderPresent(SDL_Renderer renderer);
 extern SDL_Texture SDL_CreateTextureFromSurface(SDL_Renderer renderer, SDL_Surface surface);
 extern void SDL_DestroyTexture(SDL_Texture texture);
 extern bool SDL_GetTextureSize(SDL_Texture texture, f32 &w, f32 &h);
-// srcrect may be null (the whole texture): a rawptr, made with `rawptr src := rect;` when there is one.
-extern bool SDL_RenderTexture(SDL_Renderer renderer, SDL_Texture texture, rawptr srcrect, SDL_FRect &dstrect);
+// srcrect is a reference that may be empty: pass nullptr to draw the whole texture.
+extern bool SDL_RenderTexture(SDL_Renderer renderer, SDL_Texture texture, SDL_FRect &srcrect, SDL_FRect &dstrect);
 extern void SDL_DestroySurface(SDL_Surface surface);
 
 extern bool SDL_PollEvent(SDL_Event &event);  // true if it filled event

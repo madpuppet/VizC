@@ -47,6 +47,7 @@ const char* tokName(Tok t) {
     case Tok::KwWhile: return "'while'";
     case Tok::KwEnum: return "'enum'";
     case Tok::KwTypedef: return "'typedef'";
+    case Tok::KwNullptr: return "'nullptr'";
     case Tok::KwUnion: return "'union'";
     case Tok::KwHashtable: return "'hashtable'";
     case Tok::KwPointer: return "'pointer'";
@@ -340,7 +341,7 @@ Token Lexer::lexIdentOrKeyword() {
         {"extern", Tok::KwExtern}, {"this", Tok::KwThis},     {"function", Tok::KwFunction}, {"string", Tok::KwString},
         {"if", Tok::KwIf},         {"elif", Tok::KwElif},     {"else", Tok::KwElse},     {"true", Tok::KwTrue},
         {"false", Tok::KwFalse},   {"bool", Tok::KwBool},     {"array", Tok::KwArray}, {"cast", Tok::KwCast},
-        {"iterate", Tok::KwIterate}, {"countup", Tok::KwCountUp}, {"countdown", Tok::KwCountDown}, {"while", Tok::KwWhile}, {"enum", Tok::KwEnum}, {"typedef", Tok::KwTypedef},
+        {"iterate", Tok::KwIterate}, {"countup", Tok::KwCountUp}, {"countdown", Tok::KwCountDown}, {"while", Tok::KwWhile}, {"enum", Tok::KwEnum}, {"typedef", Tok::KwTypedef}, {"nullptr", Tok::KwNullptr},
         {"hashtable", Tok::KwHashtable}, {"pointer", Tok::KwPointer}, {"union", Tok::KwUnion},
     };
     Token t;
