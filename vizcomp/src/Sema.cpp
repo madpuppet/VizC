@@ -1061,7 +1061,7 @@ void Sema::checkStmt(Stmt& s) {
     case StmtKind::Assign: {
         auto& a = static_cast<AssignStmt&>(s);
         checkExpr(a.target);
-        if (!a.isBind && a.target->type && isReflectionPart(*a.target)) {
+        if (!a.isBind && a.target->type && a.target->cat == ValueCat::ReadOnly) {
             diag_.error(a.loc, "reflection data is read-only and can't be assigned to");
             break;
         }
@@ -1308,22 +1308,38 @@ void Sema::checkStmt(Stmt& s) {
 
 // ---------------------------------------------------------------- expressions
 
-bool Sema::isLValue(const Expr& e) const {
+// The value category of a checked expression (see ValueCat). Every built-in that gives storage, such as
+// find() or p.type, is added here, and both Sema's checks and IrGen's code follow from it.
+ValueCat Sema::category(const Expr& e) const {
+    ValueCat c = ValueCat::Value;
     switch (e.kind) {
     case ExprKind::VarRef:
-    case ExprKind::Reflect:
-    case ExprKind::This: return true;
+    case ExprKind::This: c = ValueCat::LValue; break;
+    case ExprKind::Reflect: return ValueCat::ReadOnly;
     case ExprKind::Member: {
         auto& m = static_cast<const MemberExpr&>(e);
-        if (m.pointerType) return true; // p.type refers to reflection data
-        return m.arrayProp < 0 && isLValue(*m.object); // .size and .capacity are read-only
+        if (m.pointerType) return ValueCat::ReadOnly; // p.type is reflection data
+        if (m.arrayProp >= 0) return ValueCat::Value; // a.size() and a.capacity()
+        c = m.object->cat == ValueCat::Value ? ValueCat::Value : ValueCat::LValue;
+        if (m.object->cat == ValueCat::ReadOnly) return ValueCat::ReadOnly;
+        break;
     }
-    case ExprKind::PtrDeref: return true; // a pointer bound to a reference
-    case ExprKind::MethodCall: // table.find(hash) is a reference to an item (or an empty one)
-        return static_cast<const MethodCallExpr&>(e).hashMethod == MethodCallExpr::HashMethod::Find;
-    case ExprKind::Index: return isLValue(*static_cast<const IndexExpr&>(e).object);
-    default: return false;
+    case ExprKind::PtrDeref: return ValueCat::Ref; // a pointer bound to a reference: empty if the type differs
+    case ExprKind::MethodCall: // table.find(hash) is a reference to an item, or an empty one
+        return static_cast<const MethodCallExpr&>(e).hashMethod == MethodCallExpr::HashMethod::Find ? ValueCat::Ref
+                                                                                                     : ValueCat::Value;
+    case ExprKind::Index: {
+        ValueCat o = static_cast<const IndexExpr&>(e).object->cat;
+        if (o == ValueCat::Value) return ValueCat::Value;
+        if (o == ValueCat::ReadOnly) return ValueCat::ReadOnly;
+        c = ValueCat::LValue;
+        break;
     }
+    default: return ValueCat::Value;
+    }
+    // Anything reached from reflection data (a member's name, a reflect_type& field) is read-only.
+    if (c == ValueCat::LValue && isReflectionPart(e)) return ValueCat::ReadOnly;
+    return c;
 }
 
 // Numeric operators and calls need a plain value, not a struct or void.
@@ -1447,6 +1463,7 @@ bool Sema::bindReference(ExprPtr& e, const Type* to, const std::string& context)
         seeType(to);
         SourceLoc loc = e->loc;
         e = std::make_unique<PtrDerefExpr>(loc, std::move(e), to);
+        e->cat = ValueCat::Ref;
         return true;
     }
     if (!isLValue(*e)) {
@@ -1463,7 +1480,7 @@ bool Sema::bindReference(ExprPtr& e, const Type* to, const std::string& context)
     }
     // Reflection data is read-only. A reflect_type& or reflect_member& can't change it, and runtime functions
     // such as file_open only read; any other reference could.
-    if (isReflectionPart(*e) && !(to->isStruct() && to->structDecl->builtin) && !bindingForRuntime_) {
+    if (e->cat == ValueCat::ReadOnly && !(to->isStruct() && to->structDecl->builtin) && !bindingForRuntime_) {
         diag_.error(e->loc, context + " would refer to reflection data, which is read-only; copy it first, as in "
                                       "string name = t.name;");
         return false;
@@ -1480,7 +1497,7 @@ bool Sema::bindPointer(ExprPtr& e, const std::string& context) {
         diag_.error(e->loc, context + " must point at a variable, field or element, not a temporary value");
         return false;
     }
-    if (isReflectionPart(*e) && !(e->type->isStruct() && e->type->structDecl->builtin)) {
+    if (e->cat == ValueCat::ReadOnly && !(e->type->isStruct() && e->type->structDecl->builtin)) {
         diag_.error(e->loc, context + " would point at part of the reflection data, which is read-only; point at the "
                                       "reflect_type itself or copy the value first");
         return false;
@@ -1511,6 +1528,11 @@ void Sema::checkArgs(std::vector<ExprPtr>& args, FuncDecl& fn, SourceLoc loc) {
 }
 
 void Sema::checkExpr(ExprPtr& e) {
+    checkExprKind(e);
+    if (e) e->cat = category(*e);
+}
+
+void Sema::checkExprKind(ExprPtr& e) {
     switch (e->kind) {
     case ExprKind::IntLit: {
         // A literal is an i32 if it fits, else i64, else u64; it then adapts to the type it's used with.
@@ -1908,7 +1930,7 @@ void Sema::checkExpr(ExprPtr& e) {
             e = std::move(mem);
             break;
         }
-        if ((c.object->type->isArray() || c.object->type->isGrowable()) && isReflectionPart(*c.object) &&
+        if ((c.object->type->isArray() || c.object->type->isGrowable()) && c.object->cat == ValueCat::ReadOnly &&
             !(c.object->type->isString() && (c.method == "size" || c.method == "hash" || c.method == "lower" ||
                                              c.method == "ends_with"))) {
             for (auto& a : c.args) checkExpr(a);

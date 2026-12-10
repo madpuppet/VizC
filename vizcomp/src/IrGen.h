@@ -43,7 +43,6 @@ private:
     std::string emitStringMethod(const MethodCallExpr& c);
     std::string stringPtr(const Expr& e, std::vector<std::string>& temps); // a vizc.str* for any string expression
     std::string stringBytes(const std::string& p);
-    bool addressable(const Expr& e) const; // an lvalue emitAddr can point at (a variable, field, element, find())
 
     // Values that own heap memory (needsDrop): copying clones it, discarding drops it.
     void emitValueInto(const Expr& e, const std::string& dst); // builds e's value at dst, which holds nothing

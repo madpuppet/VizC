@@ -53,10 +53,21 @@ struct VarSymbol {
 
 enum class ExprKind { IntLit, FloatLit, StringLit, BoolLit, Index, InitList, VarRef, This, Member, Unary, Binary, Call, MethodCall, Cast, Lambda, EnumValue, Reflect, Valid, Format, PtrDeref };
 
+// What an expression is, beyond its type. Sema works it out once (Sema::category) and IrGen reads it.
+enum class ValueCat {
+    Value,    // a temporary: a literal, arithmetic, a call, a.size(); it has no address
+    LValue,   // storage that can be assigned and referred to: a variable, field, element, reference
+    ReadOnly, // storage that can be read and referred to but not changed: reflection data
+    Ref,      // a reference that may be empty, such as table.find(h) or a pointer bound to a T&; assignable
+};
+
 struct Expr {
     ExprKind kind;
     SourceLoc loc;
     const Type* type = nullptr; // set by Sema
+    ValueCat cat = ValueCat::Value; // set by Sema
+    // It has an address: IrGen can use emitAddr instead of building a temporary.
+    bool addressable() const { return cat != ValueCat::Value; }
     Expr(ExprKind k, SourceLoc l) : kind(k), loc(l) {}
     virtual ~Expr() = default;
 };

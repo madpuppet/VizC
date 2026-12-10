@@ -34,12 +34,14 @@ private:
 
     void checkBlock(BlockStmt& b, bool newScope);
     void checkStmt(Stmt& s);
-    void checkExpr(ExprPtr& e);
+    void checkExpr(ExprPtr& e); // checks e, then sets its value category
+    void checkExprKind(ExprPtr& e);
+    ValueCat category(const Expr& e) const;
     bool coerce(ExprPtr& e, const Type* to, const std::string& context);
     bool bindReference(ExprPtr& e, const Type* to, const std::string& context);
     bool bindPointer(ExprPtr& e, const std::string& context);
     bool requireValue(Expr& e, const char* what);
-    bool isLValue(const Expr& e) const;
+    bool isLValue(const Expr& e) const { return e.cat != ValueCat::Value; } // can be referred to (maybe read-only)
     void checkArgs(std::vector<ExprPtr>& args, FuncDecl& fn, SourceLoc loc);
 
     VarSymbol* lookupVar(const std::string& name);

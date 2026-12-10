@@ -860,7 +860,7 @@ std::string IrGen::emitCall(const FuncDecl& fn, const std::string* thisPtr, cons
 // slot that the caller releases after the call.
 std::string IrGen::callArg(const Param& p, const Expr& arg, std::vector<std::string>& temps) {
     if (!p.type.isRef) return emitExpr(arg);
-    if (addressable(arg)) return addrNoRefCheck(arg); // passing a reference on (even an empty one) isn't a use
+    if (arg.addressable()) return addrNoRefCheck(arg); // passing a reference on (even an empty one) isn't a use
     std::string t = tempString();
     emitStringInto(arg, t);
     temps.push_back(t);
@@ -1308,7 +1308,7 @@ void IrGen::emitFormatInto(const FormatExpr& f, const std::string& dst) {
     for (auto& a : f.args) {
         const Type* t = a->type;
         if (t->isString()) {
-            if (addressable(*a)) vals.push_back(emitAddr(*a));
+            if (a->addressable()) vals.push_back(emitAddr(*a));
             else {
                 std::string s = tempString();
                 emitStringInto(*a, s);
@@ -1355,7 +1355,7 @@ void IrGen::appendString(const std::string& dst, const Expr& e) {
         auto& s = static_cast<const StringLitExpr&>(e);
         body_ << "  call void @vizc_str_append(ptr " << dst << ", ptr " << s.irName << ", i64 " << s.value.size()
               << ")\n";
-    } else if (!addressable(e)) { // s + ("b" + t), s + t.lower(): build it aside, append, free
+    } else if (!e.addressable()) { // s + ("b" + t), s + t.lower(): build it aside, append, free
         std::string t = tempString();
         emitStringInto(e, t);
         body_ << "  call void @vizc_str_append_str(ptr " << dst << ", ptr " << t << ")\n";
@@ -1368,22 +1368,6 @@ void IrGen::appendString(const std::string& dst, const Expr& e) {
 
 // --------------------------------------------------------- values that own heap memory
 
-bool IrGen::addressable(const Expr& e) const {
-    switch (e.kind) {
-    case ExprKind::VarRef:
-    case ExprKind::This:
-    case ExprKind::Index:
-    case ExprKind::PtrDeref:
-    case ExprKind::Reflect: return true;
-    case ExprKind::Member: {
-        auto& m = static_cast<const MemberExpr&>(e);
-        return m.arrayProp < 0;
-    }
-    case ExprKind::MethodCall:
-        return static_cast<const MethodCallExpr&>(e).hashMethod == MethodCallExpr::HashMethod::Find;
-    default: return false;
-    }
-}
 
 // Builds the value of e at dst, which holds nothing that needs freeing. Values that own heap memory are
 // cloned from where they are; { ... } lists, strings and lambdas are built in place.
@@ -1641,7 +1625,7 @@ std::string IrGen::stringBytes(const std::string& p) {
 // A pointer to the string value of e: e itself when it can be addressed, otherwise a temporary built here
 // (added to temps, for the caller to release).
 std::string IrGen::stringPtr(const Expr& e, std::vector<std::string>& temps) {
-    if (addressable(e)) return emitAddr(e);
+    if (e.addressable()) return emitAddr(e);
     std::string t = tempString();
     emitStringInto(e, t);
     temps.push_back(t);
