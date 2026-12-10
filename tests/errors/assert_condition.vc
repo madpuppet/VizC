@@ -1,0 +1,2 @@
+// expect: the condition of assert
+i32 main() { i32 n = 5; assert(n); return 0; };

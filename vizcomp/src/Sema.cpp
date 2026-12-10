@@ -411,17 +411,20 @@ std::string containerMethodList(const Type* t) {
 // ------------------------------------------------------------------- reflection
 //
 // enum ReflectionType { i8, i16, i32, f32, f64, struct, enum, string, array, function,
-//                       u8, u16, u32, i64, u64, bool, dynarray, void, hashtable, pointer };
-// struct reflect_member     { string name; reflect_type &type; i32 offset; };
+//                       u8, u16, u32, i64, u64, bool, dynarray, void, hashtable, pointer, file, dir, rawptr,
+//                       union, atomic, atomic_flag, mutex, semaphore, thread };
+// struct reflect_member     { string name; reflect_type &type; i32 offset; bool isRef; };
 // struct reflect_enum_entry { string name; i64 value; };
 // struct reflect_param      { string name; reflect_type &type; bool isRef; };
 // struct reflect_type       { i32 id; string name; ReflectionType type; i32 size; i32 count;
 //                             reflect_type &itemType; array<reflect_member> members;
-//                             array<reflect_enum_entry> entries; reflect_type &returnType; array<reflect_param> params; };
+//                             array<reflect_enum_entry> entries; reflect_type &returnType; array<reflect_param> params;
+//                             bool itemIsRef; };
 // The compiler emits one constant reflect_type per known type; x.reflect refers to it. All of it is read-only.
 void Sema::makeReflectionTypes(Module& m) {
     static const char* kinds[] = {"i8", "i16", "i32", "f32", "f64", "struct", "enum", "string", "array",
-                                  "function", "u8", "u16", "u32", "i64", "u64", "bool", "dynarray", "void", "hashtable", "pointer", "file", "dir", "rawptr", "union"};
+                                  "function", "u8", "u16", "u32", "i64", "u64", "bool", "dynarray", "void", "hashtable", "pointer", "file", "dir", "rawptr", "union",
+                                  "atomic", "atomic_flag", "mutex", "semaphore", "thread"};
     auto en = std::make_unique<EnumDecl>();
     en->name = "ReflectionType";
     for (size_t i = 0; i < std::size(kinds); ++i) {
@@ -471,6 +474,7 @@ void Sema::makeReflectionTypes(Module& m) {
     field(rm, "name", Type::string());
     field(rm, "type", reflectType_, true);
     field(rm, "offset", Type::i32());
+    field(rm, "isRef", Type::boolean());
     field(re, "name", Type::string());
     field(re, "value", Type::i64());
     field(rp, "name", Type::string());
@@ -486,6 +490,7 @@ void Sema::makeReflectionTypes(Module& m) {
     field(rt, "entries", Type::array(&re->type, 0, true));
     field(rt, "returnType", reflectType_, true);
     field(rt, "params", Type::array(&rp->type, 0, true));
+    field(rt, "itemIsRef", Type::boolean());
 }
 
 void Sema::seeType(const Type* t) {
@@ -526,6 +531,82 @@ bool Sema::isReflectionPart(const Expr& e) const {
     if (e.kind == ExprKind::Member) return isReflectionPart(*static_cast<const MemberExpr&>(e).object);
     if (e.kind == ExprKind::Index) return isReflectionPart(*static_cast<const IndexExpr&>(e).object);
     return false;
+}
+
+// ------------------------------------------------------------------- debugging built-ins
+
+// x as written, for dump(x)'s heading: a variable, this, or a chain of fields of one. Empty for anything else.
+static std::string exprLabel(const Expr& e) {
+    if (e.kind == ExprKind::VarRef) return static_cast<const VarRefExpr&>(e).name;
+    if (e.kind == ExprKind::This) return "this";
+    if (e.kind == ExprKind::Member) {
+        auto& m = static_cast<const MemberExpr&>(e);
+        std::string o = exprLabel(*m.object);
+        return o.empty() ? "" : o + "." + m.member;
+    }
+    return "";
+}
+
+// breakpoint(), assert(cond), assert(cond, msg), dump(x), stacktrace(). Returns false if c is none of them.
+bool Sema::checkDebugBuiltin(CallExpr& c) {
+    using B = CallExpr::Builtin;
+    if (c.callee == "breakpoint") c.builtin = B::Breakpoint;
+    else if (c.callee == "assert") c.builtin = B::Assert;
+    else if (c.callee == "dump") c.builtin = B::Dump;
+    else if (c.callee == "stacktrace") c.builtin = B::Stacktrace;
+    else return false;
+    if (!curFn_) {
+        diag_.error(c.loc, "initialisers outside functions must be constants; calls are not allowed here");
+        return true;
+    }
+    for (auto& a : c.args) checkExpr(a);
+    auto count = [&](size_t lo, size_t hi, const char* usage) {
+        if (c.args.size() >= lo && c.args.size() <= hi) return true;
+        diag_.error(c.loc, c.callee + " takes " + usage);
+        return false;
+    };
+    switch (c.builtin) {
+    case B::Breakpoint:
+        count(0, 0, "no arguments: breakpoint();");
+        c.type = Type::voidTy();
+        break;
+    case B::Stacktrace:
+        count(0, 0, "no arguments: string s = stacktrace();");
+        c.type = Type::string();
+        module_->usesStrings = true;
+        break;
+    case B::Assert:
+        c.type = Type::voidTy();
+        if (!count(1, 2, "a condition and an optional message: assert(n > 0, \"n must be positive\");")) break;
+        if (c.args[0]->type) coerce(c.args[0], Type::boolean(), "the condition of assert");
+        if (c.args.size() == 2 && c.args[1]->type && !c.args[1]->type->isString())
+            diag_.error(c.args[1]->loc, "assert's message must be a string, not '" + c.args[1]->type->name + "'");
+        module_->usesStrings = true;
+        break;
+    case B::Dump: {
+        c.type = Type::voidTy();
+        if (!count(1, 1, "one value: dump(x);")) break;
+        Expr& x = *c.args[0];
+        if (!x.type) break;
+        if (x.type->isVoid()) {
+            diag_.error(x.loc, "a void call has no value to dump");
+            break;
+        }
+        bool plain = x.type->isNumeric() || x.type->isBool() || x.type->isEnum() || x.type->isString() ||
+                     x.type->isRawPtr();
+        if (!x.addressable() && !plain) {
+            diag_.error(x.loc, "dump needs a variable, field or element of type '" + x.type->name +
+                                   "'; store the value in a variable first");
+            break;
+        }
+        c.label = exprLabel(x);
+        seeType(x.type);
+        module_->usesReflection = module_->usesStrings = module_->usesArrays = true;
+        break;
+    }
+    default: break;
+    }
+    return true;
 }
 
 // ------------------------------------------------------------------- formatting
@@ -2496,6 +2577,7 @@ void Sema::checkExprKind(ExprPtr& e) {
             callValue(std::make_unique<VarRefExpr>(c.loc, c.callee));
             break;
         }
+        if (!funcs_.count(c.callee) && checkDebugBuiltin(c)) break;
         auto it = funcs_.find(c.callee);
         if (it == funcs_.end()) {
             if (!curFn_)

@@ -1,0 +1,98 @@
+// dump(x) prints any value through its reflect_type: nested structs, unions, static and dynamic arrays, strings
+// (quoted, escaped), enums by name, hashtables, references and pointers (numbered, with cycles shown as <see #k>),
+// new objects, atomics and the synchronisation types.
+struct Point { i32 x; i32 y; };
+union Bits { u32 word; f32 f; };
+enum Colour { red, green, blue };
+struct Shape
+{
+    string name;
+    Point at;
+    array<Point,2> corners;
+    Colour colour;
+    Bits bits;
+    bool filled;
+    f64 scale;
+    u8 small;
+    i64 big;
+};
+struct Node
+{
+    i32 value;
+    Node &next;
+};
+struct Counter
+{
+    atomic<i32> hits;
+    atomic_flag busy;
+    mutex m;
+    semaphore s;
+};
+
+void run()
+{
+    Shape sh = { "box \"one\"\n", { 1, 2 }, { { 3, 4 }, { 5, 6 } }, Colour.blue };
+    sh.bits.word = 1065353216;
+    sh.scale = 2.5;
+    sh.small = 255;
+    sh.big = -9000000000;
+    dump(sh);
+    dump(sh.at);
+    dump(sh.corners[1].y);
+
+    // A cycle of three: each object is printed once and numbered; going round again shows <see ...>.
+    Node a = { 1 };
+    Node b = { 2 };
+    Node c = { 3 };
+    a.next := b;
+    b.next := c;
+    c.next := a;
+    dump(a);
+    Node &lone := new Node { 9 };
+    dump(lone);
+    delete lone;
+
+    array<string> words = { "alpha", "beta" };
+    dump(words);
+    array<Point> pts = { { 1, 1 }, { 2, 2 } };
+    dump(pts);
+    array<i32> empty;
+    dump(empty);
+    array<i32> many;
+    countup<i> 1..105 { many.append(i); };
+    dump(many);
+
+    hashtable<string> names;
+    names.insert(1, "one");
+    dump(names);
+    hashtable<Node&> refs;
+    refs.insert(2, b);
+    dump(refs);
+
+    pointer p := c;
+    dump(p);
+    pointer none;
+    dump(none);
+    Node &missing;
+    dump(missing);
+
+    Counter k;
+    k.hits.store(3);
+    k.m.lock();
+    k.s.signal(2);
+    dump(k);
+    k.m.unlock();
+
+    i32 n = 41;
+    dump(n + 1);
+    dump("text");
+    dump(Colour.green);
+};
+
+i32 main()
+{
+    i32 base = heapAllocations();
+    run();
+    print("leaked blocks: {}\n", heapAllocations() - base);
+    return 0;
+};

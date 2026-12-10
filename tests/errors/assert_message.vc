@@ -1,0 +1,2 @@
+// expect: assert's message must be a string, not 'i32'
+i32 main() { assert(true, 3); return 0; };

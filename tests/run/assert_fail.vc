@@ -1,0 +1,26 @@
+// flags: --debug
+// exit: 3
+// A failed assert in a debug build prints the message, where it is and the stack (from the PDB), then exits
+// with code 3. One that holds does nothing.
+struct Account
+{
+    i64 balance;
+    void withdraw(i64 n)
+    {
+        assert(n > 0);
+        assert(n <= balance, string.format("can't withdraw {} from {}", n, balance));
+        balance -= n;
+    };
+};
+
+void pay(Account &a, i64 n) { a.withdraw(n); };
+
+i32 main()
+{
+    Account acct = { 100 };
+    pay(acct, 30);
+    print("balance {}\n", acct.balance);
+    pay(acct, 500);
+    print("not reached\n");
+    return 0;
+};

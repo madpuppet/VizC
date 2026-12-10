@@ -1,0 +1,3 @@
+// expect: a void call has no value to dump
+void f() { };
+i32 main() { dump(f()); return 0; };

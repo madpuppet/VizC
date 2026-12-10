@@ -1,0 +1,5 @@
+balance 70
+vizc: assert failed at assert_fail.vc(11,9): can't withdraw 500 from 70
+  at Account.withdraw (assert_fail.vc:11)
+  at pay (assert_fail.vc:16)
+  at main (assert_fail.vc:23)

@@ -1,0 +1,2 @@
+// expect: breakpoint takes no arguments
+i32 main() { breakpoint(1); return 0; };

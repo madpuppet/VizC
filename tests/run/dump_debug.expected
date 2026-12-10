@@ -1,0 +1,8 @@
+add = function Op -> main.lambda.1
+none = function Op (empty)
+j = Job {
+  name: "doubler"
+  op: function Op -> main.lambda.2
+}
+t = thread (not started)
+t = thread "worker" (index 1, finished)

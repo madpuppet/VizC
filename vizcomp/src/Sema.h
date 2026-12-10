@@ -25,6 +25,7 @@ private:
     void checkEnum(EnumDecl& e);
     bool typeMember(ExprPtr& e);
     bool checkFormat(ExprPtr& e);
+    bool checkDebugBuiltin(CallExpr& c);
     void checkSyncMethod(ExprPtr& e); // a method of atomic<T>, atomic_flag, mutex, semaphore or thread
     void addThreadTypes(Module& m);   // thread_context, thread_function and thread_context.current()
     StructDecl* threadContext_ = nullptr;

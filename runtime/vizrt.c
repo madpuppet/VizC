@@ -461,11 +461,18 @@ typedef struct vizc_reflect_type {
     i32 id;
     vizc_str name;
     i32 type, size, count;
-    void* itemType;
+    const struct vizc_reflect_type* itemType;
     vizc_arr_view members, entries;
     void* returnType;
     vizc_arr_view params;
+    u8 itemIsRef;
 } vizc_reflect_type;
+typedef struct vizc_reflect_member {
+    vizc_str name;
+    const vizc_reflect_type* type;
+    i32 offset;
+    u8 isRef;
+} vizc_reflect_member;
 
 /* An enum: the name of the first entry with this value (from its reflect_type), or the number if none
    has it. An integer type such as {:d} or {:x} prints the value. */
@@ -1313,3 +1320,5 @@ i32 cpu_count(void) {
 void cpu_pause(void) { __builtin_ia32_pause(); }
 void thread_yield(void) { SwitchToThread(); }
 void sleep_ms(i32 ms) { Sleep(ms < 0 ? 0 : (u32)ms); }
+
+#include "vizrt_debug.c"

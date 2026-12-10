@@ -1,5 +1,20 @@
 # Plan 3: in-language debugging helpers
 
+**Status: built** (see the README's Debugging section). How it turned out:
+- `breakpoint()`, `assert(...)`, `dump(x)` and `stacktrace()` are built-ins in Sema (`checkDebugBuiltin`) unless the
+  program has a function of that name; IrGen emits them (`emitDebugBuiltin`); the runtime part is
+  `runtime/vizrt_debug.c`.
+- `stacktrace()` didn't need plan 2's table: it walks the stack with `RtlCaptureStackBackTrace` and names frames
+  with dbghelp.dll, which reads the PDB from plan 1. So it needs `--debug` or `-g`; without a PDB it says so.
+  Frames outside `.vc` source (the runtime, the entry point) are left out. The runtime is now compiled with unwind
+  tables (`-fasynchronous-unwind-tables`), without which the walk stopped at its first frame.
+- `dump` prints `<see #k>` for an object already shown and `<see label>` for the dumped value itself; depth 8,
+  100 items. `reflect_member` gained `isRef` and `reflect_type` gained `itemIsRef` (hashtable<T&>), which dump
+  needs; `ReflectionType` gained atomic, atomic_flag, mutex, semaphore and thread, and an `atomic<T>`'s itemType is T.
+- `assert` in a debug build also stops in an attached debugger before exiting.
+- Tests: `tests/run/dump`, `dump_debug`, `assert_fail`, `assert_release`, `stacktrace`, `tests/debugger/breakpoint`,
+  and error tests for each built-in's arguments.
+
 **Goal:** small built-ins that make debugging from inside a program easy.
 
 | Built-in | Behaviour |

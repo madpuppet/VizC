@@ -129,6 +129,7 @@ private:
     bool usesSync_ = false;
     std::set<std::string> fnTemps_; // call temporaries that are function values (a lambda argument), not strings
     std::string emitRefCall(const Expr& e);        // T& f(): the address it returns, unchecked
+    std::string emitDebugBuiltin(const CallExpr& c); // breakpoint(), assert(...), dump(x), stacktrace()
     std::vector<FormatSpec> fmtSpecs_;     // each {...} spec, emitted as a constant // debug: the message of each reference check
     std::string addrNoRefCheck(const Expr& e);
     void refCheck(const std::string& ptr, const Expr& e, const std::string& name);

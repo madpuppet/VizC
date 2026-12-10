@@ -1,0 +1,2 @@
+// expect: dump takes one value: dump(x);
+i32 main() { dump(1, 2); return 0; };

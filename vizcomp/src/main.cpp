@@ -530,7 +530,8 @@ int main(int argc, char** argv) {
         // Each function and global gets its own section, so the linker can drop the ones nothing uses.
         std::vector<std::string> cmd = {clang, optLevel, "-target", kTriple, "-Wno-override-module",
                                         "-ffunction-sections", "-fdata-sections"};
-        if (isRuntime) cmd.push_back("-ffreestanding");
+        // Unwind tables for the runtime too, so stacks can be walked through it (stacktrace(), debuggers).
+        if (isRuntime) cmd.insert(cmd.end(), {"-ffreestanding", "-fasynchronous-unwind-tables"});
         if (gDebugInfo == 1) cmd.insert(cmd.end(), {"-g", "-gcodeview"});
         cmd.insert(cmd.end(), {"-c", src.string(), "-o", obj.string()});
         objects.push_back(obj.string());

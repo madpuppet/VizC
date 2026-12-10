@@ -102,6 +102,42 @@ breakpoints on `.vc` lines, stepping, call stacks (`Account.deposit`, `main.lamb
 * `-g` with an optimised build works, but as in C, optimised code inlines functions and keeps locals in registers,
   so some lines and variables aren't there.
 
+#### In the program
+
+```c
+breakpoint();                       // stops here if a debugger is attached; otherwise does nothing
+assert(n > 0);                      // debug builds: stops the program if false
+assert(n <= max, string.format("{} is over {}", n, max));
+dump(acct);                         // prints any value, as below
+string s = stacktrace();            // the calling thread's stack, one line per function
+```
+
+* `breakpoint()` checks `IsDebuggerPresent` and executes a breakpoint instruction in the function that called it,
+  so the debugger stops on that line. Without a debugger it does nothing, in any build.
+* `assert(cond)` and `assert(cond, msg)` (any string expression): in a debug build, if `cond` is false it prints
+  `vizc: assert failed at file.vc(line,col): msg` and the stack, stops in the debugger if one is attached, and
+  otherwise exits with code 3. A release build doesn't evaluate the condition or the message at all.
+* `stacktrace()` returns a string with one line per VIZC function on the stack, innermost first:
+  `  at Account.withdraw (bank.vc:11)`. Runtime functions and the entry point are left out. It reads the PDB
+  (through Windows' dbghelp.dll), so it needs debug information: a `--debug` or `-g` build. Without it, it says so.
+* `dump(x)` prints `x = ` and its value, through reflection, as one piece of output: structs and unions with
+  their field names, one per line and indented; arrays as `[1, 2, 3]` (or one item per line for structs), at
+  most 100 items; strings quoted and escaped; enums by name; hashtables by hash; mutexes, semaphores and threads
+  by state; function values as the function or lambda they call (in builds with debug information).
+  References and pointers are followed: each object reached that way is numbered the first time
+  (`next: &#1 Node { ... }`) and shown as `<see #1>` after that, so cycles end; an empty one is `null`. Nesting
+  stops at 8 levels. `x` can be a variable, field, element or any number, string or enum value.
+
+```
+a = Node {
+  value: 1
+  next: &#1 Node {
+    value: 2
+    next: &<see a>
+  }
+}
+```
+
 `tests\debugger` has programs that the test runner debugs with cdb (when it's installed), checking that
 breakpoints on `.vc` lines are hit and what the locals look like.
 
@@ -681,9 +717,10 @@ i32 useIt()
   ```
   enum ReflectionType { i8, i16, i32, f32, f64, struct, enum, string, array, function,
                         u8, u16, u32, i64, u64, bool, dynarray, void, hashtable, pointer, file, dir,
-                          rawptr, union };
+                          rawptr, union, atomic, atomic_flag, mutex, semaphore, thread };
 
-  struct reflect_member     { string name; reflect_type &type; i32 offset; };   // offset in bytes
+  struct reflect_member     { string name; reflect_type &type; i32 offset; bool isRef; };   // offset in bytes;
+                                                       // isRef: a reference field (8 bytes: the address), type is its target's
   struct reflect_enum_entry { string name; i64 value; };   // value: any enum type's value fits
   struct reflect_param      { string name; reflect_type &type; bool isRef; };   // name is "" if unnamed
 
@@ -694,11 +731,12 @@ i32 useIt()
       ReflectionType type;
       i32 size;                      // bytes
       i32 count;                     // static arrays: the element count; otherwise 0
-      reflect_type &itemType;        // arrays and hashtables: the item type; otherwise empty (itemType.valid is false)
+      reflect_type &itemType;        // arrays and hashtables: the item type; atomic<T>: T; otherwise empty (.valid is false)
       array<reflect_member> members; // structs: their fields, in order
       array<reflect_enum_entry> entries; // enums: their entries, in order
       reflect_type &returnType;      // function types: the return type (void too); otherwise empty
       array<reflect_param> params;   // function types: the parameters, in order
+      bool itemIsRef;                // hashtable<T&>: the items are references
   };
 
   Particle p;
@@ -886,6 +924,7 @@ must appear in cdb's output; these are skipped if cdb (Windows SDK Debugging Too
 | `src/main.cpp` | Command line, and running clang to build the exe |
 | `runtime/vizrt.c` | The VIZC runtime: output, exit, and the helpers LLVM code needs |
 | `runtime/vizrt_fs_win32.c` | The filesystem functions for Windows, included by `vizrt.c` |
+| `runtime/vizrt_debug.c` | The debugging built-ins: `dump`, `stacktrace`, `assert`, `breakpoint`; included by `vizrt.c` |
 | `runtime/vizc.natvis` | How debuggers show VIZC's types, embedded in the PDB of builds with debug information |
 | `src/DebugInfo.cpp` | Debug information (`-g`): LLVM debug metadata for lines, variables and types |
 | `docs/debugging/` | Plans for debugging features, done and to come |

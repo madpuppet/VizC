@@ -1,0 +1,44 @@
+// flags: --debug
+// stacktrace() gives the calling thread's stack, innermost first, one line per VIZC function: functions, methods,
+// lambdas and a thread's method.
+function void Step();
+
+struct Walker
+{
+    i32 depth;
+    void walk(i32 n)
+    {
+        if (n == 0) {
+            print("{}", stacktrace());
+            return;
+        };
+        walk(n - 1);
+    };
+    void run() { walk(1); };
+};
+
+void viaLambda()
+{
+    Walker w;
+    Step s = [] () {
+        Walker inner;
+        inner.walk(0);
+    };
+    s();
+};
+
+i32 main()
+{
+    Walker w;
+    w.walk(2);
+    print("--\n");
+    viaLambda();
+    print("--\n");
+    thread t;
+    t.start(w.run, "walker");
+    t.join();
+    print("--\n");
+    breakpoint(); // no debugger attached: nothing happens
+    print("done\n");
+    return 0;
+};

@@ -1,0 +1,2 @@
+// expect: stacktrace takes no arguments
+i32 main() { string s = stacktrace(1); return 0; };

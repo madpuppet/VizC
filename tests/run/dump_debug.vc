@@ -1,0 +1,35 @@
+// flags: --debug
+// dump(x) in a debug build: function values name the function or lambda they call (from the PDB), and threads
+// show their name, index and state.
+function i32 Op(i32);
+struct Job
+{
+    string name;
+    Op op;
+};
+
+i32 twice(i32 x) { return x * 2; };
+
+struct Worker
+{
+    i32 result;
+    i32 run() { result = 5; return 5; };
+};
+
+i32 main()
+{
+    i32 k = 3;
+    Op add = [k] (i32 x) { return x + k; };
+    dump(add);
+    Op none;
+    dump(none);
+    Job j = { "doubler", [] (i32 x) { return x * 2; } };
+    dump(j);
+    Worker w;
+    thread t;
+    dump(t);
+    t.start(w.run, "worker");
+    t.join();
+    dump(t);
+    return 0;
+};

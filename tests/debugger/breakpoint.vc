@@ -1,0 +1,10 @@
+// flags: --debug
+// cdb: g; k 1; dv /t; q
+// breakpoint() stops in an attached debugger, on its own line, in the function that called it.
+i32 main()
+{
+    i32 answer = 42;
+    breakpoint(); // @stop
+    print("{}\n", answer);
+    return 0;
+};

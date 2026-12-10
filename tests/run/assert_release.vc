@@ -1,0 +1,21 @@
+// A release build doesn't evaluate assert at all (its condition and message cost nothing), so a false one is
+// passed over. breakpoint() does nothing when no debugger is attached, and stacktrace() without debug information
+// says it has none.
+i32 calls = 0;
+
+bool counted()
+{
+    calls += 1;
+    return false;
+};
+
+i32 main()
+{
+    assert(counted(), "never checked in a release build");
+    print("asserts evaluated: {}\n", calls);
+    breakpoint();
+    print("past breakpoint\n");
+    string s = stacktrace();
+    print("{}", s);
+    return 0;
+};

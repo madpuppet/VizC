@@ -333,6 +333,14 @@ thread_context &ctx := thread_context.current();   // index (0 = main), os_id, n
   - Copy a name before passing it to your own `string&` parameter. `print` can read it directly.
   - Fields and enum entries can't be called `reflect` or `valid`.
 
+## Debugging helpers
+
+- `dump(x);` prints any value with field names (references followed, cycles shown as `<see #k>`).
+- `assert(cond);` / `assert(cond, "msg");` stop a `--debug` build with the place and the stack (exit 3);
+  release builds skip them entirely. `breakpoint();` stops in an attached debugger.
+- `string s = stacktrace();` lists the VIZC functions on the stack (needs `--debug` or `-g`).
+- `--debug` builds have a PDB: debug `.vc` files in Visual Studio, VS Code (cppvsdbg) or WinDbg.
+
 ## Building and running
 
 ```

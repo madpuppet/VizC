@@ -148,6 +148,10 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
                 "declare void @vizc_ht_copy(ptr, ptr, i64, i64, ptr)\n"
                 "declare ptr @vizc_ht_next(ptr, ptr, i64, i64)\n\n";
     }
+    // The debugging built-ins: breakpoint(), assert(...), dump(x), stacktrace().
+    out_ << "declare i32 @vizc_debugger_present()\ndeclare void @llvm.debugtrap()\n"
+            "declare void @vizc_assert_fail(ptr, ptr) noreturn\ndeclare void @vizc_dump(ptr, ptr, ptr)\n"
+            "declare void @vizc_stacktrace(ptr)\n";
     out_ << "declare void @vizc_each_drop(ptr, i64, i64, ptr)\n"
             "declare void @vizc_each_clone(ptr, ptr, i64, i64, ptr)\n"
             "declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)\n\n";
@@ -305,6 +309,12 @@ static int reflectKind(const Type* t) {
     case TypeKind::File: return 20;
     case TypeKind::Dir: return 21;
     case TypeKind::RawPtr: return 22;
+    case TypeKind::Atomic: return 24;
+    case TypeKind::AtomicFlag: return 25;
+    case TypeKind::Mutex: return 26;
+    case TypeKind::Semaphore: return 27;
+    case TypeKind::Thread: return 28;
+    default: break;
     }
     return 17;
 }
@@ -329,7 +339,8 @@ void IrGen::emitReflection(const Module& m) {
             for (size_t i = 0; i < fields.size(); ++i) {
                 std::string fname = cstr("@vizc.rtmn." + sid + "." + std::to_string(i), fields[i].name);
                 list += (i ? ", " : "") + std::string("%reflect_member { ") + fname + ", ptr " +
-                        reflectName(fields[i].type.type) + ", i32 " + std::to_string(fieldOffset(t, i)) + " }";
+                        reflectName(fields[i].type.type) + ", i32 " + std::to_string(fieldOffset(t, i)) + ", i1 " +
+                        (fields[i].type.isRef ? "true" : "false") + " }";
             }
             std::string n = std::to_string(fields.size());
             out_ << "@vizc.rtm." << sid << " = private constant [" << n << " x %reflect_member] [" << list
@@ -370,11 +381,12 @@ void IrGen::emitReflection(const Module& m) {
                 params = "%vizc.arr { i32 " + n + ", i32 " + n + ", ptr @vizc.rtp." + sid + " }";
             }
         }
-        const Type* item = (t->isArray() || t->isDynArray() || t->isHashTable()) ? t->elem : nullptr; // empty unless an array
+        // Arrays and hashtables: their item type; atomic<T>: T.
+        const Type* item = (t->isArray() || t->isDynArray() || t->isHashTable() || t->isAtomic()) ? t->elem : nullptr;
         out_ << "@vizc.rt." << sid << " = private constant %reflect_type { i32 " << sid << ", " << name << ", i32 "
              << reflectKind(t) << ", i32 " << typeSize(t) << ", i32 " << (t->isArray() ? t->count : 0) << ", ptr "
              << reflectName(item) << ", " << members << ", " << entries << ", ptr " << reflectName(ret) << ", "
-             << params << " }, align 8\n";
+             << params << ", i1 " << (t->isHashTable() && t->elemIsRef ? "true" : "false") << " }, align 8\n";
     }
     out_ << "\n";
 }
@@ -1195,6 +1207,65 @@ std::string IrGen::emitSyncMethod(const MethodCallExpr& c) {
 }
 
 // T& f(): the call, giving the address the function returned (null for an empty reference).
+// breakpoint(): stops here if a debugger is attached. assert(cond[, msg]): in a debug build, stops the program with
+// the message, the place and the stack if cond is false (a release build doesn't evaluate it). dump(x): prints x
+// through its reflect_type. stacktrace() on its own: built and dropped.
+std::string IrGen::emitDebugBuiltin(const CallExpr& c) {
+    using B = CallExpr::Builtin;
+    switch (c.builtin) {
+    case B::Breakpoint: {
+        std::string d = tmp(), b = tmp(), stop = newLabel("bp.stop"), go = newLabel("bp.go");
+        body_ << "  " << d << " = call i32 @vizc_debugger_present()\n";
+        body_ << "  " << b << " = icmp ne i32 " << d << ", 0\n";
+        body_ << "  br i1 " << b << ", label %" << stop << ", label %" << go << "\n";
+        startBlock(stop);
+        body_ << "  call void @llvm.debugtrap()\n";
+        body_ << "  br label %" << go << "\n";
+        startBlock(go);
+        return "";
+    }
+    case B::Assert: {
+        if (!debug_) return "";
+        std::string cond = emitExpr(*c.args[0]);
+        std::string fail = newLabel("assert.fail"), ok = newLabel("assert.ok");
+        body_ << "  br i1 " << cond << ", label %" << ok << ", label %" << fail << "\n";
+        startBlock(fail);
+        std::string msg = "null";
+        if (c.args.size() == 2) {
+            std::vector<std::string> temps; // never freed: the program stops
+            msg = stringPtr(*c.args[1], temps);
+        }
+        body_ << "  call void @vizc_assert_fail(ptr " << message("at " + where(c.loc)) << ", ptr " << msg << ")\n";
+        body_ << "  unreachable\n";
+        startBlock(ok);
+        return "";
+    }
+    case B::Dump: {
+        const Expr& x = *c.args[0];
+        std::string addr;
+        std::vector<std::string> temps;
+        if (x.type->isString()) addr = stringPtr(x, temps);
+        else if (x.addressable()) addr = addrNoRefCheck(x);
+        else {
+            addr = tempSlot(x.type);
+            std::string v = emitExpr(x);
+            body_ << "  store " << x.type->llvmName << " " << v << ", ptr " << addr << alignSuffix(x.type) << "\n";
+        }
+        std::string label = c.label.empty() ? "null" : message(c.label);
+        body_ << "  call void @vizc_dump(ptr " << addr << ", ptr " << reflectName(x.type) << ", ptr " << label << ")\n";
+        for (auto& t : temps) body_ << "  call void @vizc_str_release(ptr " << t << ")\n";
+        return "";
+    }
+    case B::Stacktrace: { // on its own: made and dropped
+        std::string t = tempString();
+        emitStringInto(c, t);
+        body_ << "  call void @vizc_str_release(ptr " << t << ")\n";
+        return "";
+    }
+    default: return "";
+    }
+}
+
 std::string IrGen::emitRefCall(const Expr& e) {
     if (e.kind == ExprKind::Call) {
         auto& c = static_cast<const CallExpr&>(e);
@@ -1572,6 +1643,7 @@ std::string IrGen::emitExpr(const Expr& e) {
 
     case ExprKind::Call: {
         auto& c = static_cast<const CallExpr&>(e);
+        if (c.builtin != CallExpr::Builtin::None) return emitDebugBuiltin(c);
         return emitCall(*c.fn, nullptr, c.args);
     }
     case ExprKind::MethodCall: {
@@ -1876,6 +1948,10 @@ void IrGen::emitStringInto(const Expr& e, const std::string& dst) {
         return;
     }
     case ExprKind::Format: emitFormatInto(static_cast<const FormatExpr&>(e), dst); return;
+    case ExprKind::Call: // stacktrace()
+        body_ << "  store %vizc.arr zeroinitializer, ptr " << dst << ", align 8\n";
+        body_ << "  call void @vizc_stacktrace(ptr " << dst << ")\n";
+        return;
     case ExprKind::MethodCall: {
         auto& c = static_cast<const MethodCallExpr&>(e);
         if (c.stringMethod == MethodCallExpr::StringMethod::Lower) { // a copy, then lowered in place

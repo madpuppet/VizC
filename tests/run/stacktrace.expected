@@ -1,0 +1,15 @@
+  at Walker.walk (stacktrace.vc:12)
+  at Walker.walk (stacktrace.vc:15)
+  at Walker.walk (stacktrace.vc:15)
+  at main (stacktrace.vc:33)
+--
+  at Walker.walk (stacktrace.vc:12)
+  at viaLambda.lambda.1 (stacktrace.vc:25)
+  at viaLambda (stacktrace.vc:27)
+  at main (stacktrace.vc:35)
+--
+  at Walker.walk (stacktrace.vc:12)
+  at Walker.walk (stacktrace.vc:15)
+  at Walker.run (stacktrace.vc:17)
+--
+done

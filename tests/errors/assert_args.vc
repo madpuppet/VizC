@@ -1,0 +1,2 @@
+// expect: assert takes a condition and an optional message
+i32 main() { assert(); return 0; };
