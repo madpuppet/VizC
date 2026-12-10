@@ -389,10 +389,19 @@ void IrGen::emitGlobal(const GlobalVarDecl& g) {
 // The COMDAT for a symbol: @name becomes $name (and @"name" becomes $"name").
 std::string IrGen::comdatName(const std::string& irName) { return "$" + irName.substr(1); }
 
+static bool isSret(const TypeRef& t);
+static std::string retIrType(const TypeRef& t);
+
 std::string IrGen::signature(const FuncDecl& fn, bool withNames) {
-    std::string s = retExt(fn.ret.type) + fn.ret.type->llvmName + " " + fn.irName + "(";
+    std::string s = retIrType(fn.ret) + " " + fn.irName + "(";
     bool first = true;
+    if (isSret(fn.ret)) { // a struct returned through a hidden pointer to the caller's slot comes first, as in C
+        s += "ptr dead_on_unwind noalias writable sret(" + fn.ret.type->llvmName + ") align " +
+             std::to_string(typeAlign(fn.ret.type)) + (withNames ? " %sret" : "");
+        first = false;
+    }
     if (fn.owner || fn.isLambda) {
+        if (!first) s += ", ";
         const char* self = fn.isLambda ? "ptr noundef %env" : "ptr noundef %this";
         s += withNames ? self : "ptr noundef";
         first = false;
@@ -416,6 +425,28 @@ static std::string structRegister(const Type* t) {
 
 static bool isStructValue(const TypeRef& t) { return !t.isRef && t.type && t.type->isStruct(); }
 
+// A struct return value too large for a register: the caller passes the address to build it at (sret).
+static bool isSret(const TypeRef& t) { return isStructValue(t) && structRegister(t.type).empty(); }
+
+// A return type's LLVM type: a struct comes back in a register (iN), or through sret (void).
+static std::string retIrType(const TypeRef& t) {
+    if (isStructValue(t)) {
+        std::string reg = structRegister(t.type);
+        return reg.empty() ? "void" : reg;
+    }
+    return retExt(t.type) + t.type->llvmName;
+}
+
+// A call of a VIZC function, method, function value or extern that returns a struct (not a built-in method).
+static bool isStructCall(const Expr& e) {
+    if (!e.type || !e.type->isStruct()) return false;
+    if (e.kind == ExprKind::Call) return true;
+    if (e.kind != ExprKind::MethodCall) return false;
+    auto& c = static_cast<const MethodCallExpr&>(e);
+    return c.fn && c.arrayMethod == MethodCallExpr::ArrayMethod::None &&
+           c.hashMethod == MethodCallExpr::HashMethod::None && c.stringMethod == MethodCallExpr::StringMethod::None;
+}
+
 // A parameter's LLVM type and attributes: an address for a reference or a struct too large for a register.
 // A struct in a register isn't noundef, as its padding bytes may be undefined (clang does the same).
 std::string IrGen::paramIrType(const TypeRef& t) {
@@ -437,6 +468,7 @@ void IrGen::emitFunction(const FuncDecl& fn) {
     curBlock_ = "entry";
     terminated_ = false;
     owned_.clear();
+    curRet_ = &fn.ret;
 
     // Parameters live in stack slots like any local; LLVM's mem2reg cleans this up.
     owned_.emplace_back(); // the parameters' scope: a struct passed by value is this function's to free
@@ -553,7 +585,31 @@ void IrGen::emitStmt(const Stmt& s) {
     }
     case StmtKind::Return: {
         auto& r = static_cast<const ReturnStmt&>(s);
-        if (r.value) {
+        if (r.value && isStructValue(*curRet_)) {
+            // A struct: built in the caller's slot (sret), or in a slot here and returned in a register.
+            const Type* t = curRet_->type;
+            std::string reg = structRegister(t);
+            std::string dst = reg.empty() ? std::string("%sret") : tempSlot(t);
+            const VarSymbol* local = nullptr;
+            if (r.value->kind == ExprKind::VarRef) local = static_cast<const VarRefExpr&>(*r.value).sym;
+            if (local && needsDrop(t) && !local->isRef && (local->storage == VarSymbol::Storage::Local ||
+                                                           local->storage == VarSymbol::Storage::Param)) {
+                // return v; moves a local out: its bytes are copied, and it's left empty, so freeing it frees nothing
+                body_ << "  call void @llvm.memcpy.p0.p0.i64(ptr " << dst << ", ptr " << local->irName << ", i64 "
+                      << typeSize(t) << ", i1 false)\n";
+                body_ << "  store " << t->llvmName << " zeroinitializer, ptr " << local->irName << alignSuffix(t) << "\n";
+            } else {
+                emitValueInto(*r.value, dst); // a copy (cloning what it owns), a { ... } list, or a call's result
+            }
+            releaseScopes(0);
+            if (reg.empty()) {
+                body_ << "  ret void\n";
+            } else {
+                std::string v = tmp();
+                body_ << "  " << v << " = load " << reg << ", ptr " << dst << alignSuffix(t) << "\n";
+                body_ << "  ret " << reg << " " << v << "\n";
+            }
+        } else if (r.value) {
             std::string v = emitExpr(*r.value);
             releaseScopes(0);
             body_ << "  ret " << r.value->type->llvmName << " " << v << "\n";
@@ -757,6 +813,11 @@ void IrGen::emitStmt(const Stmt& s) {
     }
     case StmtKind::Expr: {
         const Expr& e = *static_cast<const ExprStmt&>(s).expr;
+        if (isStructCall(e)) { // make(); on its own: the result is freed at once
+            std::string slot = emitStructCall(e, nullptr);
+            if (needsDrop(e.type)) emitDrop(slot, e.type);
+            break;
+        }
         if (e.type && e.type->isString() && e.kind != ExprKind::Call) {
             std::string t = tempString(); // e.g. "a" + s; on its own: build it and free it
             emitStringInto(e, t);
@@ -799,6 +860,7 @@ std::string IrGen::emitAddr(const Expr& e) {
     // reference parameter) and testing .valid only copy or compare its address, so they don't check.
     bool check = debug_ && !skipRefCheck_;
     skipRefCheck_ = false;
+    if (isStructCall(e)) return emitStructCall(e, nullptr); // make().x: the result, in a slot of its own
     switch (e.kind) {
     case ExprKind::VarRef: {
         const VarSymbol* sym = static_cast<const VarRefExpr&>(e).sym;
@@ -927,30 +989,51 @@ std::string IrGen::emitCast(const std::string& v, const Type* from, const Type* 
     return t;
 }
 
-std::string IrGen::emitCall(const FuncDecl& fn, const std::string* thisPtr, const std::vector<ExprPtr>& args) {
-    std::vector<std::string> vals, temps;
+std::string IrGen::emitCall(const FuncDecl& fn, const std::string* thisPtr, const std::vector<ExprPtr>& args,
+                             const std::string* dst) {
+    std::vector<std::string> vals, temps, ops;
     for (size_t i = 0; i < args.size(); ++i) vals.push_back(callArg(fn.params[i], *args[i], temps));
-    std::string call = "call " + retExt(fn.ret.type) + fn.ret.type->llvmName + " " + fn.irName + "(";
-    bool first = true;
-    if (thisPtr) {
-        call += "ptr noundef " + *thisPtr;
-        first = false;
-    }
-    for (size_t i = 0; i < args.size(); ++i) {
-        if (!first) call += ", ";
-        first = false;
-        call += paramIrType(fn.params[i].type) + " " + vals[i];
-    }
+    if (thisPtr) ops.push_back("ptr noundef " + *thisPtr);
+    for (size_t i = 0; i < args.size(); ++i) ops.push_back(paramIrType(fn.params[i].type) + " " + vals[i]);
+    return emitCallTo(fn.ret, fn.irName, ops, temps, dst);
+}
+
+// Emits a call whose operands are ready, then frees the string temporaries made for it. Returns the result, or
+// for a struct the address holding it: dst, or a fresh slot. A struct comes back in a register (stored there)
+// or is built there by the callee (sret, a hidden first argument).
+std::string IrGen::emitCallTo(const TypeRef& ret, const std::string& callee, std::vector<std::string> ops,
+                              const std::vector<std::string>& temps, const std::string* dst) {
+    bool isStruct = isStructValue(ret);
+    std::string slot = isStruct ? (dst ? *dst : tempSlot(ret.type)) : std::string();
+    if (isSret(ret))
+        ops.insert(ops.begin(), "ptr dead_on_unwind writable sret(" + ret.type->llvmName + ") align " +
+                                    std::to_string(typeAlign(ret.type)) + " " + slot);
+    std::string rt = retIrType(ret);
+    std::string call = "call " + rt + " " + callee + "(";
+    for (size_t i = 0; i < ops.size(); ++i) call += (i ? ", " : "") + ops[i];
     call += ")";
     std::string t;
-    if (fn.ret.type->isVoid()) {
+    if (rt == "void") {
         body_ << "  " << call << "\n";
     } else {
         t = tmp();
         body_ << "  " << t << " = " << call << "\n";
     }
+    if (isStruct && !isSret(ret)) body_ << "  store " << rt << " " << t << ", ptr " << slot << alignSuffix(ret.type) << "\n";
     for (auto& tmpStr : temps) body_ << "  call void @vizc_str_release(ptr " << tmpStr << ")\n";
-    return t;
+    return isStruct ? slot : t;
+}
+
+// A call that returns a struct (isStructCall), built at dst or a fresh slot; returns its address.
+std::string IrGen::emitStructCall(const Expr& e, const std::string* dst) {
+    if (e.kind == ExprKind::Call) {
+        auto& c = static_cast<const CallExpr&>(e);
+        return emitCall(*c.fn, nullptr, c.args, dst);
+    }
+    auto& c = static_cast<const MethodCallExpr&>(e);
+    if (c.object->type->isFunction()) return emitFnCall(c, dst);
+    std::string self = emitAddr(*c.object);
+    return emitCall(*c.fn, &self, c.args, dst);
 }
 
 // An argument's operand. A string temporary passed to a string& parameter is built in a temporary
@@ -982,6 +1065,11 @@ std::string IrGen::callArg(const Param& p, const Expr& arg, std::vector<std::str
 }
 
 std::string IrGen::emitExpr(const Expr& e) {
+    if (isStructCall(e)) { // a struct result: built in a slot, then loaded
+        std::string slot = emitStructCall(e, nullptr), v = tmp();
+        body_ << "  " << v << " = load " << e.type->llvmName << ", ptr " << slot << alignSuffix(e.type) << "\n";
+        return v;
+    }
     switch (e.kind) {
     case ExprKind::IntLit: return std::to_string(static_cast<const IntLitExpr&>(e).value);
     case ExprKind::FloatLit: return llvmDouble(static_cast<const FloatLitExpr&>(e).value);
@@ -1214,7 +1302,7 @@ void IrGen::emitLambdaInto(const LambdaExpr& l, const std::string& dst) {
 
 // cb(args): the captures are at the value itself (byte 15 = 0xff) or in the heap block it points to;
 // the action at bytes 24..31 is called with them as its first argument.
-std::string IrGen::emitFnCall(const MethodCallExpr& c) {
+std::string IrGen::emitFnCall(const MethodCallExpr& c, const std::string* dst) {
     const FuncDecl& sig = *c.fn;
     std::vector<std::string> vals, temps; // arguments first, so they see (and can't invalidate) the value we call
     for (size_t i = 0; i < c.args.size(); ++i) vals.push_back(callArg(sig.params[i], *c.args[i], temps));
@@ -1228,19 +1316,9 @@ std::string IrGen::emitFnCall(const MethodCallExpr& c) {
     std::string actionPtr = bytePtr(fnv, 24);
     std::string action = tmp();
     body_ << "  " << action << " = load ptr, ptr " << actionPtr << ", align 8\n";
-    std::string call = "call " + retExt(sig.ret.type) + sig.ret.type->llvmName + " " + action + "(ptr noundef " + env;
-    for (size_t i = 0; i < c.args.size(); ++i)
-        call += ", " + paramIrType(sig.params[i].type) + " " + vals[i];
-    call += ")";
-    std::string t;
-    if (sig.ret.type->isVoid()) {
-        body_ << "  " << call << "\n";
-    } else {
-        t = tmp();
-        body_ << "  " << t << " = " << call << "\n";
-    }
-    for (auto& tmpStr : temps) body_ << "  call void @vizc_str_release(ptr " << tmpStr << ")\n";
-    return t;
+    std::vector<std::string> ops = {"ptr noundef " + env};
+    for (size_t i = 0; i < c.args.size(); ++i) ops.push_back(paramIrType(sig.params[i].type) + " " + vals[i]);
+    return emitCallTo(sig.ret, action, ops, temps, dst);
 }
 
 // a && b, a || b: the right side is only evaluated when it decides the result.
@@ -1520,6 +1598,10 @@ void IrGen::emitValueInto(const Expr& e, const std::string& dst) {
         if (t->isArray()) emitArrayInto(l, dst);
         else if (t->isDynArray()) emitDynArrayInto(l, dst);
         else emitStructInto(l, dst);
+        return;
+    }
+    if (isStructCall(e)) { // the call builds its result at dst: nothing to copy
+        emitStructCall(e, &dst);
         return;
     }
     if (needsDrop(t)) {

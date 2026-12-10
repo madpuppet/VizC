@@ -26,7 +26,9 @@ and `tests/run/*.vc` are working examples. Check them when this skill doesn't co
    - A struct or union parameter without `&` (`f32 len(Vec2 v)`) is a copy the function can change; the argument
      can be a `{ ... }` list. It follows the Windows x64 C convention (1/2/4/8 bytes in a register, else a pointer to
      a caller copy), so `extern`s can take C structs by value (`SDL_Color`), but only plain-data ones (no strings).
-   - Functions return numbers, bools, enums and rawptrs only, never structs.
+   - Functions return numbers, bools, enums, rawptrs, structs and unions (`Vec2 f() { return { 1.0, 2.0 }; };`), not
+     strings, arrays, hashtables or function values. A returned struct that owns memory (a string field) can't be
+     used as a temporary (`make().name`): store it in a variable first. `return local;` moves it out.
    - Strings can be struct fields, array elements and hashtable items. Dynamic arrays, hashtables and
      function values can't be struct fields.
    - Nothing that holds a string can be a global or a lambda capture, and neither can dynamic arrays,
@@ -54,7 +56,7 @@ and `tests/run/*.vc` are working examples. Check them when this skill doesn't co
 | `array<T>` | Dynamic array: methods `a.size()`, `a.capacity()`, and more (see below) |
 | `hashtable<T>`, `hashtable<T&>` | Items (or references) keyed by an `i64` hash; see below |
 | `enum E { a, b = 5, c };` | Values written `E.a`, stored as `i32`; `enum F : u32 { ... }` picks the integer type. `E.count`, `E.max`. Comparisons, and `\| & ^ ~` (and `\|= &= ^=`) between values of one enum for flags; `cast<bool>(f & F.x)` tests a flag; no arithmetic |
-| `struct S { ... };` | Fields with constant defaults (not strings), and methods; `S s = { a, b };`; pass by value (a copy) or by `&` |
+| `struct S { ... };` | Fields with constant defaults (not strings), and methods; `S s = { a, b };`; pass and return by value (a copy) or pass by `&` |
 | `union U { ... };` | Like a struct, but every field is at offset 0 and the size is the largest field's (C layout). Plain data only (no strings, dynamic arrays, hashtables, function values or `pointer`s); no field defaults, starts zeroed; `U u = { v };` sets the first field. Keep your own tag field to know which is in use |
 | `function R Name(params);` | A function type; values are lambdas |
 | `pointer` | Points at an object of any type and remembers the type (see below) |

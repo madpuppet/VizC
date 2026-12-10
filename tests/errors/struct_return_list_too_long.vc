@@ -1,0 +1,4 @@
+// expect: struct 'A' has 1 field(s), but the list has 2 values
+struct A { i32 x; };
+A make() { return { 1, 2 }; };
+i32 main() { return 0; };

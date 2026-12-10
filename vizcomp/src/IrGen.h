@@ -36,9 +36,14 @@ private:
     std::string emitExpr(const Expr& e);   // returns an operand: constant or %temp
     std::string emitAddr(const Expr& e);   // returns a ptr operand for an lvalue
     std::string emitCast(const std::string& v, const Type* from, const Type* to);
-    std::string emitCall(const FuncDecl& fn, const std::string* thisPtr, const std::vector<ExprPtr>& args);
+    // A struct result is built at *dst (or a fresh slot), and its address returned.
+    std::string emitCall(const FuncDecl& fn, const std::string* thisPtr, const std::vector<ExprPtr>& args,
+                         const std::string* dst = nullptr);
+    std::string emitCallTo(const TypeRef& ret, const std::string& callee, std::vector<std::string> ops,
+                           const std::vector<std::string>& temps, const std::string* dst);
+    std::string emitStructCall(const Expr& e, const std::string* dst);
     void emitLambdaInto(const LambdaExpr& l, const std::string& dst);
-    std::string emitFnCall(const MethodCallExpr& c);
+    std::string emitFnCall(const MethodCallExpr& c, const std::string* dst = nullptr);
     void emitArrayMethod(const MethodCallExpr& c);
     std::string emitHashMethod(const MethodCallExpr& c);
     void htLayout(const Type* t, unsigned& slotSize, unsigned& itemOffset) const;
@@ -97,6 +102,7 @@ private:
     // Function values owned by each open block, released (heap captures freed) when it ends.
     // Values owned by each open block (function values and strings) with the runtime function that releases them.
     std::vector<std::vector<std::pair<std::string, const Type*>>> owned_;
+    const TypeRef* curRet_ = nullptr; // the return type of the function being emitted
     bool terminated_ = false;
 };
 

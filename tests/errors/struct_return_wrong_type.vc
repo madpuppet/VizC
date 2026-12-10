@@ -1,0 +1,5 @@
+// expect: cannot convert B to A in return value
+struct A { i32 x; };
+struct B { i32 x; };
+A make() { B b; return b; };
+i32 main() { return 0; };

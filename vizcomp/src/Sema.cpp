@@ -781,7 +781,7 @@ void Sema::collect(Module& m) {
         f->type.funcDecl = f.get();
     }
     for (auto& f : m.funcTypes) {
-        resolveType(f->sig.ret, "a return type", true, false);
+        resolveType(f->sig.ret, "a return type", true, false, true);
         if (f->sig.ret.isRef) diag_.error(f->sig.ret.loc, "functions can't return references yet");
         for (auto& p : f->sig.params) resolveType(p.type, "a parameter type", false, p.type.isRef, true);
     }
@@ -949,7 +949,7 @@ void Sema::collect(Module& m) {
 }
 
 void Sema::declareFunction(FuncDecl& fn) {
-    resolveType(fn.ret, "a return type", true, false);
+    resolveType(fn.ret, "a return type", true, false, true); // a struct or union can be returned by value
     if (fn.ret.isRef) diag_.error(fn.ret.loc, "functions can't return references yet");
     for (size_t i = 0; i < fn.params.size(); ++i) {
         auto& p = fn.params[i];
@@ -961,10 +961,15 @@ void Sema::declareFunction(FuncDecl& fn) {
     checkByValueParams(fn);
 }
 
-// A struct passed by value to a C function is copied byte for byte, so it must be plain data: C can't copy or
-// free what a VIZC string or array owns. (A VIZC function gets its own copy, and frees it when it returns.)
+// A struct passed to or returned from a C function by value is copied byte for byte, so it must be plain data:
+// C can't copy or free what a VIZC string or array owns. (A VIZC function gets its own copy, and frees it.)
 void Sema::checkByValueParams(FuncDecl& fn) {
     if (!fn.isExtern) return;
+    const Type* rt = fn.ret.type;
+    if (rt && !fn.ret.isRef && rt->isStruct() && needsDrop(rt))
+        diag_.error(fn.ret.loc, "extern '" + fn.name + "' can't return " + rt->name + " by value: it holds memory VIZC "
+                                "owns (a string or array), which C can't make or free; only plain-data structs can come "
+                                "back from C");
     for (auto& p : fn.params) {
         const Type* t = p.type.type;
         if (!t || p.type.isRef || !t->isStruct() || !needsDrop(t)) continue;
@@ -1219,7 +1224,9 @@ void Sema::checkStmt(Stmt& s) {
     case StmtKind::Return: {
         auto& r = static_cast<ReturnStmt&>(s);
         const Type* rt = curFn_->ret.type;
-        if (r.value) {
+        if (r.value && r.value->kind == ExprKind::InitList && rt && rt->isStruct()) {
+            checkInitList(r.value, rt, "the return value"); // return { x, y };
+        } else if (r.value) {
             checkExpr(r.value);
             if (rt && rt->isVoid())
                 diag_.error(r.loc, "void function '" + curFn_->name + "' cannot return a value");
@@ -1411,6 +1418,17 @@ void Sema::checkStmt(Stmt& s) {
 }
 
 // ---------------------------------------------------------------- expressions
+
+// A call of a function, method or function value that returns a struct (a new value, not a built-in method's
+// reference such as table.find(h)).
+static bool isStructCallResult(const Expr& e) {
+    if (!e.type || !e.type->isStruct()) return false;
+    if (e.kind == ExprKind::Call) return true;
+    if (e.kind != ExprKind::MethodCall) return false;
+    auto& c = static_cast<const MethodCallExpr&>(e);
+    return c.fn && c.arrayMethod == MethodCallExpr::ArrayMethod::None &&
+           c.hashMethod == MethodCallExpr::HashMethod::None && c.stringMethod == MethodCallExpr::StringMethod::None;
+}
 
 // The value category of a checked expression (see ValueCat). Every built-in that gives storage, such as
 // find() or p.type, is added here, and both Sema's checks and IrGen's code follow from it.
@@ -1735,6 +1753,11 @@ void Sema::checkExprKind(ExprPtr& e) {
         auto& m = static_cast<MemberExpr&>(*e);
         checkExpr(m.object);
         if (!m.object->type) break;
+        if (m.object->type->isStruct() && needsDrop(m.object->type) && isStructCallResult(*m.object)) {
+            diag_.error(m.loc, "a returned " + m.object->type->name + " holds memory (a string or array) that has to be "
+                               "freed; store it in a variable first, then use ." + m.member);
+            break;
+        }
         if (m.object->type->isHandle()) {
             diag_.error(m.loc, m.object->type->name + "s have no '." + m.member + "'; they have is_open()");
             break;
@@ -2289,7 +2312,13 @@ void Sema::checkExprKind(ExprPtr& e) {
                                        ", which is not a struct");
             break;
         }
-        if (!isLValue(*c.object)) {
+        bool callResult = isStructCallResult(*c.object);
+        if (callResult && needsDrop(c.object->type)) { // make().m(): fine for plain data, which needs no freeing
+            diag_.error(c.loc, "a returned " + c.object->type->name + " holds memory (a string or array) that has to be "
+                               "freed; store it in a variable first, then call ." + c.method + "()");
+            break;
+        }
+        if (!isLValue(*c.object) && !callResult) {
             diag_.error(c.loc, "methods can only be called on variables or fields for now");
             break;
         }
@@ -2492,7 +2521,7 @@ void Sema::checkLambda(LambdaExpr& l, const Type* fnType) {
 
     // The lambda must match its function type exactly.
     if (l.hasRet) {
-        if (resolveType(fn.ret, "a return type", true, false) && sig.ret.type && fn.ret.type != sig.ret.type)
+        if (resolveType(fn.ret, "a return type", true, false, true) && sig.ret.type && fn.ret.type != sig.ret.type)
             diag_.error(fn.ret.loc, "lambda returns " + fn.ret.type->name + " but '" + sig.name + "' returns " +
                                         sig.ret.type->name);
         if (fn.ret.isRef) diag_.error(fn.ret.loc, "functions can't return references yet");

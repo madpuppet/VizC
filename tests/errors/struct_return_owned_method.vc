@@ -1,0 +1,4 @@
+// expect: a returned Named holds memory (a string or array) that has to be freed; store it in a variable first, then call .get()
+struct Named { string name; i32 count; i32 get() { return count; }; };
+Named make() { return { "a", 1 }; };
+i32 main() { return make().get(); };

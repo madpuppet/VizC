@@ -386,18 +386,26 @@ i32 useIt()
 
   Parameters can be references (`void bump(Counter &c)`), and arguments bind to them automatically. A global
   reference must refer to a global. Fields and return values can't be references yet.
-* **Structs by value:** a struct or union parameter without `&` (`f32 length(Vec2 v)`) gets its own copy,
+* **Structs by value:** structs and unions can be passed and returned by value. A parameter without `&`
+  (`f32 length(Vec2 v)`) gets its own copy,
   which it can change without touching the caller's. The argument can be a variable, a reference, a field, a call's
   result or a `{ ... }` list (`length({ 3.0, 4.0 })`). A struct that owns memory (a string field) is cloned for
   the call and freed when the function returns.
-  * Every function, method, lambda and `extern` passes structs the way C does on Windows x64: one of 1, 2, 4 or 8
-    bytes in an integer register (floats too), and any other size as a pointer to a copy the caller made. So C
-    functions that take a struct by value can be declared and called directly (`SDL_Color`, `POINT`), and C can
-    call VIZC functions that take one.
-  * An `extern` can only take plain-data structs by value: one holding a string (or anything else VIZC frees) is an
-    error, since C can't copy or free it. Pass it by reference instead.
-  * Functions can't return structs yet, and strings, arrays, hashtables and function values are still passed by
-    reference.
+  * A function, method or lambda can return a struct: `Vec2 scaled(f32 k) { return { x * k, y * k }; };`. The
+    result can initialise a variable, be assigned, be passed on as an argument, be returned again, or be used
+    directly: `make().x`, `a.scaled(2.0).plus(b)`. It's built straight in its destination, so nothing is copied
+    twice. `return v;` of a local (or a by-value parameter) moves it out rather than cloning what it owns;
+    returning a global, a capture or a reference's object clones it. A result that's not used is freed at once.
+  * A returned struct that owns memory can't be used as a temporary (`make().name`, `make().m()`), since nothing
+    would free it: store it in a variable first.
+  * Every function, method, lambda and `extern` passes and returns structs the way C does on Windows x64: one of
+    1, 2, 4 or 8 bytes in an integer register (floats too); any other size is passed as a pointer to a copy the
+    caller made, and returned through a hidden pointer to the caller's slot (`sret`, the first argument, before a
+    method's `this`). So C functions that take or return a struct by value can be declared and called directly
+    (`SDL_Color`, `POINT`), and C can call VIZC functions that do.
+  * An `extern` can only take or return plain-data structs by value: one holding a string (or anything else VIZC
+    frees) is an error, since C can't copy, make or free it. Pass it by reference instead.
+  * Strings, arrays, hashtables and function values are still passed by reference, and can't be returned.
 * **Pointers:** a `pointer` is like a reference that can point at an object of any type, and remembers which
   type it is.
   ```c
@@ -709,7 +717,7 @@ i32 useIt()
   `S_m(S* this, args)`, and struct layout matches the
   equivalent C struct.
 
-Not there yet: pointers, `break`/`continue`, string and array parameters by value, returning structs, strings and arrays,
+Not there yet: pointers, `break`/`continue`, string and array parameters by value, returning strings and arrays,
 real destroy functions for captured values, and the visualisation features.
 
 ## Writing VIZC with Claude

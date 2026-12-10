@@ -1,0 +1,4 @@
+// expect: extern 'make' can't return Named by value: it holds memory VIZC owns
+struct Named { string name; };
+extern Named make();
+i32 main() { return 0; };
