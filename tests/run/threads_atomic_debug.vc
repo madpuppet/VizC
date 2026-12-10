@@ -1,0 +1,86 @@
+// flags: --debug
+// Threads and atomics: 8 threads each add 1..100000 to shared atomics; the totals are exact.
+struct Adder
+{
+    i32 id;
+    atomic<i64> &total;
+    atomic<i32> &done;
+
+    void run()
+    {
+        countup<i> 1..100000 { total.add(cast<i64>(i)); };
+        done.add(1);
+    };
+};
+
+atomic<i32> gCount;
+atomic_flag gSpin;
+i32 gPlain = 0;
+
+void run()
+{
+    atomic<i64> total;
+    atomic<i32> done;
+    array<Adder, 8> adders;
+    array<thread, 8> threads;
+    countup<i> 0..7
+    {
+        adders[i].id = i;
+        adders[i].total := total;
+        adders[i].done := done;
+        threads[i].start(adders[i].run);
+    };
+    countup<i> 0..7 { threads[i].join(); };
+    print("total {} done {}\n", total.load(), done.load());
+
+    // A spinlock made with atomic_flag protects a plain global.
+    thread a;
+    thread b;
+    a.start([] () {
+        countup<i> 1..50000 {
+            while (gSpin.test_and_set()) { cpu_pause(); };
+            gPlain += 1;
+            gSpin.clear();
+            gCount.add(1);
+        };
+    }, "spinner a");
+    b.start([] () {
+        countup<i> 1..50000 {
+            while (gSpin.test_and_set()) { cpu_pause(); };
+            gPlain += 1;
+            gSpin.clear();
+            gCount.add(1);
+        };
+    });
+    a.join();
+    b.join();
+    print("spinlock {} atomic {}\n", gPlain, gCount.load());
+
+    // The other operations.
+    atomic<u8> flags;
+    flags.or(5);
+    flags.and(4);
+    flags.xor(1);
+    print("flags {}\n", flags.load());
+    atomic<i32> v;
+    v.store(10);
+    print("exchange {} now {}\n", v.exchange(20), v.load());
+    print("cas 5->6 {} cas 20->21 {} now {}\n", v.compare_exchange(5, 6), v.compare_exchange(20, 21), v.load());
+    print("sub {} now {}\n", v.sub(1), v.load());
+    atomic<bool> ready;
+    ready.store(true);
+    print("ready {} was {}\n", ready.load(), ready.exchange(false));
+    atomic<rawptr> p;
+    rawptr q := gPlain;
+    p.store(q);
+    print("rawptr same {}\n", p.load() == q);
+    print("cpus > 0: {}\n", cpu_count() > 0);
+};
+
+i32 main()
+{
+    i32 base = heapAllocations();
+    run();
+    print("leaked blocks: {}\n", heapAllocations() - base);
+    return 0;
+};

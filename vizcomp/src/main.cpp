@@ -217,6 +217,7 @@ static void loadImports(Module& root, const std::string& rootPath, Diagnostics& 
             root.structs.push_back(std::move(s));
         }
         for (auto& f : m.funcTypes) root.funcTypes.push_back(std::move(f));
+        root.usesThreads |= m.usesThreads;
         for (auto& e : m.enums) root.enums.push_back(std::move(e));
         for (auto& td : m.typedefs) root.typedefs.push_back(std::move(td));
         for (auto& g : m.globals) {

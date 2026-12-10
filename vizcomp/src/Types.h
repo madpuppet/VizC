@@ -8,7 +8,8 @@ struct StructDecl;
 struct FuncTypeDecl;
 struct EnumDecl;
 
-enum class TypeKind { Void, I8, U8, I16, U16, I32, U32, I64, U64, F32, F64, Bool, String, Array, DynArray, Struct, Function, Enum, HashTable, Pointer, File, Dir, RawPtr };
+enum class TypeKind { Void, I8, U8, I16, U16, I32, U32, I64, U64, F32, F64, Bool, String, Array, DynArray, Struct, Function, Enum, HashTable, Pointer, File, Dir, RawPtr,
+                      Atomic, AtomicFlag, Mutex, Semaphore, Thread, LockGuard };
 
 // Built-in types are singletons; struct and function types are owned by their declarations,
 // so types compare by pointer.
@@ -48,6 +49,10 @@ struct Type {
     bool isHandle() const { return kind == TypeKind::File || kind == TypeKind::Dir; }
     // rawptr: a plain 8-byte C pointer (void*), for passing pointers to and from extern functions.
     bool isRawPtr() const { return kind == TypeKind::RawPtr; }
+    // Threads and synchronisation: atomic<T>, atomic_flag, mutex, semaphore and thread. They're shared between
+    // threads by address, so they can't be copied: use them in place or by reference.
+    bool isSync() const { return kind >= TypeKind::Atomic && kind <= TypeKind::Thread; }
+    bool isAtomic() const { return kind == TypeKind::Atomic; }
     // Holds a heap buffer that copies duplicate and scope exit frees.
     bool ownsHeap() const {
         return kind == TypeKind::String || kind == TypeKind::DynArray || kind == TypeKind::Function ||
@@ -80,6 +85,12 @@ struct Type {
     static const Type* dir();  // a folder being listed: dir_open, dir_get_next, dir_close
     // "rawptr": 8 bytes, any C pointer. VIZC code can't read through it; it's passed to and from extern functions.
     static const Type* rawptr();
+    static const Type* atomic(const Type* elem); // atomic<T>: T's size, interned
+    static const Type* atomicFlag();             // 1 byte, for test-and-set spinlocks
+    static const Type* mutex();                  // a Windows SRWLOCK: 8 bytes, starts unlocked (zeroed)
+    static const Type* semaphore();              // a lock, a condition variable, the count and the maximum
+    static const Type* thread();                 // the runtime's record of a started thread, or null
+    static const Type* lockGuard();              // internal: a lock (m) { } statement's mutex, unlocked on exit
     // The built-in numeric type spelled `name` ("u16", "f32", ...), or null.
     static const Type* numeric(const std::string& name);
 };
@@ -87,6 +98,9 @@ struct Type {
 // True if a value of type t owns heap memory, directly or in a field or element: copying it must
 // duplicate that memory (clone) and discarding it must free it (drop).
 bool needsDrop(const Type* t);
+
+// True if t is, or holds (in a field or element), a type that can't be copied: atomics, mutexes, semaphores, threads.
+bool noCopy(const Type* t);
 
 // VIZC has no implicit conversions; these are only used to type arithmetic on literals alone (1 + 2.5 is f64).
 // True if every value of type `from` converts to `to` exactly.

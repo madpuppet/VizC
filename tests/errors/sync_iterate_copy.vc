@@ -1,0 +1,5 @@
+// expect: mutex can't be copied; iterate by reference: iterate<i, m&>
+i32 main() { array<mutex, 2> ms;
+iterate<i, m> ms { };
+return 0;
+};

@@ -23,6 +23,7 @@ struct TypeRef {
     std::shared_ptr<TypeRef> elem;
     uint64_t arrayCount = 0;
     bool isHashTable = false; // hashtable<T> or hashtable<T&> (elem->isRef)
+    bool isAtomic = false;    // atomic<T>
     // array<T, MyEnum.count>: a size taken from an enum, resolved by Sema
     std::string countEnum, countMember;
 };
@@ -232,6 +233,15 @@ struct MethodCallExpr : Expr {
     // A string's built-in method: size() (bytes, i32), hash() (64-bit FNV-1a, i64), lower() (a new string,
     // ASCII letters lowered), ends_with(suffix) (bool), cstr() (rawptr to the bytes followed by a 0).
     enum class StringMethod { None, Size, Hash, Lower, EndsWith, CStr } stringMethod = StringMethod::None;
+    // A method of atomic<T>, atomic_flag, mutex, semaphore or thread.
+    enum class SyncMethod {
+        None, Load, Store, Exchange, CompareExchange, Add, Sub, And, Or, Xor, // atomic<T>
+        TestAndSet, Clear, Test,                                             // atomic_flag
+        Lock, Unlock, TryLock,                                               // mutex
+        Signal, Wait,                                                        // semaphore (wait(ms) too)
+        Start, Join, Running                                                 // thread (join(ms) too)
+    } syncMethod = SyncMethod::None;
+    FuncDecl* startMethod = nullptr; // t.start(w.run): run, a method of w's struct (args[0] is the MemberExpr w.run)
     MethodCallExpr(SourceLoc l, ExprPtr o, std::string m)
         : Expr(ExprKind::MethodCall, l), object(std::move(o)), method(std::move(m)) {}
 };
@@ -269,7 +279,7 @@ struct LambdaExpr : Expr {
 
 // ----------------------------------------------------------------- statements
 
-enum class StmtKind { VarDecl, Assign, Return, Expr, Block, If, Iterate, Loop, While, Delete };
+enum class StmtKind { VarDecl, Assign, Return, Expr, Block, If, Iterate, Loop, While, Delete, Lock };
 
 struct Stmt {
     StmtKind kind;
@@ -370,6 +380,13 @@ struct LoopStmt : Stmt {
 };
 
 // while (cond) { ... };   -- tests cond before every pass
+// lock (m) { ... }; locks mutex m, runs the block, and unlocks m however the block ends (return included).
+struct LockStmt : Stmt {
+    ExprPtr mutex;
+    std::unique_ptr<BlockStmt> body;
+    explicit LockStmt(SourceLoc l) : Stmt(StmtKind::Lock, l) {}
+};
+
 struct WhileStmt : Stmt {
     ExprPtr cond;
     std::unique_ptr<BlockStmt> body;
@@ -511,6 +528,8 @@ struct Module {
     std::vector<StringLitExpr*> strings; // filled in by Sema
     bool usesStrings = false;
     bool usesNew = false; // new or delete appear, so the runtime's vizc_new / vizc_delete are declared
+    bool usesThreads = false; // the words thread, thread_context or thread_function appear (set by the parser)
+    bool usesSync = false;    // threads, mutexes, semaphores or atomics are used, so their runtime functions are declared
     bool usesArrays = false;
 };
 

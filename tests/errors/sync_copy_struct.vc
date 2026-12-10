@@ -1,0 +1,8 @@
+// expect: S can't be copied (in initialiser of 'b'): it holds an atomi
+struct S { mutex m;
+i32 n;
+};
+i32 main() { S a;
+S b = a;
+return 0;
+};

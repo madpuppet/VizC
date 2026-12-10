@@ -1,0 +1,8 @@
+// expect: S can't be copied, so it can't be returned by value; return 
+struct S { mutex m;
+};
+S make() { S s;
+return s;
+};
+i32 main() { return 0;
+};

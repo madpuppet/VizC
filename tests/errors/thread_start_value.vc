@@ -1,0 +1,6 @@
+// expect: a thread runs a method (t.start(w.run)), a lambda or a funct
+i32 main() { thread t;
+i32 x = 1;
+t.start(x);
+return 0;
+};

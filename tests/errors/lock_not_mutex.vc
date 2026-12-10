@@ -1,0 +1,5 @@
+// expect: lock (...) takes a mutex, not i32
+i32 main() { i32 x = 0;
+lock (x) { };
+return 0;
+};

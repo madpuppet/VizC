@@ -1,0 +1,12 @@
+balance 200000 updates 80000
+consumed 2000 sum 1999000
+wait(10) on an empty semaphore: false
+signal(5) with max 3 gave 3
+first over 4: 5
+try_lock after: true
+try_lock while locked: false
+join result 7 seen 'worker index>0 true'
+running after join: false
+main is 'main' index 0
+join(1) false then join() 0
+leaked blocks: 0

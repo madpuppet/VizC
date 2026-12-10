@@ -1,0 +1,4 @@
+// expect: atomic<T> holds an integer, a bool or a rawptr, not f32
+i32 main() { atomic<f32> x;
+return 0;
+};

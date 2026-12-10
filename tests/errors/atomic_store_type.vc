@@ -1,0 +1,5 @@
+// expect: cannot implicitly convert i64 to i32 in the argument of '.st
+i32 main() { atomic<i32> a;
+a.store(cast<i64>(1));
+return 0;
+};

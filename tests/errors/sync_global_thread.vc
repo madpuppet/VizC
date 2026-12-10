@@ -1,0 +1,4 @@
+// expect: a thread can't be a global: a local thread is joined when it
+thread gT;
+i32 main() { return 0;
+};

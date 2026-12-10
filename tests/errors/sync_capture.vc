@@ -1,0 +1,6 @@
+// expect: 'n' can't be captured: atomic<i32> can't be copied. Capture 
+i32 main() { atomic<i32> n;
+thread t;
+t.start([n] () { });
+return 0;
+};

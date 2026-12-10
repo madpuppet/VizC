@@ -25,6 +25,9 @@ private:
     void checkEnum(EnumDecl& e);
     bool typeMember(ExprPtr& e);
     bool checkFormat(ExprPtr& e);
+    void checkSyncMethod(ExprPtr& e); // a method of atomic<T>, atomic_flag, mutex, semaphore or thread
+    void addThreadTypes(Module& m);   // thread_context, thread_function and thread_context.current()
+    StructDecl* threadContext_ = nullptr;
     void makeReflectionTypes(Module& m);
     void assignReflectIds(Module& m);
     bool isReflectionPart(const Expr& e) const;

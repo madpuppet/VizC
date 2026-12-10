@@ -31,6 +31,26 @@ __declspec(dllimport) HANDLE __stdcall GetProcessHeap(void);
 __declspec(dllimport) void* __stdcall HeapAlloc(HANDLE heap, u32 flags, usize bytes);
 __declspec(dllimport) int __stdcall HeapFree(HANDLE heap, u32 flags, void* mem);
 __declspec(dllimport) int __stdcall HeapValidate(HANDLE heap, u32 flags, const void* mem);
+/* Threads and synchronisation. An SRWLOCK and a CONDITION_VARIABLE are each one pointer, zero to start. */
+__declspec(dllimport) void __stdcall AcquireSRWLockExclusive(void** lock);
+__declspec(dllimport) void __stdcall ReleaseSRWLockExclusive(void** lock);
+__declspec(dllimport) u8 __stdcall TryAcquireSRWLockExclusive(void** lock);
+__declspec(dllimport) int __stdcall SleepConditionVariableSRW(void** cv, void** lock, u32 ms, u32 flags);
+__declspec(dllimport) void __stdcall WakeConditionVariable(void** cv);
+__declspec(dllimport) void __stdcall WakeAllConditionVariable(void** cv);
+__declspec(dllimport) HANDLE __stdcall CreateThread(void* attrs, usize stack, u32(__stdcall* start)(void*), void* param,
+                                                    u32 flags, u32* id);
+__declspec(dllimport) u32 __stdcall WaitForSingleObject(HANDLE h, u32 ms);
+__declspec(dllimport) int __stdcall CloseHandle(HANDLE h);
+__declspec(dllimport) u32 __stdcall TlsAlloc(void);
+__declspec(dllimport) void* __stdcall TlsGetValue(u32 index);
+__declspec(dllimport) int __stdcall TlsSetValue(u32 index, void* value);
+__declspec(dllimport) u32 __stdcall GetCurrentThreadId(void);
+__declspec(dllimport) void __stdcall Sleep(u32 ms);
+__declspec(dllimport) int __stdcall SwitchToThread(void);
+__declspec(dllimport) u32 __stdcall GetActiveProcessorCount(u16 group);
+__declspec(dllimport) u64 __stdcall GetTickCount64(void);
+#define INFINITE 0xFFFFFFFFu
 
 static void rt_write(const char* buf, usize len) {
     static HANDLE out;
@@ -146,7 +166,7 @@ typedef struct vizc_str {
     char* data;
 } vizc_str;
 
-static i32 rt_live_blocks; /* heap blocks (strings, arrays and lambda captures) not yet freed */
+static i32 rt_live_blocks; /* heap blocks (strings, arrays and lambda captures) not yet freed; changed atomically */
 
 static void* rt_alloc(u64 size) {
     void* p = HeapAlloc(GetProcessHeap(), 0, (usize)size);
@@ -154,14 +174,14 @@ static void* rt_alloc(u64 size) {
         rt_write("vizc: out of memory\n", 20);
         ExitProcess(3);
     }
-    ++rt_live_blocks;
+    __atomic_fetch_add(&rt_live_blocks, 1, __ATOMIC_RELAXED);
     return p;
 }
 
 static void rt_free(void* p) {
     if (!p) return;
     HeapFree(GetProcessHeap(), 0, p);
-    --rt_live_blocks;
+    __atomic_fetch_sub(&rt_live_blocks, 1, __ATOMIC_RELAXED);
 }
 
 /* dst = len bytes, where dst holds nothing. */
@@ -913,6 +933,7 @@ typedef struct vizc_new_hdr {
 #define NEW_KEEP 64
 
 static vizc_new_hdr* rt_new_live;
+static void* rt_new_lock; /* an SRWLOCK guarding the live list and the kept blocks */
 static vizc_new_hdr* rt_new_kept[NEW_KEEP];
 static u32 rt_new_next_kept;
 
@@ -928,9 +949,11 @@ void* vizc_new_dbg(u64 size, const char* what) {
     h->magic = NEW_LIVE;
     h->size = size;
     h->what = what;
+    AcquireSRWLockExclusive(&rt_new_lock);
     h->next = rt_new_live;
     if (rt_new_live) rt_new_live->prev = h;
     rt_new_live = h;
+    ReleaseSRWLockExclusive(&rt_new_lock);
     return h + 1;
 }
 
@@ -956,28 +979,32 @@ void vizc_delete_check(void* p, const char* where) {
 void vizc_delete_dbg(void* p) {
     if (!p) return;
     vizc_new_hdr* h = (vizc_new_hdr*)p - 1;
+    AcquireSRWLockExclusive(&rt_new_lock);
     if (h->prev) h->prev->next = h->next;
     else rt_new_live = h->next;
     if (h->next) h->next->prev = h->prev;
     h->magic = NEW_DEAD;
     memset(p, 0xDD, (usize)h->size);
-    --rt_live_blocks; /* deleted, as far as heapAllocations() is concerned */
+    __atomic_fetch_sub(&rt_live_blocks, 1, __ATOMIC_RELAXED); /* deleted, as far as heapAllocations() is concerned */
     vizc_new_hdr* old = rt_new_kept[rt_new_next_kept];
     if (old) HeapFree(GetProcessHeap(), 0, old);
     rt_new_kept[rt_new_next_kept] = h;
     rt_new_next_kept = (rt_new_next_kept + 1) % NEW_KEEP;
+    ReleaseSRWLockExclusive(&rt_new_lock);
 }
 
 /* At exit from main: the new objects never deleted. */
 void vizc_new_report(void) {
+    AcquireSRWLockExclusive(&rt_new_lock);
     for (vizc_new_hdr* h = rt_new_live; h; h = h->next) {
         rt_say("vizc: leaked ");
         rt_say(h->what);
         rt_say("\n");
     }
+    ReleaseSRWLockExclusive(&rt_new_lock);
 }
 /* Number of heap blocks (strings and lambda captures) currently allocated; 0 once all are released. */
-i32 heapAllocations(void) { return rt_live_blocks; }
+i32 heapAllocations(void) { return __atomic_load_n(&rt_live_blocks, __ATOMIC_RELAXED); }
 
 void* vizc_fn_alloc(u64 size) { return rt_alloc(size); }
 
@@ -1032,3 +1059,198 @@ void vizc_fn_assign(vizc_fn* dst, const vizc_fn* src) {
 /* file_open, dir_open and the rest depend on the operating system, so each one has its own file with the
    same functions. Only Windows so far; another system would pick its file here. */
 #include "vizrt_fs_win32.c"
+
+/* --------------------------------------------------------------- threads and sync */
+/*
+ * mutex: an SRWLOCK. semaphore: an SRWLOCK, a condition variable, the count and the maximum (0: no limit).
+ * thread: a pointer to a vizc_thread_rec, made by start and freed (after joining) when the thread variable is
+ * dropped. Each thread's thread_context is in its record; thread_context.current() finds it through a TLS slot.
+ * The main thread's context is rt_main_ctx (index 0, "main"). atomic<T> and atomic_flag are compiled inline.
+ */
+
+void vizc_mutex_lock(void** m) { AcquireSRWLockExclusive(m); }
+void vizc_mutex_unlock(void** m) { ReleaseSRWLockExclusive(m); }
+i32 vizc_mutex_trylock(void** m) { return TryAcquireSRWLockExclusive(m) != 0; }
+
+typedef struct vizc_sem {
+    void* lock;
+    void* cv;
+    i32 count;
+    i32 max;
+} vizc_sem;
+
+void vizc_sem_signal(vizc_sem* s, i32 n) {
+    if (n <= 0) return;
+    AcquireSRWLockExclusive(&s->lock);
+    i64 c = (i64)s->count + n;
+    if (s->max > 0 && c > s->max) c = s->max;
+    s->count = (i32)c;
+    ReleaseSRWLockExclusive(&s->lock);
+    if (n == 1) WakeConditionVariable(&s->cv);
+    else WakeAllConditionVariable(&s->cv);
+}
+
+/* Takes one from the count, waiting until there is one. ms < 0 waits for ever; otherwise returns 0 after ms. */
+i32 vizc_sem_wait(vizc_sem* s, i32 ms) {
+    u64 start = ms >= 0 ? GetTickCount64() : 0;
+    AcquireSRWLockExclusive(&s->lock);
+    while (s->count <= 0) {
+        u32 wait = INFINITE;
+        if (ms >= 0) {
+            u64 gone = GetTickCount64() - start;
+            if (gone >= (u64)ms) {
+                ReleaseSRWLockExclusive(&s->lock);
+                return 0;
+            }
+            wait = (u32)((u64)ms - gone);
+        }
+        SleepConditionVariableSRW(&s->cv, &s->lock, wait, 0);
+    }
+    --s->count;
+    ReleaseSRWLockExclusive(&s->lock);
+    return 1;
+}
+
+typedef struct vizc_pointer {
+    void* object;
+    const void* type;
+} vizc_pointer;
+
+/* Laid out like VIZC's thread_context: i32 index; u32 os_id; string name; pointer user; */
+typedef struct vizc_thread_ctx {
+    i32 index;
+    u32 os_id;
+    vizc_str name;
+    vizc_pointer user;
+} vizc_thread_ctx;
+
+typedef struct vizc_thread_rec {
+    HANDLE handle;
+    vizc_thread_ctx ctx;
+    void* method; /* t.start(w.run): run(self) */
+    void* self;
+    vizc_fn fn;   /* t.start(lambda): a copy of the function value */
+    i32 isFn, returnsI32, result, done;
+} vizc_thread_rec;
+
+static u32 rt_tls = INFINITE;   /* the TLS slot holding each thread's vizc_thread_ctx* */
+static i32 rt_next_index = 1;
+static i32 rt_running;          /* threads started and not yet finished */
+static vizc_thread_ctx rt_main_ctx;
+
+/* Before main: the TLS slot and the main thread's context. */
+void vizc_threads_init(void) {
+    rt_tls = TlsAlloc();
+    rt_main_ctx.os_id = GetCurrentThreadId();
+    vizc_str_set(&rt_main_ctx.name, "main", 4);
+    TlsSetValue(rt_tls, &rt_main_ctx);
+}
+
+/* The running thread's context. A thread VIZC didn't start (one a C library made) gets the main thread's. */
+vizc_thread_ctx* vizc_thread_current(void) {
+    vizc_thread_ctx* c = (vizc_thread_ctx*)TlsGetValue(rt_tls);
+    return c ? c : &rt_main_ctx;
+}
+
+static u32 __stdcall rt_thread_main(void* p) {
+    vizc_thread_rec* t = (vizc_thread_rec*)p;
+    TlsSetValue(rt_tls, &t->ctx);
+    i32 r = 0;
+    if (t->isFn) {
+        void* captures = fn_on_heap(&t->fn) ? fn_heap_block(&t->fn) : (void*)t->fn.data;
+        if (t->returnsI32) r = ((i32(*)(void*))t->fn.action)(captures);
+        else ((void (*)(void*))t->fn.action)(captures);
+    } else {
+        if (t->returnsI32) r = ((i32(*)(void*))t->method)(t->self);
+        else ((void (*)(void*))t->method)(t->self);
+    }
+    t->result = r;
+    __atomic_store_n(&t->done, 1, __ATOMIC_SEQ_CST);
+    __atomic_fetch_sub(&rt_running, 1, __ATOMIC_SEQ_CST);
+    return 0;
+}
+
+void vizc_thread_drop(vizc_thread_rec** slot);
+
+static vizc_thread_rec* rt_thread_new(vizc_thread_rec** slot, i32 returnsI32, const vizc_str* name) {
+    if (*slot) vizc_thread_drop(slot); /* starting a thread variable again waits for its last thread first */
+    vizc_thread_rec* t = (vizc_thread_rec*)rt_alloc(sizeof *t);
+    memset(t, 0, sizeof *t);
+    t->ctx.index = __atomic_fetch_add(&rt_next_index, 1, __ATOMIC_SEQ_CST);
+    t->returnsI32 = returnsI32;
+    if (name) {
+        vizc_str_copy(&t->ctx.name, name);
+    } else { /* "thread N" */
+        char buf[24] = "thread ";
+        usize n = 7, d = 0;
+        char digits[12];
+        u32 v = (u32)t->ctx.index;
+        do digits[d++] = (char)('0' + v % 10); while ((v /= 10) != 0);
+        while (d) buf[n++] = digits[--d];
+        vizc_str_set(&t->ctx.name, buf, n);
+    }
+    *slot = t;
+    return t;
+}
+
+static void rt_thread_go(vizc_thread_rec* t) {
+    __atomic_fetch_add(&rt_running, 1, __ATOMIC_SEQ_CST);
+    u32 id = 0;
+    t->handle = CreateThread(0, 0, rt_thread_main, t, 0, &id);
+    if (!t->handle) {
+        rt_write("vizc: couldn't start a thread\n", 30);
+        ExitProcess(3);
+    }
+    t->ctx.os_id = id;
+}
+
+void vizc_thread_start(vizc_thread_rec** slot, void* method, void* self, i32 returnsI32, const vizc_str* name) {
+    vizc_thread_rec* t = rt_thread_new(slot, returnsI32, name);
+    t->method = method;
+    t->self = self;
+    rt_thread_go(t);
+}
+
+void vizc_thread_start_fn(vizc_thread_rec** slot, const vizc_fn* fn, i32 returnsI32, const vizc_str* name) {
+    vizc_thread_rec* t = rt_thread_new(slot, returnsI32, name);
+    t->isFn = 1;
+    vizc_fn_copy(&t->fn, fn);
+    rt_thread_go(t);
+}
+
+/* Waits for the thread to finish (ms < 0: for ever). 1 if it has (or none was started), 0 if ms ran out. */
+i32 vizc_thread_join(vizc_thread_rec** slot, i32 ms) {
+    vizc_thread_rec* t = *slot;
+    if (!t) return 1;
+    return WaitForSingleObject(t->handle, ms < 0 ? INFINITE : (u32)ms) == 0;
+}
+
+i32 vizc_thread_result(vizc_thread_rec** slot) { return *slot ? (*slot)->result : 0; }
+
+i32 vizc_thread_running(vizc_thread_rec** slot) { return *slot && !__atomic_load_n(&(*slot)->done, __ATOMIC_SEQ_CST); }
+
+/* A thread variable going out of scope (or deleted): wait for its thread, then free the record. */
+void vizc_thread_drop(vizc_thread_rec** slot) {
+    vizc_thread_rec* t = *slot;
+    if (!t) return;
+    WaitForSingleObject(t->handle, INFINITE);
+    CloseHandle(t->handle);
+    vizc_str_release(&t->ctx.name);
+    if (t->isFn) vizc_fn_release(&t->fn);
+    rt_free(t);
+    *slot = 0;
+}
+
+/* When main returns: threads still running (in objects never deleted) finish first. */
+void vizc_threads_wait(void) {
+    while (__atomic_load_n(&rt_running, __ATOMIC_SEQ_CST) > 0) Sleep(1);
+}
+
+i32 cpu_count(void) {
+    u32 n = GetActiveProcessorCount(0xFFFF); /* every processor group */
+    return n ? (i32)n : 1;
+}
+
+void cpu_pause(void) { __builtin_ia32_pause(); }
+void thread_yield(void) { SwitchToThread(); }
+void sleep_ms(i32 ms) { Sleep(ms < 0 ? 0 : (u32)ms); }

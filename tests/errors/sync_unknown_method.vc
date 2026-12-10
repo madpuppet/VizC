@@ -1,0 +1,5 @@
+// expect: mutex has no method 'wait'; its methods are lock(), unlock()
+i32 main() { mutex m;
+m.wait();
+return 0;
+};

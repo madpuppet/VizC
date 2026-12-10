@@ -1,0 +1,4 @@
+// expect: mutex can't be copied, so it can't be passed by value; pass 
+void f(mutex m) { };
+i32 main() { return 0;
+};

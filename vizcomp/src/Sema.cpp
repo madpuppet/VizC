@@ -98,9 +98,24 @@ void Sema::run(Module& m) {
 // allowStruct also covers function types: both are passed by reference, never by value.
 // allowStructValue allows a struct or union by value (a parameter), but not other aggregates.
 bool Sema::resolveType(TypeRef& t, const char* context, bool allowVoid, bool allowStruct, bool allowStructValue) {
+    if (!t.type && t.elem && t.isAtomic) { // atomic<T>: an integer, bool or rawptr
+        if (!resolveType(*t.elem, "an atomic's type", false, false)) return false;
+        const Type* et = t.elem->type;
+        if (t.elem->isRef || !(et->isInteger() || et->isBool() || et->isRawPtr()) || et->typedefBase) {
+            diag_.error(t.elem->loc, "atomic<T> holds an integer, a bool or a rawptr, not " + t.elem->name);
+            return false;
+        }
+        t.type = Type::atomic(et);
+        t.name = t.type->name;
+    }
     if (!t.type && t.elem && t.isHashTable) { // hashtable<T> or hashtable<T&>
         if (!resolveType(*t.elem, "a hashtable item type", false, true)) return false;
         const Type* et = t.elem->type;
+        if (!t.elem->isRef && noCopy(et)) {
+            diag_.error(t.elem->loc, "a hashtable can't hold " + et->name + ", which can't be copied; hold references "
+                                     "(hashtable<" + et->name + "&>)");
+            return false;
+        }
         if (!t.elem->isRef && (et->isDynArray() || et->isHashTable() || et->isFunction())) {
             diag_.error(t.elem->loc, "hashtables of " + et->name + " aren't supported yet; items can be numbers, bools, "
                                      "enums, strings, structs or static arrays, or references (hashtable<T&>)");
@@ -134,6 +149,12 @@ bool Sema::resolveType(TypeRef& t, const char* context, bool allowVoid, bool all
             t.arrayCount = static_cast<uint64_t>(n);
         }
         const Type* et = t.elem->type;
+        if (t.arrayCount == 0 && noCopy(et)) {
+            diag_.error(t.elem->loc, "a dynamic array can't hold " + et->name + ": it moves its elements as it grows, "
+                                     "and " + et->name + " can't be moved or copied; use a static array, array<" +
+                                     et->name + ",N>");
+            return false;
+        }
         if (et->ownsHeap() && !et->isString()) {
             diag_.error(t.elem->loc, "arrays of " + et->name + " aren't supported yet; elements must be numbers, bools, "
                                      "strings, structs or static arrays");
@@ -157,12 +178,19 @@ bool Sema::resolveType(TypeRef& t, const char* context, bool allowVoid, bool all
             t.type = t.name == "file" ? Type::file() : Type::dir();
         } else if (t.name == "rawptr") {
             t.type = Type::rawptr();
+        } else if (t.name == "mutex" || t.name == "semaphore" || t.name == "thread" || t.name == "atomic_flag") {
+            t.type = t.name == "mutex"       ? Type::mutex()
+                     : t.name == "semaphore" ? Type::semaphore()
+                     : t.name == "thread"    ? Type::thread()
+                                             : Type::atomicFlag();
         } else {
             diag_.error(t.loc, "unknown type '" + t.name + "'");
             return false;
         }
     }
     if (t.type->isString()) module_->usesStrings = true;
+    if (t.type->isSync()) module_->usesSync = true;
+    if (t.type->kind == TypeKind::Thread) module_->usesStrings = true; // start takes a name
     if (t.type->isPointer()) { // a pointer holds a reflect_type
         module_->usesReflection = module_->usesStrings = module_->usesArrays = true;
         seeType(t.type);
@@ -703,6 +731,7 @@ void Sema::collect(Module& m) {
         return true;
     };
 
+    if (m.usesThreads) addThreadTypes(m);
     makeReflectionTypes(m);
     for (auto& s : m.structs) {
         if (!structs_.emplace(s->name, s.get()).second) {
@@ -906,6 +935,11 @@ void Sema::collect(Module& m) {
     const RuntimeFn runtimeFns[] = {
         {"exitProcess", Type::voidTy(), {{Type::i32(), "code"}}},
         {"heapAllocations", Type::i32(), {}},
+        // Threads: the number of logical processors, a spin-wait hint, giving up the time slice, and sleeping.
+        {"cpu_count", Type::i32(), {}},
+        {"cpu_pause", Type::voidTy(), {}},
+        {"thread_yield", Type::voidTy(), {}},
+        {"sleep_ms", Type::voidTy(), {{Type::i32(), "ms"}}},
         // print(s) with one string becomes a call to this. Its name starts with '.', so VIZC code can't name it.
         {".print_str", Type::voidTy(), {{Type::string(), "msg", true}}},
         // The filesystem (runtime/vizrt_fs_<os>.c). Paths are string& so literals and temporaries work too.
@@ -949,10 +983,25 @@ void Sema::collect(Module& m) {
         m.funcs.push_back(std::move(fn));
     }
 
+    if (threadContext_) { // thread_context.current(): a reference to the running thread's context
+        auto fn = std::make_unique<FuncDecl>();
+        fn->name = "thread_context.current";
+        fn->irName = "@vizc_thread_current";
+        fn->ret = typeRefOf(&threadContext_->type, {}, true);
+        fn->isExtern = true;
+        fn->isRuntime = true;
+        funcs_[fn->name] = fn.get();
+        m.funcs.push_back(std::move(fn));
+        module_->usesSync = true;
+    }
+
     for (auto& g : m.globals) {
         resolveType(g->type, "a variable type", false, true);
         if (g->type.type && g->type.type->isFunction())
             diag_.error(g->loc, "global variables can't hold function values yet; use a local variable");
+        if (g->type.type && !g->type.isRef && g->type.type->kind == TypeKind::Thread)
+            diag_.error(g->loc, "a thread can't be a global: a local thread is joined when it goes out of scope; use a "
+                                "local, or new thread");
         if (g->type.type && g->type.type->isString())
             diag_.error(g->loc, "global variables can't hold strings yet; use a local variable");
         if (g->type.type && g->type.type->isDynArray())
@@ -976,10 +1025,16 @@ void Sema::collect(Module& m) {
 void Sema::declareFunction(FuncDecl& fn) {
     // A struct or union can be returned by value; T& returns a reference to an object of any type.
     resolveType(fn.ret, "a return type", true, fn.ret.isRef, true);
+    if (fn.ret.type && !fn.ret.isRef && noCopy(fn.ret.type))
+        diag_.error(fn.ret.loc, fn.ret.type->name + " can't be copied, so it can't be returned by value; return a "
+                                "reference (" + fn.ret.type->name + " &" + fn.name + "(...))");
     for (size_t i = 0; i < fn.params.size(); ++i) {
         auto& p = fn.params[i];
         // Structs and unions can be passed by value ("Point p", a copy) or by reference ("Counter &c").
         resolveType(p.type, "a parameter type", false, p.type.isRef, true);
+        if (p.type.type && !p.type.isRef && noCopy(p.type.type))
+            diag_.error(p.loc, p.type.type->name + " can't be copied, so it can't be passed by value; pass it by reference "
+                               "(" + p.type.type->name + " &" + p.name + ")");
         for (size_t j = 0; j < i; ++j)
             if (fn.params[j].name == p.name) diag_.error(p.loc, "duplicate parameter '" + p.name + "'");
     }
@@ -1251,6 +1306,17 @@ void Sema::checkStmt(Stmt& s) {
         coerce(a.value, a.target->type, a.compound.empty() ? std::string("assignment") : "'" + a.compound + "'");
         break;
     }
+    case StmtKind::Lock: { // lock (m) { ... };
+        auto& l = static_cast<LockStmt&>(s);
+        checkExpr(l.mutex);
+        if (l.mutex->type && l.mutex->type->kind != TypeKind::Mutex)
+            diag_.error(l.mutex->loc, "lock (...) takes a mutex, not " + l.mutex->type->name);
+        else if (l.mutex->type && !isLValue(*l.mutex))
+            diag_.error(l.mutex->loc, "lock (...) needs a mutex variable, field, element or reference");
+        module_->usesSync = true;
+        checkBlock(*l.body, true);
+        break;
+    }
     case StmtKind::Delete: { // delete r; delete node.next; delete p;
         auto& d = static_cast<DeleteStmt&>(s);
         checkExpr(d.target);
@@ -1346,6 +1412,9 @@ void Sema::checkStmt(Stmt& s) {
             diag_.error(it.array->loc, "iterate needs an array variable, field or element; store this array in a variable first");
         else if (at) {
             elem = at->elem;
+            if (noCopy(elem) && !it.itemIsRef && !it.callback)
+                diag_.error(it.itemLoc, elem->name + " can't be copied; iterate by reference: iterate<" + it.indexName +
+                                            ", " + it.itemName + "&>");
             if (elem->isStruct() && elem->structDecl->builtin && !it.itemIsRef && !it.callback)
                 diag_.error(it.itemLoc, elem->name + " is read-only reflection data; iterate by reference: iterate<" +
                                             it.indexName + ", " + it.itemName + "&>");
@@ -1497,6 +1566,172 @@ void Sema::checkStmt(Stmt& s) {
     }
 }
 
+// ---------------------------------------------------------------- threads
+
+// thread_context (a struct the runtime fills in for each thread) and thread_function (the type of a lambda a thread
+// runs), for programs that mention threads. A program's own declarations of these names win.
+void Sema::addThreadTypes(Module& m) {
+    bool haveCtx = false, haveFn = false;
+    for (auto& s : m.structs) haveCtx |= s->name == "thread_context";
+    for (auto& f : m.funcTypes) haveFn |= f->name == "thread_function";
+    if (!haveCtx) { // laid out like the runtime's vizc_thread_ctx
+        auto s = std::make_unique<StructDecl>();
+        s->name = "thread_context";
+        auto field = [&](const char* name, const Type* t) {
+            FieldDecl f;
+            f.type = typeRefOf(t);
+            f.name = name;
+            s->fields.push_back(std::move(f));
+        };
+        field("index", Type::i32());
+        field("os_id", Type::u32());
+        field("name", Type::string());
+        field("user", Type::pointer());
+        threadContext_ = s.get();
+        m.structs.push_back(std::move(s));
+    }
+    if (!haveFn) {
+        auto f = std::make_unique<FuncTypeDecl>();
+        f->name = "thread_function";
+        f->sig.name = "thread_function";
+        f->sig.ret = typeRefOf(Type::voidTy());
+        m.funcTypes.push_back(std::move(f));
+    }
+}
+
+// The methods of atomic<T>, atomic_flag, mutex, semaphore and thread.
+void Sema::checkSyncMethod(ExprPtr& e) {
+    auto& c = static_cast<MethodCallExpr&>(*e);
+    using SM = MethodCallExpr::SyncMethod;
+    const Type* t = c.object->type;
+    module_->usesSync = true;
+    bool isStart = t->kind == TypeKind::Thread && c.method == "start";
+    for (size_t i = 0; i < c.args.size(); ++i)
+        if (!(isStart && i == 0) && c.args[i]->kind != ExprKind::InitList) checkExpr(c.args[i]);
+    struct M {
+        const char* name;
+        SM m;
+        size_t minArgs, maxArgs;
+    };
+    static const M atomicMs[] = {{"load", SM::Load, 0, 0},     {"store", SM::Store, 1, 1},
+                                 {"exchange", SM::Exchange, 1, 1}, {"compare_exchange", SM::CompareExchange, 2, 2},
+                                 {"add", SM::Add, 1, 1},        {"sub", SM::Sub, 1, 1},
+                                 {"and", SM::And, 1, 1},        {"or", SM::Or, 1, 1},
+                                 {"xor", SM::Xor, 1, 1}};
+    static const M flagMs[] = {{"test_and_set", SM::TestAndSet, 0, 0}, {"clear", SM::Clear, 0, 0}, {"test", SM::Test, 0, 0}};
+    static const M mutexMs[] = {{"lock", SM::Lock, 0, 0}, {"unlock", SM::Unlock, 0, 0}, {"try_lock", SM::TryLock, 0, 0}};
+    static const M semMs[] = {{"signal", SM::Signal, 0, 1}, {"wait", SM::Wait, 0, 1}};
+    static const M threadMs[] = {{"start", SM::Start, 1, 2}, {"join", SM::Join, 0, 1}, {"running", SM::Running, 0, 0}};
+    const M* first = nullptr;
+    size_t n = 0;
+    std::string names;
+    switch (t->kind) {
+    case TypeKind::Atomic: first = atomicMs, n = std::size(atomicMs); break;
+    case TypeKind::AtomicFlag: first = flagMs, n = std::size(flagMs); break;
+    case TypeKind::Mutex: first = mutexMs, n = std::size(mutexMs); break;
+    case TypeKind::Semaphore: first = semMs, n = std::size(semMs); break;
+    default: first = threadMs, n = std::size(threadMs); break;
+    }
+    const M* found = nullptr;
+    for (size_t i = 0; i < n; ++i) {
+        names += (i ? ", " : "") + std::string(first[i].name) + "()";
+        if (c.method == first[i].name) found = &first[i];
+    }
+    if (!found) {
+        diag_.error(c.loc, t->name + " has no method '" + c.method + "'; its methods are " + names);
+        return;
+    }
+    if (c.args.size() < found->minArgs || c.args.size() > found->maxArgs) {
+        diag_.error(c.loc, "'." + c.method + "()' expects " +
+                               (found->minArgs == found->maxArgs ? std::to_string(found->minArgs)
+                                                                 : std::to_string(found->minArgs) + " or " + std::to_string(found->maxArgs)) +
+                               " argument(s), got " + std::to_string(c.args.size()));
+        return;
+    }
+    if (!isLValue(*c.object) || c.object->cat == ValueCat::ReadOnly) {
+        diag_.error(c.loc, "'." + c.method + "()' needs a " + t->name + " variable, field, element or reference");
+        return;
+    }
+    c.syncMethod = found->m;
+    std::string what = "the argument of '." + c.method + "()'";
+    switch (found->m) {
+    case SM::Load: c.type = t->elem; break;
+    case SM::Store:
+    case SM::Exchange:
+        if (coerce(c.args[0], t->elem, what)) c.type = found->m == SM::Store ? Type::voidTy() : t->elem;
+        break;
+    case SM::CompareExchange: // a.compare_exchange(expected, desired): true if it held expected and now holds desired
+        if (coerce(c.args[0], t->elem, "the expected value") && coerce(c.args[1], t->elem, "the desired value"))
+            c.type = Type::boolean();
+        break;
+    case SM::Add:
+    case SM::Sub:
+    case SM::And:
+    case SM::Or:
+    case SM::Xor:
+        if (!t->elem->isInteger()) {
+            diag_.error(c.loc, "'." + c.method + "()' works on atomic integers, not " + t->name);
+            break;
+        }
+        if (coerce(c.args[0], t->elem, what)) c.type = t->elem; // the value it held before
+        break;
+    case SM::TestAndSet:
+    case SM::Test:
+    case SM::TryLock:
+    case SM::Running: c.type = Type::boolean(); break;
+    case SM::Clear:
+    case SM::Lock:
+    case SM::Unlock: c.type = Type::voidTy(); break;
+    case SM::Signal:
+        if (c.args.empty() || coerce(c.args[0], Type::i32(), "the count to add")) c.type = Type::voidTy();
+        break;
+    case SM::Wait: // wait() waits as long as it takes; wait(ms) gives up after ms milliseconds and returns false
+    case SM::Join: // join() returns the thread's result (an i32 method or lambda's; 0 otherwise); join(ms) like wait
+        if (c.args.empty()) c.type = found->m == SM::Join ? Type::i32() : Type::voidTy();
+        else if (coerce(c.args[0], Type::i32(), "the time to wait (ms)")) c.type = Type::boolean();
+        break;
+    case SM::Start: {
+        // t.start(w.run [, name]), t.start(lambda [, name]) or t.start(fnValue [, name]): w.run() takes nothing and
+        // returns void or i32; a function value is a thread_function or any type like it.
+        auto runnable = [](const TypeRef& ret, size_t params) {
+            return params == 0 && !ret.isRef && ret.type && (ret.type->isVoid() || ret.type == Type::i32());
+        };
+        bool ok = true;
+        if (c.startMethod) {
+            auto& m = static_cast<MemberExpr&>(*c.args[0]);
+            if (!runnable(c.startMethod->ret, c.startMethod->params.size())) {
+                diag_.error(m.loc, "a thread runs a method that takes nothing and returns void or i32, and '" + m.member +
+                                       "' doesn't");
+                ok = false;
+            } else if (!isLValue(*m.object) || m.object->cat == ValueCat::ReadOnly) {
+                diag_.error(m.loc, "t.start(x." + m.member + ") needs x to be a variable, field, element or reference");
+                ok = false;
+            }
+            m.type = Type::voidTy(); // not a value: IrGen reads the object and the method
+        } else if (c.args[0]->kind == ExprKind::Lambda) {
+            auto ft = funcTypes_.find("thread_function");
+            ok = ft != funcTypes_.end() && storeLambda(c.args[0], &ft->second->type, "a thread's lambda");
+        } else {
+            checkExpr(c.args[0]);
+            const Type* ft = c.args[0]->type;
+            if (ft && (!ft->isFunction() || !runnable(ft->funcDecl->sig.ret, ft->funcDecl->sig.params.size()))) {
+                diag_.error(c.args[0]->loc, "a thread runs a method (t.start(w.run)), a lambda or a function value that "
+                                            "takes nothing and returns void or i32, not " + ft->name);
+                ok = false;
+            } else if (ft && !isLValue(*c.args[0])) {
+                diag_.error(c.args[0]->loc, "t.start needs a function value stored in a variable or field");
+                ok = false;
+            }
+            ok = ok && ft;
+        }
+        if (c.args.size() == 2) ok = coerce(c.args[1], Type::string(), "a thread's name") && ok;
+        if (ok) c.type = Type::voidTy();
+        break;
+    }
+    default: break;
+    }
+}
+
 // ---------------------------------------------------------------- expressions
 
 // A call of a function, method or function value that returns a reference (T& f()).
@@ -1630,7 +1865,16 @@ bool Sema::coerce(ExprPtr& e, const Type* to, const std::string& context) {
                             "To empty a reference bind it with r := nullptr;, and test one with r.valid");
         return false;
     }
-    if (e->type == to) return true;
+    if (e->type == to) {
+        if (noCopy(to)) {
+            diag_.error(e->loc, to->name + " can't be copied (in " + context + "): " +
+                                    (to->isSync() ? std::string("it's shared between threads by its address")
+                                                  : "it holds an atomic, mutex, semaphore or thread") +
+                                    ". Use it in place, or refer to it with a reference (" + to->name + " &r := x;)");
+            return false;
+        }
+        return true;
+    }
 
     if (e->type->isVoid()) {
         diag_.error(e->loc, "a void call has no value to use in " + context);
@@ -2272,7 +2516,42 @@ void Sema::checkExprKind(ExprPtr& e) {
 
     case ExprKind::MethodCall: {
         auto& c = static_cast<MethodCallExpr&>(*e);
-        checkExpr(c.object);
+        if (c.object->kind == ExprKind::VarRef && static_cast<VarRefExpr&>(*c.object).name == "thread_context" &&
+            !lookupVar("thread_context") && funcs_.count("thread_context.current")) {
+            // thread_context.current(): the running thread's context (index 0, "main", for the main thread)
+            if (c.method != "current" || !c.args.empty()) {
+                diag_.error(c.loc, "thread_context has one function, thread_context.current()");
+                break;
+            }
+            auto call = std::make_unique<CallExpr>(c.loc, "thread_context.current");
+            e = std::move(call);
+            checkExpr(e);
+            break;
+        }
+        if (c.method == "start" && c.args.size() >= 1 && c.args[0]->kind == ExprKind::Member) {
+            // t.start(w.run): w.run names a method; check only w here, checkSyncMethod checks the rest
+            auto& m = static_cast<MemberExpr&>(*c.args[0]);
+            checkExpr(c.object);
+            if (c.object->type && c.object->type->kind == TypeKind::Thread) {
+                checkExpr(m.object);
+                const Type* st = m.object->type;
+                if (st && st->isStruct() && st->structDecl->findField(m.member) < 0) {
+                    c.startMethod = st->structDecl->findMethod(m.member);
+                    if (c.startMethod) {
+                        checkSyncMethod(e);
+                        break;
+                    }
+                }
+                diag_.error(m.loc, "t.start(x.name) needs a method of x's struct, as in t.start(worker.run)");
+                break;
+            }
+        } else {
+            checkExpr(c.object);
+        }
+        if (c.object->type && c.object->type->isSync()) {
+            checkSyncMethod(e);
+            break;
+        }
         if (!c.object->type) {
             for (auto& a : c.args) checkExpr(a);
             break;
@@ -2579,6 +2858,16 @@ bool Sema::capturable(const std::string& name) const {
 bool Sema::checkInitList(ExprPtr& e, const Type* to, const std::string& target) {
     auto& l = static_cast<InitListExpr&>(*e);
     if (!to) return false;
+    if (to->kind == TypeKind::Semaphore) { // { count, max }: the starting count, and the most it can hold (0: no limit)
+        l.type = to;
+        bool ok = l.items.size() <= 2;
+        if (!ok) diag_.error(l.loc, "a semaphore's { ... } list is { count, max }");
+        for (size_t i = 0; i < l.items.size() && ok; ++i) {
+            checkExpr(l.items[i]);
+            ok = coerce(l.items[i], Type::i32(), i == 0 ? "a semaphore's count" : "a semaphore's max") && ok;
+        }
+        return ok;
+    }
     if (to->isStruct()) { // { a, b }: the fields in order; any left out keep their default values
         StructDecl* sd = to->structDecl;
         if (sd->builtin) {
@@ -2675,6 +2964,12 @@ void Sema::checkLambda(LambdaExpr& l, const Type* fnType) {
             diag_.error(c.loc, "function values can't be captured yet ('" + c.name + "' is a " + v->type->name + ")");
             continue;
         }
+        if (noCopy(v->type)) {
+            diag_.error(c.loc, "'" + c.name + "' can't be captured: " + v->type->name +
+                                   " can't be copied. Capture a pointer to it (pointer p := " + c.name + ";) and bind a "
+                                   "reference to that inside the lambda");
+            continue;
+        }
         if (needsDrop(v->type)) {
             diag_.error(c.loc, v->type->name + " values can't be captured yet ('" + c.name + "' is a " + v->type->name +
                                    (v->type->ownsHeap() ? "" : ", which holds strings") + ")");
@@ -2706,6 +3001,9 @@ void Sema::checkLambda(LambdaExpr& l, const Type* fnType) {
     for (size_t i = 0; i < fn.params.size(); ++i) {
         auto& p = fn.params[i];
         resolveType(p.type, "a parameter type", false, p.type.isRef, true);
+        if (p.type.type && !p.type.isRef && noCopy(p.type.type))
+            diag_.error(p.loc, p.type.type->name + " can't be copied, so it can't be passed by value; pass it by reference "
+                               "(" + p.type.type->name + " &" + p.name + ")");
         for (size_t j = 0; j < i; ++j)
             if (fn.params[j].name == p.name) diag_.error(p.loc, "duplicate parameter '" + p.name + "'");
         if (i < sig.params.size() && p.type.type && sig.params[i].type.type &&

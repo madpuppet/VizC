@@ -1,0 +1,10 @@
+total 40000400000 done 8
+spinlock 100000 atomic 100000
+flags 5
+exchange 10 now 20
+cas 5->6 false cas 20->21 true now 21
+sub 21 now 20
+ready true was true
+rawptr same true
+cpus > 0: true
+leaked blocks: 0

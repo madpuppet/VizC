@@ -1,0 +1,160 @@
+// flags: --debug
+// Threads with mutexes, lock blocks, semaphores, results and thread_context.
+struct Account
+{
+    mutex m;
+    i64 balance;
+    i32 updates;
+};
+
+struct Depositor
+{
+    Account &acct;
+    i32 amount;
+
+    void run()
+    {
+        countup<i> 1..20000 {
+            lock (acct.m) {
+                acct.balance += cast<i64>(amount);
+                acct.updates += 1;
+            };
+        };
+    };
+};
+
+// A queue of numbers: producers signal items, consumers wait for them.
+struct Queue
+{
+    mutex m;
+    semaphore items;  // filled slots
+    semaphore spaces; // empty slots: 64 to start
+    array<i32, 64> slots;
+    i32 head;
+    i32 tail;
+
+    void push(i32 v)
+    {
+        spaces.wait();
+        lock (m) {
+            slots[tail % 64] = v;
+            tail += 1;
+        };
+        items.signal();
+    };
+
+    i32 pop()
+    {
+        items.wait();
+        i32 v = 0;
+        lock (m) {
+            v = slots[head % 64];
+            head += 1;
+        };
+        spaces.signal();
+        return v;
+    };
+};
+
+struct Producer
+{
+    Queue &q;
+    i32 first;
+    void run() { countup<i> 0..999 { q.push(first + i); }; };
+};
+
+struct Consumer
+{
+    Queue &q;
+    i64 sum;
+    i32 run()
+    {
+        countup<i> 1..1000 { sum += cast<i64>(q.pop()); };
+        return 1000;
+    };
+};
+
+struct Named
+{
+    string seen;
+    i32 run()
+    {
+        thread_context &ctx := thread_context.current();
+        seen = string.format("{} index>0 {}", ctx.name, ctx.index > 0);
+        return ctx.index * 0 + 7;
+    };
+};
+
+// lock unlocks on an early return too.
+i32 firstOver(mutex &m, array<i32, 5> &values, i32 limit)
+{
+    lock (m) {
+        iterate<i, v> values { if (v > limit) { return v; }; };
+    };
+    return -1;
+};
+
+void run()
+{
+    Account acct;
+    array<Depositor, 4> deps;
+    array<thread, 4> ts;
+    countup<i> 0..3 {
+        deps[i].acct := acct;
+        deps[i].amount = i + 1;
+        ts[i].start(deps[i].run);
+    };
+    countup<i> 0..3 { ts[i].join(); };
+    print("balance {} updates {}\n", acct.balance, acct.updates);
+
+    Queue q;
+    q.spaces.signal(64);
+    Producer p1 = { q, 0 };
+    Producer p2 = { q, 1000 };
+    Consumer c1 = { q };
+    Consumer c2 = { q };
+    thread tp1;
+    thread tp2;
+    thread tc1;
+    thread tc2;
+    tc1.start(c1.run);
+    tc2.start(c2.run);
+    tp1.start(p1.run);
+    tp2.start(p2.run);
+    i32 got = tc1.join() + tc2.join();
+    print("consumed {} sum {}\n", got, c1.sum + c2.sum);
+
+    semaphore none = { 0, 3 };
+    print("wait(10) on an empty semaphore: {}\n", none.wait(10));
+    none.signal(5);
+    i32 taken = 0;
+    while (none.wait(0)) { taken += 1; };
+    print("signal(5) with max 3 gave {}\n", taken);
+
+    mutex m;
+    array<i32, 5> values = { 1, 5, 9, 3, 12 };
+    print("first over 4: {}\n", firstOver(m, values, 4));
+    print("try_lock after: {}\n", m.try_lock());
+    print("try_lock while locked: {}\n", m.try_lock());
+    m.unlock();
+
+    Named n;
+    thread tn;
+    tn.start(n.run, "worker");
+    print("join result {} seen '{}'\n", tn.join(), n.seen);
+    print("running after join: {}\n", tn.running());
+    thread_context &me := thread_context.current();
+    print("main is '{}' index {}\n", me.name, me.index);
+
+    thread timed;
+    timed.start([] () { sleep_ms(200); });
+    print("join(1) {} then join() {}\n", timed.join(1), timed.join());
+};
+
+i32 main()
+{
+    i32 base = heapAllocations();
+    run();
+    print("leaked blocks: {}\n", heapAllocations() - base);
+    return 0;
+};

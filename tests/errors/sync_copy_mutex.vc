@@ -1,0 +1,5 @@
+// expect: mutex can't be copied (in initialiser of 'b'): it's shared b
+i32 main() { mutex a;
+mutex b = a;
+return 0;
+};

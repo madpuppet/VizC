@@ -1,0 +1,4 @@
+// expect: a dynamic array can't hold mutex: it moves its elements as i
+i32 main() { array<mutex> ms;
+return 0;
+};

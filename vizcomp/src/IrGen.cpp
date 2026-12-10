@@ -27,7 +27,8 @@ static std::string constText(const ConstValue& cv, const Type* t);
 
 static std::string defaultValue(const Type* t) {
     if (t->isFunction()) return kEmptyFn;
-    if (t->isString() || t->isDynArray() || t->isHashTable() || t->isPointer() || t->isHandle() || t->isRawPtr())
+    if (t->isString() || t->isDynArray() || t->isHashTable() || t->isPointer() || t->isHandle() || t->isRawPtr() ||
+        t->isSync())
         return "zeroinitializer"; // empty: size 0, no buffer (a pointer: points at nothing; a file: not open)
     if (t->isArray()) { // every element starts at its default; all-zero elements need no list
         std::string d = defaultValue(t->elem);
@@ -102,6 +103,15 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
     out_ << "declare void @vizc_loop_step_fail(i64, i32) noreturn\n";
     if (debug_) out_ << "declare void @vizc_ref_fail(ptr) noreturn\n";
     usesNew_ = m.usesNew;
+    usesSync_ = m.usesSync;
+    if (usesSync_)
+        out_ << "%vizc.sem = type { ptr, ptr, i32, i32 } ; lock, condition variable, count, max\n"
+                "declare void @vizc_mutex_lock(ptr)\ndeclare void @vizc_mutex_unlock(ptr)\ndeclare i32 @vizc_mutex_trylock(ptr)\n"
+                "declare void @vizc_sem_signal(ptr, i32)\ndeclare i32 @vizc_sem_wait(ptr, i32)\n"
+                "declare void @vizc_thread_start(ptr, ptr, ptr, i32, ptr)\ndeclare void @vizc_thread_start_fn(ptr, ptr, i32, ptr)\n"
+                "declare i32 @vizc_thread_join(ptr, i32)\ndeclare i32 @vizc_thread_result(ptr)\n"
+                "declare i32 @vizc_thread_running(ptr)\ndeclare void @vizc_thread_drop(ptr)\ndeclare void @vizc_threads_wait()\n"
+                "declare void @vizc_threads_init()\n";
     if (usesNew_ && debug_)
         out_ << "declare ptr @vizc_new_dbg(i64, ptr)\ndeclare void @vizc_delete_check(ptr, ptr)\n"
                 "declare void @vizc_delete_dbg(ptr)\ndeclare void @vizc_new_report()\n";
@@ -241,7 +251,10 @@ void IrGen::emitEntryPoint() {
     out_ << "declare dllimport void @ExitProcess(i32) noreturn nounwind\n\n";
     out_ << "define dso_local void @mainCRTStartup() noreturn nounwind {\n"
             "entry:\n"
-            "  %code = call i32 @main()\n";
+            "";
+    if (usesSync_) out_ << "  call void @vizc_threads_init()\n"; // the TLS slot and the main thread's context
+    out_ << "  %code = call i32 @main()\n";
+    if (usesSync_) out_ << "  call void @vizc_threads_wait()\n"; // threads still running finish first
     if (usesNew_ && debug_) out_ << "  call void @vizc_new_report()\n"; // lists new objects never deleted
     out_ << "  call void @ExitProcess(i32 %code)\n"
             "  unreachable\n"
@@ -600,6 +613,18 @@ void IrGen::emitStmt(const Stmt& s) {
         break;
     }
     case StmtKind::Delete: emitDelete(static_cast<const DeleteStmt&>(s)); break;
+    case StmtKind::Lock: { // lock (m) { ... }: a scope whose only owned value unlocks m when it ends, however it ends
+        auto& l = static_cast<const LockStmt&>(s);
+        std::string m = emitAddr(*l.mutex), slot = tempSlot(Type::lockGuard());
+        body_ << "  call void @vizc_mutex_lock(ptr " << m << ")\n";
+        body_ << "  store ptr " << m << ", ptr " << slot << ", align 8\n";
+        owned_.emplace_back();
+        owned_.back().push_back({slot, Type::lockGuard()});
+        emitStmt(*l.body);
+        if (!terminated_) releaseScopes(owned_.size() - 1);
+        owned_.pop_back();
+        break;
+    }
     case StmtKind::Return: {
         auto& r = static_cast<const ReturnStmt&>(s);
         if (r.value && curRet_->isRef) { // return x; from a T& function: x's address (null for an empty one)
@@ -965,6 +990,129 @@ void IrGen::emitDelete(const DeleteStmt& d) {
     body_ << "  call void " << (debug_ ? "@vizc_delete_dbg" : "@vizc_delete") << "(ptr " << obj << ")\n";
     if (isPointer) body_ << "  store %vizc.ptr zeroinitializer, ptr " << slot << ", align 8\n";
     else body_ << "  store ptr null, ptr " << slot << ", align 8\n";
+}
+
+// The methods of atomic<T>, atomic_flag, mutex, semaphore and thread. Atomics are LLVM atomic instructions,
+// all sequentially consistent; the rest call the runtime.
+std::string IrGen::emitSyncMethod(const MethodCallExpr& c) {
+    using SM = MethodCallExpr::SyncMethod;
+    const Type* t = c.object->type;
+    std::string obj = emitAddr(*c.object), r = tmp();
+    std::string ty = t->llvmName, al = ", align " + std::to_string(std::max(1u, t->bits / 8));
+    bool isBool = t->isAtomic() && t->elem->isBool();
+    auto arg = [&](size_t i) { // an atomic's operand, a bool widened to its byte
+        std::string v = emitExpr(*c.args[i]);
+        if (!isBool) return v;
+        std::string w = tmp();
+        body_ << "  " << w << " = zext i1 " << v << " to i8\n";
+        return w;
+    };
+    auto result = [&](const std::string& v) { // a bool's byte back to a bool
+        if (!isBool) return v;
+        std::string b = tmp();
+        body_ << "  " << b << " = icmp ne i8 " << v << ", 0\n";
+        return b;
+    };
+    auto rmw = [&](const char* op, const std::string& v) {
+        std::string o = tmp();
+        body_ << "  " << o << " = atomicrmw " << op << " ptr " << obj << ", " << ty << " " << v << " seq_cst" << al << "\n";
+        return o;
+    };
+    auto toBool = [&](const std::string& i32v) {
+        std::string b = tmp();
+        body_ << "  " << b << " = icmp ne i32 " << i32v << ", 0\n";
+        return b;
+    };
+    switch (c.syncMethod) {
+    case SM::Load:
+    case SM::Test:
+        body_ << "  " << r << " = load atomic " << ty << ", ptr " << obj << " seq_cst" << al << "\n";
+        if (c.syncMethod == SM::Test) {
+            std::string b = tmp();
+            body_ << "  " << b << " = icmp ne i8 " << r << ", 0\n";
+            return b;
+        }
+        return result(r);
+    case SM::Store: {
+        std::string v = arg(0);
+        body_ << "  store atomic " << ty << " " << v << ", ptr " << obj << " seq_cst" << al << "\n";
+        return "";
+    }
+    case SM::Clear: body_ << "  store atomic i8 0, ptr " << obj << " seq_cst, align 1\n"; return "";
+    case SM::Exchange: return result(rmw("xchg", arg(0)));
+    case SM::Add: return rmw("add", arg(0));
+    case SM::Sub: return rmw("sub", arg(0));
+    case SM::And: return rmw("and", arg(0));
+    case SM::Or: return rmw("or", arg(0));
+    case SM::Xor: return rmw("xor", arg(0));
+    case SM::TestAndSet: {
+        std::string o = rmw("xchg", "1"), b = tmp();
+        body_ << "  " << b << " = icmp ne i8 " << o << ", 0\n";
+        return b;
+    }
+    case SM::CompareExchange: {
+        std::string expected = arg(0), desired = arg(1), ok = tmp();
+        body_ << "  " << r << " = cmpxchg ptr " << obj << ", " << ty << " " << expected << ", " << ty << " " << desired
+              << " seq_cst seq_cst" << al << "\n";
+        body_ << "  " << ok << " = extractvalue { " << ty << ", i1 } " << r << ", 1\n";
+        return ok;
+    }
+    case SM::Lock: body_ << "  call void @vizc_mutex_lock(ptr " << obj << ")\n"; return "";
+    case SM::Unlock: body_ << "  call void @vizc_mutex_unlock(ptr " << obj << ")\n"; return "";
+    case SM::TryLock: body_ << "  " << r << " = call i32 @vizc_mutex_trylock(ptr " << obj << ")\n"; return toBool(r);
+    case SM::Signal:
+    {
+        std::string n = c.args.empty() ? "1" : emitExpr(*c.args[0]);
+        body_ << "  call void @vizc_sem_signal(ptr " << obj << ", i32 " << n << ")\n";
+    }
+        return "";
+    case SM::Wait:
+    {
+        std::string ms = c.args.empty() ? "-1" : emitExpr(*c.args[0]);
+        body_ << "  " << r << " = call i32 @vizc_sem_wait(ptr " << obj << ", i32 " << ms << ")\n";
+    }
+        return c.args.empty() ? "" : toBool(r);
+    case SM::Join: {
+        if (c.args.empty()) {
+            body_ << "  " << r << " = call i32 @vizc_thread_join(ptr " << obj << ", i32 -1)\n";
+            std::string v = tmp();
+            body_ << "  " << v << " = call i32 @vizc_thread_result(ptr " << obj << ")\n";
+            return v;
+        }
+        std::string ms = emitExpr(*c.args[0]);
+        body_ << "  " << r << " = call i32 @vizc_thread_join(ptr " << obj << ", i32 " << ms << ")\n";
+        return toBool(r);
+    }
+    case SM::Running: body_ << "  " << r << " = call i32 @vizc_thread_running(ptr " << obj << ")\n"; return toBool(r);
+    case SM::Start: {
+        std::string name = "null";
+        if (c.args.size() == 2) {
+            name = tempSlot(Type::string());
+            emitValueInto(*c.args[1], name);
+        }
+        if (c.startMethod) { // t.start(w.run): run(&w) on the new thread
+            auto& m = static_cast<const MemberExpr&>(*c.args[0]);
+            std::string self = emitAddr(*m.object);
+            body_ << "  call void @vizc_thread_start(ptr " << obj << ", ptr " << c.startMethod->irName << ", ptr " << self
+                  << ", i32 " << (c.startMethod->ret.type->isVoid() ? 0 : 1) << ", ptr " << name << ")\n";
+        } else { // a lambda or function value: the runtime keeps its own copy
+            const Type* ft = c.args[0]->type;
+            std::string fn;
+            if (c.args[0]->kind == ExprKind::Lambda) {
+                fn = tempSlot(ft);
+                emitValueInto(*c.args[0], fn);
+            } else {
+                fn = emitAddr(*c.args[0]);
+            }
+            body_ << "  call void @vizc_thread_start_fn(ptr " << obj << ", ptr " << fn << ", i32 "
+                  << (ft->funcDecl->sig.ret.type->isVoid() ? 0 : 1) << ", ptr " << name << ")\n";
+            if (c.args[0]->kind == ExprKind::Lambda) body_ << "  call void @vizc_fn_release(ptr " << fn << ")\n";
+        }
+        if (name != "null") body_ << "  call void @vizc_str_release(ptr " << name << ")\n";
+        return "";
+    }
+    default: return "";
+    }
 }
 
 // T& f(): the call, giving the address the function returned (null for an empty reference).
@@ -1340,6 +1488,7 @@ std::string IrGen::emitExpr(const Expr& e) {
     }
     case ExprKind::MethodCall: {
         auto& c = static_cast<const MethodCallExpr&>(e);
+        if (c.syncMethod != MethodCallExpr::SyncMethod::None) return emitSyncMethod(c);
         if (c.object->type->isFunction()) return emitFnCall(c);
         if (c.arrayMethod != MethodCallExpr::ArrayMethod::None) {
             emitArrayMethod(c);
@@ -1584,6 +1733,12 @@ void IrGen::emitDynArrayInto(const InitListExpr& l, const std::string& dst) {
 
 // The constant for a global array's { ... } initialiser.
 std::string IrGen::constInit(const Expr& e, const Type* t) {
+    if (e.kind == ExprKind::InitList && t->kind == TypeKind::Semaphore) { // a global semaphore = { count, max }
+        auto& l = static_cast<const InitListExpr&>(e);
+        std::string s = "{ ptr null, ptr null";
+        for (size_t i = 0; i < 2; ++i) s += ", i32 " + (i < l.items.size() ? constInit(*l.items[i], Type::i32()) : "0");
+        return s + " }";
+    }
     if (e.kind == ExprKind::InitList && t->isStruct()) { // fields left out keep their defaults
         auto& l = static_cast<const InitListExpr&>(e);
         auto& fields = t->structDecl->fields;
@@ -1738,6 +1893,14 @@ void IrGen::emitValueInto(const Expr& e, const std::string& dst) {
         auto& l = static_cast<const InitListExpr&>(e);
         if (t->isArray()) emitArrayInto(l, dst);
         else if (t->isDynArray()) emitDynArrayInto(l, dst);
+        else if (t->kind == TypeKind::Semaphore) { // { count, max }
+            body_ << "  store %vizc.sem zeroinitializer, ptr " << dst << ", align 8\n";
+            for (size_t i = 0; i < l.items.size(); ++i) {
+                std::string v = emitExpr(*l.items[i]), p = tmp();
+                body_ << "  " << p << " = getelementptr inbounds %vizc.sem, ptr " << dst << ", i32 0, i32 " << i + 2 << "\n";
+                body_ << "  store i32 " << v << ", ptr " << p << ", align 4\n";
+            }
+        }
         else emitStructInto(l, dst);
         return;
     }
@@ -1811,6 +1974,13 @@ void IrGen::emitDrop(const std::string& p, const Type* t) {
     switch (t->kind) {
     case TypeKind::String: body_ << "  call void @vizc_str_release(ptr " << p << ")\n"; return;
     case TypeKind::Function: body_ << "  call void @vizc_fn_release(ptr " << p << ")\n"; return;
+    case TypeKind::Thread: body_ << "  call void @vizc_thread_drop(ptr " << p << ")\n"; return; // joins it first
+    case TypeKind::LockGuard: { // the end of lock (m) { }: unlock m
+        std::string m = tmp();
+        body_ << "  " << m << " = load ptr, ptr " << p << ", align 8\n";
+        body_ << "  call void @vizc_mutex_unlock(ptr " << m << ")\n";
+        return;
+    }
     case TypeKind::DynArray:
         body_ << "  call void @vizc_arr_release(ptr " << p << ", i64 " << typeSize(t->elem) << ", ptr " << dropFn(t->elem)
               << ")\n";
@@ -1832,6 +2002,7 @@ void IrGen::emitDrop(const std::string& p, const Type* t) {
 void IrGen::emitClone(const std::string& dst, const std::string& src, const Type* t) {
     switch (t->kind) {
     case TypeKind::String: body_ << "  call void @vizc_str_copy(ptr " << dst << ", ptr " << src << ")\n"; return;
+    case TypeKind::Thread: body_ << "  store ptr null, ptr " << dst << ", align 8\n"; return; // never copied (Sema)
     case TypeKind::Function: body_ << "  call void @vizc_fn_copy(ptr " << dst << ", ptr " << src << ")\n"; return;
     case TypeKind::DynArray:
         body_ << "  call void @vizc_arr_copy(ptr " << dst << ", ptr " << src << ", i64 " << typeSize(t->elem) << ", ptr "
@@ -1857,6 +2028,7 @@ std::string IrGen::dropFn(const Type* t) {
     if (!needsDrop(t)) return "null";
     if (t->isString()) return "@vizc_str_release";
     if (t->isFunction()) return "@vizc_fn_release";
+    if (t->kind == TypeKind::Thread) return "@vizc_thread_drop";
     auto it = dropNames_.find(t);
     if (it != dropNames_.end()) return it->second;
     std::string name = "@vizc.drop." + std::to_string(dropNames_.size());

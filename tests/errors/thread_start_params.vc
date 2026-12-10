@@ -1,0 +1,8 @@
+// expect: a thread runs a method that takes nothing and returns void o
+struct W { void run(i32 n) { };
+};
+i32 main() { W w;
+thread t;
+t.start(w.run);
+return 0;
+};

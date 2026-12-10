@@ -1,0 +1,6 @@
+// expect: atomic<i32> can't be copied (in assignment): it's shared bet
+i32 main() { atomic<i32> a;
+atomic<i32> b;
+b = a;
+return 0;
+};

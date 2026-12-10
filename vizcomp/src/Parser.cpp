@@ -6,7 +6,7 @@ namespace viz {
 
 static bool isBuiltinTypeTok(Tok k) {
     return k == Tok::KwNumeric || k == Tok::KwVoid || k == Tok::KwString || k == Tok::KwBool || k == Tok::KwArray ||
-           k == Tok::KwHashtable || k == Tok::KwPointer;
+           k == Tok::KwHashtable || k == Tok::KwPointer || k == Tok::KwAtomic;
 }
 
 const Token& Parser::peek(size_t ahead) const {
@@ -62,6 +62,10 @@ void Parser::syncTopLevel(size_t start) {
 
 Module Parser::parseModule() {
     Module m;
+    // thread_context and thread_function are made by the compiler, only for programs that use threads.
+    for (const Token& t : toks_)
+        if (t.kind == Tok::Ident && (t.text == "thread" || t.text == "thread_context" || t.text == "thread_function"))
+            m.usesThreads = true;
     while (!check(Tok::Eof)) {
         size_t before = pos_;
         try {
@@ -113,6 +117,16 @@ TypeRef Parser::parseType() {
         }
         t.name += ">";
         expect(Tok::Greater, "to close array<...>");
+        t.isRef = match(Tok::Amp);
+        return t;
+    }
+    case Tok::KwAtomic: { // atomic<T>; T is resolved by Sema
+        advance();
+        expect(Tok::Less, "after 'atomic', as in atomic<i32>");
+        t.elem = std::make_shared<TypeRef>(parseType());
+        t.isAtomic = true;
+        t.name = "atomic<" + t.elem->name + ">";
+        expect(Tok::Greater, "to close atomic<...>");
         t.isRef = match(Tok::Amp);
         return t;
     }
@@ -380,6 +394,25 @@ StmtPtr Parser::parseStmt() {
     if (t.kind == Tok::Semi) {
         advance();
         return std::make_unique<BlockStmt>(t.loc); // empty statement
+    }
+    if (t.kind == Tok::Ident && t.text == "lock" && peek(1).kind == Tok::LParen) {
+        // lock (m) { ... }; when the ')' matching the '(' is followed by '{' (otherwise lock(...) is a call).
+        size_t depth = 0, i = 1;
+        for (;; ++i) {
+            Tok k = peek(i).kind;
+            if (k == Tok::Eof) break;
+            if (k == Tok::LParen) ++depth;
+            else if (k == Tok::RParen && --depth == 0) break;
+        }
+        if (peek(i + 1).kind == Tok::LBrace) {
+            auto s = std::make_unique<LockStmt>(advance().loc);
+            expect(Tok::LParen, "after 'lock'");
+            s->mutex = parseExpr();
+            expect(Tok::RParen, "to close lock (...)");
+            s->body = parseBlock();
+            expect(Tok::Semi, "after lock statement (it ends with '};')");
+            return s;
+        }
     }
     if (t.kind == Tok::KwDelete) { // delete r;
         SourceLoc loc = advance().loc;

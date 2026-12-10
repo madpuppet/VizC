@@ -1,0 +1,5 @@
+// expect: '.add()' works on atomic integers, not atomic<bool>
+i32 main() { atomic<bool> b;
+b.add(true);
+return 0;
+};

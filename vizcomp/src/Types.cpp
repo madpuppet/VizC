@@ -70,13 +70,63 @@ const Type* Type::hashtable(const Type* elem, bool refs) {
 }
 
 bool needsDrop(const Type* t) {
-    if (t->ownsHeap()) return true;
+    if (t->ownsHeap() || t->kind == TypeKind::Thread) return true; // a thread is joined and freed
+    if (t->kind == TypeKind::LockGuard) return true;               // unlocks its mutex
     if (t->isArray()) return needsDrop(t->elem);
     if (t->isStruct()) {
         for (auto& f : t->structDecl->fields)
             if (!f.type.isRef && f.type.type && needsDrop(f.type.type)) return true;
     }
     return false;
+}
+
+bool noCopy(const Type* t) {
+    if (t->isSync()) return true;
+    if (t->isArray()) return noCopy(t->elem);
+    if (t->isStruct())
+        for (auto& f : t->structDecl->fields)
+            if (!f.type.isRef && f.type.type && noCopy(f.type.type)) return true;
+    return false;
+}
+
+const Type* Type::atomic(const Type* elem) {
+    static std::map<const Type*, std::unique_ptr<Type>> interned;
+    auto& slot = interned[elem];
+    if (!slot) {
+        slot = std::make_unique<Type>();
+        slot->kind = TypeKind::Atomic;
+        slot->elem = elem;
+        slot->name = "atomic<" + elem->name + ">";
+        slot->llvmName = elem->isBool() ? "i8" : elem->llvmName; // a bool is a byte in memory
+        slot->bits = elem->isBool() ? 8 : elem->bits;
+        slot->align = slot->bits / 8;
+    }
+    return slot.get();
+}
+
+const Type* Type::atomicFlag() {
+    static const Type t{TypeKind::AtomicFlag, "atomic_flag", "i8", 8, 1, false};
+    return &t;
+}
+
+const Type* Type::mutex() {
+    static const Type t{TypeKind::Mutex, "mutex", "ptr", 64, 8, false};
+    return &t;
+}
+
+const Type* Type::semaphore() {
+    static const Type t{TypeKind::Semaphore, "semaphore", "%vizc.sem", 192, 8, false};
+    return &t;
+}
+
+const Type* Type::thread() {
+    static const Type t{TypeKind::Thread, "thread", "ptr", 64, 8, false};
+    return &t;
+}
+
+const Type* Type::lockGuard() {
+    static const Type t{TypeKind::LockGuard, "lock", "ptr", 64, 8, false};
+    return &t;
 }
 
 const Type* Type::pointer() {
