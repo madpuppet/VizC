@@ -1,0 +1,64 @@
+// A string is an array<u8> with extra methods: every array method, writable s[i], iterate, and a
+// string& and an array<u8>& can refer to each other.
+struct Named { string name; i32 n = 1; };
+
+void shout(array<u8> &bytes) {
+    iterate<i, b&> bytes { if (b >= 97 && b <= 122) { b = b - 32; }; };
+};
+
+i32 total(string &s) {
+    i32 sum = 0;
+    iterate<i, b> s { sum += cast<i32>(b); };
+    return sum;
+};
+
+void run()
+{
+    string s = "hello";
+    s[0] = 72;                                  // 'H'
+    s.append(33);                               // '!'
+    s.insert(5, 44);                            // ','
+    print("{} {} {}\n", s, s.size(), s.capacity() >= s.size());
+    shout(s);
+    print("{}\n", s);
+
+    string t = s;                               // copies are independent
+    t.setsize(2);
+    t += "y";
+    print("{} {} {}\n", s, t, t.size());
+
+    string grow;
+    countup<i> 0..99 { grow.append(cast<u8>(97 + i % 26)); };
+    print("{} {} {}\n", grow.size(), grow.capacity() >= 100, grow.lower().endswith("uv"));
+    grow.setcapacity(3);
+    print("{} {}\n", grow, grow.capacity());
+    grow.clear();
+    print("[{}] {} {}\n", grow, grow.size(), grow.capacity());
+    grow.free();
+    print("{} {}\n", grow.size(), grow.capacity());
+
+    array<u8> raw = { 104, 105 };
+    string &view := raw;                        // the same bytes, seen as a string
+    view += " there";
+    print("{} {} {}\n", view, raw.size(), total(view));
+
+    Named n = { "abc" };
+    n.name.append(100);
+    n.name[0] = 65;
+    print("{} {} {}\n", n.name, n.name.hash() == "Abcd".hash(), n.name.endswith("cd"));
+
+    array<string> list = { "x", "yz" };
+    list[1].append(33);
+    list[0][0] = 88;
+    print("{} {}\n", list[0], list[1]);
+
+    string e;
+    print("[{}] {} {}\n", e, e.size(), e.capacity());
+};
+
+i32 main()
+{
+    run();
+    print("heap {}\n", heapAllocations());     // everything was freed
+    return 0;
+};

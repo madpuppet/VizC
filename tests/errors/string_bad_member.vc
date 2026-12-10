@@ -1,0 +1,2 @@
+// expect: strings have no '.length'; they have size(), capacity(), setsize(...), setcapacity(...), insert(...), append(...), clear(), free(), hash(), lower(), endswith(...)
+i32 main() { string s; return s.length; };

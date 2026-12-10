@@ -77,13 +77,13 @@ static i32 fs_error(void) {
 /* A UTF-16 copy of path with `suffix` (ASCII) added, or null if path is empty or not valid UTF-8.
    Free it with rt_free. */
 static u16* fs_wide_path(const vizc_str* path, const char* suffix) {
-    if (path->size <= 1) return 0;
-    int n = MultiByteToWideChar(FS_CP_UTF8, 8 /* MB_ERR_INVALID_CHARS */, path->data, (int)(path->size - 1), 0, 0);
+    if (path->size <= 0) return 0;
+    int n = MultiByteToWideChar(FS_CP_UTF8, 8 /* MB_ERR_INVALID_CHARS */, path->data, (int)path->size, 0, 0);
     if (n <= 0) return 0;
     int extra = 0;
     while (suffix[extra]) ++extra;
     u16* wide = (u16*)rt_alloc((u64)(n + extra + 1) * 2);
-    MultiByteToWideChar(FS_CP_UTF8, 8, path->data, (int)(path->size - 1), wide, n);
+    MultiByteToWideChar(FS_CP_UTF8, 8, path->data, (int)path->size, wide, n);
     for (int i = 0; i < extra; ++i) wide[n + i] = (u16)suffix[i];
     wide[n + extra] = 0;
     return wide;
@@ -96,7 +96,8 @@ static void fs_set_name(vizc_str* name, const u16* wide) {
     if (bytes <= 1) return;
     name->data = (char*)rt_alloc((u64)bytes);
     WideCharToMultiByte(FS_CP_UTF8, 0, wide, -1, name->data, bytes, 0, 0);
-    name->size = (u64)bytes;
+    name->size = bytes - 1; /* without the terminator */
+    name->capacity = bytes;
 }
 
 static HANDLE fs_handle(i64 handle) { return (HANDLE)handle; }
@@ -219,7 +220,7 @@ typedef struct vizc_dir {
 /* Starts listing the entries of the folder at path. */
 i32 dir_open(const vizc_str* path, i64* handle) {
     *handle = 0;
-    char last = path->size > 1 ? path->data[path->size - 2] : 0;
+    char last = path->size > 0 ? path->data[path->size - 1] : 0;
     u16* wide = fs_wide_path(path, last == '\\' || last == '/' ? "*" : "\\*");
     if (!wide) return FS_UNKNOWN_PATH;
     vizc_dir* d = (vizc_dir*)rt_alloc(sizeof(vizc_dir));

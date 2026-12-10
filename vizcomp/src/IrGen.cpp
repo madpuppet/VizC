@@ -93,7 +93,7 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
     out_ << "\n";
 
     // Dynamic arrays and the runtime functions arrays use.
-    if (m.usesArrays) {
+    if (m.usesArrays || m.usesStrings) { // a string is laid out like an array<u8>
         out_ << "%vizc.arr = type { i32, i32, ptr } ; size, capacity, data\n"
                 "declare void @vizc_arr_init(ptr, i32, i64)\n"
                 "declare void @vizc_arr_copy(ptr, ptr, i64, ptr)\n"
@@ -116,9 +116,8 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
             "declare void @vizc_each_clone(ptr, ptr, i64, i64, ptr)\n"
             "declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)\n\n";
 
-    // Strings and their literals. A literal's constant holds its bytes and the 0 terminator.
+    // String literals: a constant holds the bytes (plus a 0 that is never counted in a string's size).
     if (m.usesStrings) {
-        out_ << "%vizc.str = type { i64, ptr } ; size including the 0 terminator, buffer\n";
         for (auto* s : m.strings) {
             out_ << s->irName << " = private unnamed_addr constant [" << s->value.size() + 1 << " x i8] c\"";
             for (unsigned char ch : s->value) {
@@ -267,10 +266,10 @@ static int reflectKind(const Type* t) {
 void IrGen::emitReflection(const Module& m) {
     for (size_t i = 0; i < m.reflectTypes.size(); ++i) reflectIds_[m.reflectTypes[i]] = i;
     auto cstr = [&](const std::string& global, const std::string& text) -> std::string {
-        if (text.empty()) return "%vizc.str zeroinitializer"; // the empty string: size 0, no buffer
+        if (text.empty()) return "%vizc.arr zeroinitializer"; // the empty string: size 0, no buffer
         out_ << global << " = private unnamed_addr constant [" << text.size() + 1 << " x i8] c\"" << text
              << "\\00\", align 1\n";
-        return "%vizc.str { i64 " + std::to_string(text.size() + 1) + ", ptr " + global + " }";
+        return "%vizc.arr { i32 " + std::to_string(text.size()) + ", i32 " + std::to_string(text.size()) + ", ptr " + global + " }";
     };
     for (size_t id = 0; id < m.reflectTypes.size(); ++id) {
         const Type* t = m.reflectTypes[id];
@@ -737,21 +736,13 @@ std::string IrGen::emitAddr(const Expr& e) {
             idx = w;
         }
         std::string p = tmp();
-        if (at->isString()) { // byte idx of the buffer, checked against the bytes (size without the terminator)
-            std::string n = stringBytes(base), dataPtr = tmp(), data = tmp();
-            boundsCheck(idx, n);
-            body_ << "  " << dataPtr << " = getelementptr inbounds %vizc.str, ptr " << base << ", i32 0, i32 1\n";
-            body_ << "  " << data << " = load ptr, ptr " << dataPtr << ", align 8\n";
-            body_ << "  " << p << " = getelementptr inbounds i8, ptr " << data << ", i64 " << idx << "\n";
-            return p;
-        }
         if (at->isArray()) {
             if (!ix.constIndex) boundsCheck(idx, std::to_string(at->count));
             body_ << "  " << p << " = getelementptr inbounds " << at->llvmName << ", ptr " << base << ", i64 0, i64 " << idx
                   << "\n";
             return p;
         }
-        // Dynamic: check against .size, then index the data buffer.
+        // Dynamic (array<T> or string): check against the size, then index the data buffer.
         std::string size = tmp(), size64 = tmp(), dataPtr = tmp(), data = tmp();
         body_ << "  " << size << " = load i32, ptr " << base << ", align 8\n";
         body_ << "  " << size64 << " = zext i32 " << size << " to i64\n";
@@ -1245,7 +1236,7 @@ std::string IrGen::constInit(const Expr& e, const Type* t) {
 
 std::string IrGen::tempString() {
     std::string t = "%.s" + std::to_string(++tmpCounter_);
-    allocas_ << "  " << t << " = alloca %vizc.str, align 8\n";
+    allocas_ << "  " << t << " = alloca %vizc.arr, align 8\n";
     return t;
 }
 
@@ -1255,7 +1246,7 @@ void IrGen::emitStringInto(const Expr& e, const std::string& dst) {
     switch (e.kind) {
     case ExprKind::StringLit: {
         auto& s = static_cast<const StringLitExpr&>(e);
-        body_ << "  call void @vizc_str_set(ptr " << dst << ", ptr " << s.irName << ", i64 " << s.value.size() + 1 << ")\n";
+        body_ << "  call void @vizc_str_set(ptr " << dst << ", ptr " << s.irName << ", i64 " << s.value.size() << ")\n";
         return;
     }
     case ExprKind::Binary: {
@@ -1308,11 +1299,11 @@ void IrGen::emitFormatInto(const FormatExpr& f, const std::string& dst) {
         } else if (t->isEnum()) vals.push_back(v); // an i32, passed with its reflect_type
         else vals.push_back(t->bits < 64 ? emitCast(v, t, t->isSigned ? Type::i64() : Type::u64()) : v);
     }
-    body_ << "  store %vizc.str zeroinitializer, ptr " << dst << ", align 8\n";
+    body_ << "  store %vizc.arr zeroinitializer, ptr " << dst << ", align 8\n";
     for (auto& p : f.pieces) {
         if (p.text) {
             body_ << "  call void @vizc_str_append(ptr " << dst << ", ptr " << p.text->irName << ", i64 "
-                  << p.text->value.size() + 1 << ")\n";
+                  << p.text->value.size() << ")\n";
             continue;
         }
         std::string spec = "@.fmtspec." + std::to_string(fmtSpecs_.size());
@@ -1335,7 +1326,7 @@ void IrGen::emitFormatInto(const FormatExpr& f, const std::string& dst) {
 void IrGen::appendString(const std::string& dst, const Expr& e) {
     if (e.kind == ExprKind::StringLit) {
         auto& s = static_cast<const StringLitExpr&>(e);
-        body_ << "  call void @vizc_str_append(ptr " << dst << ", ptr " << s.irName << ", i64 " << s.value.size() + 1
+        body_ << "  call void @vizc_str_append(ptr " << dst << ", ptr " << s.irName << ", i64 " << s.value.size()
               << ")\n";
     } else if (!addressable(e)) { // s + ("b" + t), s + t.lower(): build it aside, append, free
         std::string t = tempString();
@@ -1612,13 +1603,11 @@ std::string IrGen::emitHashMethod(const MethodCallExpr& c) {
     }
 }
 
-// The number of bytes in the string at p (an i64): its stored size less the terminator, or 0 when empty.
+// The number of bytes in the string at p, as an i64.
 std::string IrGen::stringBytes(const std::string& p) {
-    std::string size = tmp(), empty = tmp(), less = tmp(), n = tmp();
-    body_ << "  " << size << " = load i64, ptr " << p << ", align 8\n";
-    body_ << "  " << empty << " = icmp eq i64 " << size << ", 0\n";
-    body_ << "  " << less << " = sub i64 " << size << ", 1\n";
-    body_ << "  " << n << " = select i1 " << empty << ", i64 0, i64 " << less << "\n";
+    std::string size = tmp(), n = tmp();
+    body_ << "  " << size << " = load i32, ptr " << p << ", align 8\n";
+    body_ << "  " << n << " = zext i32 " << size << " to i64\n";
     return n;
 }
 

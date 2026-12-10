@@ -1,0 +1,2 @@
+// expect: argument 1 of '.append()'
+i32 main() { string s; s.append("abc"); return 0; };

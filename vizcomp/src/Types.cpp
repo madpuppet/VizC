@@ -85,7 +85,11 @@ const Type* Type::pointer() {
 }
 
 const Type* Type::string() {
-    static const Type t{TypeKind::String, "string", "%vizc.str", 128, 8, false};
+    static const Type t = [] {
+        Type s{TypeKind::String, "string", "%vizc.arr", 128, 8, false};
+        s.elem = u8(); // laid out exactly like array<u8>
+        return s;
+    }();
     return &t;
 }
 

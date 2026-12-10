@@ -1,2 +1,2 @@
-// expect: arrays have no '.length'; they have size(), capacity(), setsize(), setcapacity(), insert(), append(), clear(), free()
+// expect: arrays have no '.length'; they have size(), capacity(), setsize(...), setcapacity(...), insert(...), append(...), clear(), free()
 i32 f() { array<i32> a = { 1 }; return a.length; };

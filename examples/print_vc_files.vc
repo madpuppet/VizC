@@ -1,7 +1,7 @@
 // Lists the current folder and prints every .vc file in it.
 // Build:  vizcomp examples\print_vc_files.vc -o print_vc_files.exe   then run it in any folder.
 
-// Prints a file's bytes as text, a line at a time. Returns false if it can't be read.
+// Prints a file's contents. Returns false if it can't be read.
 bool printFile(string &path)
 {
     i64 handle;
@@ -12,25 +12,17 @@ bool printFile(string &path)
     };
     i64 size;
     file_size(handle, size);
-    array<u8> bytes;
+    string text;                               // a string is an array<u8>, so file_read can fill it
     i64 got;
-    err = file_read(handle, size, bytes, got);
+    err = file_read(handle, size, text, got);
     file_close(handle);
     if (err != file_error_code.Success) {
         print("  can't read {}: {}\n", path, err);
         return false;
     };
 
-    string line;
-    iterate<i, b> bytes
-    {
-        if (b != 13) { line += string.format("{:c}", b); };   // drop the \r of Windows line ends
-        if (b == 10) {
-            print(line);
-            line = "";
-        };
-    };
-    if (line.size() > 0) { print("{}\n", line); };     // a last line with no line end
+    print(text);
+    if (text.size() > 0 && text[text.size() - 1] != 10) { print("\n"); };   // a last line with no line end
     return true;
 };
 

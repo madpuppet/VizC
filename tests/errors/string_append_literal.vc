@@ -1,0 +1,2 @@
+// expect: '.append()' changes the string, so it can only be called on variables, fields or references
+i32 main() { "abc".append(cast<u8>(100)); return 0; };

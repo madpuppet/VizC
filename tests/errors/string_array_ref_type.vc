@@ -1,0 +1,3 @@
+// expect: has type array<i8>& and can't refer to a value of type string
+void f(array<i8> &a) { };
+i32 main() { string s = "x"; f(s); return 0; };

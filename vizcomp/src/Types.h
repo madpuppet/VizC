@@ -37,6 +37,8 @@ struct Type {
     bool isBool() const { return kind == TypeKind::Bool; }
     bool isArray() const { return kind == TypeKind::Array; }       // array<T,N>: N packed T
     bool isDynArray() const { return kind == TypeKind::DynArray; } // array<T>: size, capacity, data pointer
+    // array<T> or string (an array<u8> with extra methods): both have the array methods and indexing.
+    bool isGrowable() const { return kind == TypeKind::DynArray || kind == TypeKind::String; }
     bool isHashTable() const { return kind == TypeKind::HashTable; } // hashtable<T>: size, capacity, slots
     bool isPointer() const { return kind == TypeKind::Pointer; } // pointer: an object's address and its reflect_type
     // Holds a heap buffer that copies duplicate and scope exit frees.
@@ -56,7 +58,8 @@ struct Type {
     static const Type* u64();
     static const Type* f32();
     static const Type* f64();
-    // 16 bytes: bytes 0..7 the size including the 0 terminator, 8..15 a pointer to the heap buffer.
+    // An array<u8> with extra methods: 16 bytes, the size (bytes), the capacity, a pointer to the buffer.
+    // Its own type (not array<u8>), with elem u8 so the array code can use it.
     static const Type* string();
     // array<elem,count>, or array<elem> when dynamic. Types are interned, so equal arrays compare by pointer.
     static const Type* array(const Type* elem, uint64_t count, bool dynamic);

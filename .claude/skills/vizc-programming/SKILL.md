@@ -44,7 +44,7 @@ and `tests/run/*.vc` are working examples. Check them when this skill doesn't co
 | `i8 u8 i16 u16 i32 u32 i64 u64` | Wrap in their own width; `/ %` are signed or unsigned to match |
 | `f32 f64` | IEEE floats; float to integer truncates |
 | `bool` | `true`/`false`, 1 byte; `cast<i32>(b)`, `cast<bool>(n)` |
-| `string` | Owns a heap buffer; `+` joins, `+=` appends, copies duplicate, freed at scope exit; methods `s.size()` (bytes, i32), `s.hash()`, `s.lower()`, `s.endswith(x)`; `s[i]` reads a byte (u8) |
+| `string` | An `array<u8>` with extra methods. Owns a heap buffer, with no 0 terminator; `+` joins, `+=` appends, copies duplicate, freed at scope exit. Has every array method (`s.size()`, `s.capacity()`, `s.append(b)`, `s.insert(i, b)`, `s.setsize(n)`, ...) plus `s.hash()`, `s.lower()`, `s.endswith(x)`. `s[i]` is a byte (u8) you can read and write |
 | `array<T,N>` | Static array: N packed elements; `{ ... }` must have exactly N values; `a.size()` is N |
 | `array<T>` | Dynamic array: methods `a.size()`, `a.capacity()`, and more (see below) |
 | `hashtable<T>`, `hashtable<T&>` | Items (or references) keyed by an `i64` hash; see below |
@@ -92,6 +92,9 @@ i32 main()
     string msg = "hello " + name + "\n";
     i64 h = name.hash();                      // 64-bit FNV-1a; "Dog".hash() works too
     bool vc = name.lower().endswith(".vc");   // string methods work on temporaries too
+    name[0] = 106;                            // a string is an array<u8>: "james"
+    name.append(33);                          // "james!"
+    iterate<i, b> name { print("{:c}", b); };
     print("{} has {} items, ratio {:.2f}, hex {:#06x}\n", name, r.get(), ratio, v);
     string s = string.format("{:>8}|{:<5}|", name, Colour.blue);   // enums print by name
 
@@ -136,6 +139,9 @@ i32 main()
   order, and any fields left out keep their defaults. Lists nest, as in `Person p = { { "Ada", "L" }, 36 };`.
   They also work as the value of `append`, `insert` and `=`.
 - Strings inside structs and arrays are copied with them and freed with them.
+- A string is an `array<u8>` with extra methods, so it has all of the methods above, with `u8` values.
+  `string` and `array<u8>` are different types, but a reference to one can refer to the other
+  (`string &text := bytes;`), so `file_read` can fill a string.
 
 ## Hashtables
 

@@ -313,16 +313,23 @@ namespace {
 struct ContainerMethod {
     const char* name;
     int args;
-    bool staticArray, dynArray, hashTable; // which containers have it
+    bool staticArray, dynArray, string, hashTable; // which containers have it
 };
+// A string is an array<u8>, so it has every dynamic array method, plus its own.
 const ContainerMethod kContainerMethods[] = {
-    {"size", 0, true, true, true},        {"capacity", 0, false, true, true}, {"setsize", 1, false, true, false},
-    {"setcapacity", 1, false, true, false}, {"insert", 2, false, true, true}, {"append", 1, false, true, false},
-    {"find", 1, false, false, true},       {"contains", 1, false, false, true}, {"remove", 1, false, false, true},
-    {"clear", 0, false, true, true},       {"free", 0, false, true, true},
+    {"size", 0, true, true, true, true},         {"capacity", 0, false, true, true, true},
+    {"setsize", 1, false, true, true, false},     {"setcapacity", 1, false, true, true, false},
+    {"insert", 2, false, true, true, true},       {"append", 1, false, true, true, false},
+    {"find", 1, false, false, false, true},       {"contains", 1, false, false, false, true},
+    {"remove", 1, false, false, false, true},     {"clear", 0, false, true, true, true},
+    {"free", 0, false, true, true, true},         {"hash", 0, false, false, true, false},
+    {"lower", 0, false, false, true, false},      {"endswith", 1, false, false, true, false},
 };
 bool hasMethod(const ContainerMethod& m, const Type* t) {
-    return t->isArray() ? m.staticArray : t->isDynArray() ? m.dynArray : t->isHashTable() && m.hashTable;
+    return t->isArray()       ? m.staticArray
+           : t->isDynArray()  ? m.dynArray
+           : t->isString()    ? m.string
+           : t->isHashTable() && m.hashTable;
 }
 } // namespace
 
@@ -337,7 +344,7 @@ int containerMethodArgs(const Type* t, const std::string& name) {
 std::string containerMethodList(const Type* t) {
     std::string s;
     for (auto& m : kContainerMethods)
-        if (hasMethod(m, t)) s += (s.empty() ? "" : ", ") + std::string(m.name) + "()";
+        if (hasMethod(m, t)) s += (s.empty() ? "" : ", ") + std::string(m.name) + (m.args ? "(...)" : "()");
     return s;
 }
 
@@ -1146,8 +1153,8 @@ void Sema::checkStmt(Stmt& s) {
         checkExpr(it.array);
         const Type* at = it.array->type;
         const Type* elem = Type::i32();
-        if (at && !at->isArray() && !at->isDynArray() && !at->isHashTable())
-            diag_.error(it.array->loc, "iterate needs an array or a hashtable, not " + at->name);
+        if (at && !at->isArray() && !at->isGrowable() && !at->isHashTable())
+            diag_.error(it.array->loc, "iterate needs an array, a string or a hashtable, not " + at->name);
         else if (at && !isLValue(*it.array))
             diag_.error(it.array->loc, "iterate needs an array variable, field or element; store this array in a variable first");
         else if (at) {
@@ -1172,7 +1179,7 @@ void Sema::checkStmt(Stmt& s) {
                                                   "; declare one with 'function void Visit(T &item, i32 index);'");
             else if (ft && !isLValue(*it.callback))
                 diag_.error(it.callback->loc, "iterate needs a function value stored in a variable or field");
-            else if (ft && at && (at->isArray() || at->isDynArray() || at->isHashTable())) {
+            else if (ft && at && (at->isArray() || at->isGrowable() || at->isHashTable())) {
                 const FuncDecl& sig = ft->funcDecl->sig;
                 ok = sig.params.size() == 2 && sig.params[0].type.type == elem && sig.params[1].type.type == Type::i32() &&
                      !sig.params[1].type.isRef;
@@ -1313,10 +1320,7 @@ bool Sema::isLValue(const Expr& e) const {
     case ExprKind::PtrDeref: return true; // a pointer bound to a reference
     case ExprKind::MethodCall: // table.find(hash) is a reference to an item (or an empty one)
         return static_cast<const MethodCallExpr&>(e).hashMethod == MethodCallExpr::HashMethod::Find;
-    case ExprKind::Index: { // s[i] reads a string's byte, and can't change it
-        auto& ix = static_cast<const IndexExpr&>(e);
-        return !(ix.object->type && ix.object->type->isString()) && isLValue(*ix.object);
-    }
+    case ExprKind::Index: return isLValue(*static_cast<const IndexExpr&>(e).object);
     default: return false;
     }
 }
@@ -1448,7 +1452,10 @@ bool Sema::bindReference(ExprPtr& e, const Type* to, const std::string& context)
         diag_.error(e->loc, context + " must refer to a variable or field, not a temporary value");
         return false;
     }
-    if (e->type != to) {
+    // A string is laid out exactly like an array<u8>, so a reference to one can refer to the other.
+    bool bytes = to && (e->type == Type::string() || e->type == Type::array(Type::u8(), 0, true)) &&
+                 (to == Type::string() || to == Type::array(Type::u8(), 0, true));
+    if (e->type != to && !bytes) {
         diag_.error(e->loc, context + " has type " + to->name + "& and can't refer to a value of type " +
                                 e->type->name);
         return false;
@@ -1617,21 +1624,17 @@ void Sema::checkExpr(ExprPtr& e) {
             m.type = reflectType_;
             break;
         }
-        if (m.object->type->isString()) {
-            diag_.error(m.loc, (m.member == "size" || m.member == "hash" || m.member == "lower" || m.member == "endswith")
-                                   ? "'" + m.member + "' is a string method; call it with (): s." + m.member +
-                                         (m.member == "endswith" ? "(\".txt\")" : "()")
-                                   : "strings have no '." + m.member + "'; they have size(), hash(), lower() and endswith(x)");
-            break;
-        }
-        if (m.object->type->isHashTable() || m.object->type->isArray() || m.object->type->isDynArray()) {
-            // Containers have methods only: a.size(), a.capacity(), ...
-            const char* what = m.object->type->isHashTable() ? "a hashtable" : "an array";
-            if (containerMethodArgs(m.object->type, m.member) >= 0)
-                diag_.error(m.loc, "'" + m.member + "' is a method of " + what + "; call it with (): x." + m.member + "()");
+        if (m.object->type->isHashTable() || m.object->type->isArray() || m.object->type->isGrowable()) {
+            // Containers (strings too) have methods only: a.size(), a.capacity(), ...
+            const Type* ct = m.object->type;
+            const char* what = ct->isHashTable() ? "a hashtable" : ct->isString() ? "a string" : "an array";
+            int args = containerMethodArgs(ct, m.member);
+            if (args >= 0)
+                diag_.error(m.loc, "'" + m.member + "' is a method of " + what + "; call it with (): x." + m.member +
+                                       (m.member == "endswith" ? "(\".txt\")" : args ? "(...)" : "()"));
             else
-                diag_.error(m.loc, std::string(m.object->type->isHashTable() ? "hashtables" : "arrays") + " have no '." +
-                                       m.member + "'; they have " + containerMethodList(m.object->type));
+                diag_.error(m.loc, std::string(ct->isHashTable() ? "hashtables" : ct->isString() ? "strings" : "arrays") +
+                                       " have no '." + m.member + "'; they have " + containerMethodList(ct));
             break;
         }
         if (!m.object->type->isStruct()) {
@@ -1858,8 +1861,9 @@ void Sema::checkExpr(ExprPtr& e) {
             for (auto& a : c.args) checkExpr(a);
             break;
         }
-        if ((c.object->type->isArray() || c.object->type->isDynArray() || c.object->type->isHashTable()) &&
-            (c.method == "size" || c.method == "capacity")) {
+        if ((c.object->type->isArray() || c.object->type->isGrowable() || c.object->type->isHashTable()) &&
+            (c.method == "capacity" || (c.method == "size" && !c.object->type->isString()))) {
+            // (A string's size() works on any string, a literal or temporary too, so it's a string method below.)
             // a.size() and a.capacity(): read-only i32s, kept as a MemberExpr for IrGen. A static array has no capacity.
             for (auto& a : c.args) checkExpr(a);
             if (c.method == "capacity" && c.object->type->isArray()) {
@@ -1870,19 +1874,28 @@ void Sema::checkExpr(ExprPtr& e) {
                 diag_.error(c.loc, "'." + c.method + "()' expects 0 argument(s), got " + std::to_string(c.args.size()));
                 break;
             }
+            if (c.object->type->isString() && !isLValue(*c.object)) {
+                diag_.error(c.loc, "'.capacity()' needs a string variable, field or element");
+                break;
+            }
             auto mem = std::make_unique<MemberExpr>(c.loc, std::move(c.object), c.method);
             mem->arrayProp = c.method == "size" ? 0 : 1;
             mem->type = Type::i32();
             e = std::move(mem);
             break;
         }
-        if ((c.object->type->isArray() || c.object->type->isDynArray()) && isReflectionPart(*c.object)) {
+        if ((c.object->type->isArray() || c.object->type->isGrowable()) && isReflectionPart(*c.object) &&
+            !(c.object->type->isString() && (c.method == "size" || c.method == "hash" || c.method == "lower" ||
+                                             c.method == "endswith"))) {
             for (auto& a : c.args) checkExpr(a);
             diag_.error(c.loc, "reflection data is read-only; '." + c.method + "()' can't change it");
             break;
         }
-        if (c.object->type->isArray() || c.object->type->isDynArray()) {
-            // Dynamic arrays have built-in methods; their counts and indexes are i32 like .size.
+        if (c.object->type->isArray() || c.object->type->isDynArray() ||
+            (c.object->type->isString() && c.method != "size" &&
+             containerMethodArgs(Type::array(Type::u8(), 0, true), c.method) >= 0)) {
+            // Dynamic arrays (and strings, which are array<u8>s) have built-in methods; their counts and
+            // indexes are i32 like size().
             using AM = MethodCallExpr::ArrayMethod;
             static const struct { const char* name; AM m; int args; } methods[] = {
                 {"setsize", AM::SetSize, 1}, {"setcapacity", AM::SetCapacity, 1}, {"insert", AM::Insert, 2},
@@ -1899,9 +1912,10 @@ void Sema::checkExpr(ExprPtr& e) {
                 if (c.args[i]->kind != ExprKind::InitList) checkExpr(c.args[i]);
             if (c.arrayMethod == AM::None) {
                 diag_.error(c.loc, c.method.empty() ? "an array can't be called like a function"
-                                                    : "arrays have no method '" + c.method +
-                                                          "'; dynamic arrays have setsize, setcapacity, insert, append, "
-                                                          "clear and free");
+                                                    : "arrays have no method '" + c.method + "'; " +
+                                                          (at->isArray() ? "a static array has size(), and dynamic arrays have "
+                                                                         : "they have ") +
+                                                          containerMethodList(Type::array(at->elem, 0, true)));
                 break;
             }
             if (at->isArray()) {
@@ -1909,7 +1923,8 @@ void Sema::checkExpr(ExprPtr& e) {
                 break;
             }
             if (!isLValue(*c.object)) {
-                diag_.error(c.loc, "array methods can only be called on variables, fields or references");
+                diag_.error(c.loc, std::string(at->isString() ? "'." + c.method + "()' changes the string, so it" : "array methods") +
+                                       " can only be called on variables, fields or references");
                 break;
             }
             if (static_cast<int>(c.args.size()) != nargs) {
@@ -1993,8 +2008,8 @@ void Sema::checkExpr(ExprPtr& e) {
             for (auto& a : c.args) checkExpr(a);
             if (c.stringMethod == SM::None) {
                 diag_.error(c.loc, c.method.empty() ? "a string can't be called like a function"
-                                                    : "strings have no method '" + c.method +
-                                                          "'; they have size(), hash(), lower() and endswith(x)");
+                                                    : "strings have no method '" + c.method + "'; they have " +
+                                                          containerMethodList(Type::string()));
                 break;
             }
             if (static_cast<int>(c.args.size()) != nargs) {
@@ -2059,20 +2074,11 @@ void Sema::checkExpr(ExprPtr& e) {
         checkExpr(ix.index);
         if (!ix.object->type || !ix.index->type) break;
         const Type* at = ix.object->type;
-        if (at->isString()) { // s[i]: byte i as a u8, read-only, checked against s.size
-            if (!ix.index->type->isInteger()) {
-                diag_.error(ix.index->loc, "a string index must be an integer, not " + ix.index->type->name);
-                break;
-            }
-            if (!isLValue(*ix.object)) {
-                diag_.error(ix.loc, "'[...]' needs a string variable, field or element; store this string in a variable first");
-                break;
-            }
-            ix.type = Type::u8();
-            module_->usesArrays = true; // for the bounds check
+        if (at->isString() && !isLValue(*ix.object)) { // s[i]: byte i, a u8, like an array<u8>'s element
+            diag_.error(ix.loc, "'[...]' needs a string variable, field or element; store this string in a variable first");
             break;
         }
-        if (!at->isArray() && !at->isDynArray()) {
+        if (!at->isArray() && !at->isGrowable()) {
             diag_.error(ix.loc, "'[...]' needs an array, not " + at->name);
             break;
         }

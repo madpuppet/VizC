@@ -91,7 +91,7 @@ These are available in every VIZC program without an `extern` declaration:
 | `printChar(i32)` | Print one character code |
 | `printNewline()` | Print `\n` |
 | `exitProcess(i32)` | Exit immediately with a code |
-| `heapAllocations()` | Number of heap blocks (string buffers and lambda captures) currently allocated (returns `i32`; `0` when all are freed) |
+| `heapAllocations()` | Number of heap blocks (string, array and hashtable buffers and lambda captures) currently allocated (returns `i32`; `0` when all are freed) |
 | `file_...`, `dir_...` | Files and folders (see *Filesystem* below) |
 
 ### Filesystem
@@ -506,22 +506,30 @@ i32 useIt()
     With an unsigned index, countdown's step has to be a constant (`step -2`), since the index type can't
     hold a negative number.
   * `index` belongs to the loop. `return` works inside the body.
-* **Strings:** `string msg = "hello\n";` A string is 16 bytes: bytes 0..7 hold the size including the 0
-  terminator (so the buffer works as a C string), bytes 8..15 point to a heap buffer of that size. The empty
-  string, `""` or a `string s;` with no initialiser, is size 0 with no buffer.
+* **Strings:** `string msg = "hello\n";` A string is an `array<u8>` with extra methods. It has the same
+  16 bytes as a dynamic array: bytes 0..3 the size (in bytes), 4..7 the capacity, and 8..15 a pointer to a
+  heap buffer. There's no 0 terminator. The empty string, `""` or a `string s;` with no initialiser, is
+  size 0 with no buffer. `+=` grows the buffer by doubling, like `append`.
   * `+` joins strings and literals in any mix: `"hello " + name + "\n"`. `+=` appends.
   * Escapes: `\n \t \r \0 \\ \" \'` and `\xHH`.
   * Every string owns its buffer. `string b = a;` and `b = a;` copy it, and a string's buffer is freed when its
     block ends or its function returns. Temporaries, like the middle of `"a" + s + "b"` or a string built for a
     `string&` argument, are freed straight away.
-  * String methods work on variables, literals and temporaries alike:
-    * `s.size()` is the number of bytes in the string (an `i32`, not counting the terminator).
+  * Strings have every dynamic array method, with bytes (`u8`) as the elements: `s.capacity()`,
+    `s.append(b)`, `s.insert(i, b)`, `s.setsize(n)`, `s.setcapacity(n)`, `s.clear()` and `s.free()`. These
+    work on string variables, fields, elements and references, as they do for arrays.
+  * `string` and `array<u8>` are still different types, but a `string&` can refer to an `array<u8>` and an
+    `array<u8>&` to a string, since they're laid out the same: `string &text := bytes;`, or pass a string to
+    an `array<u8>&` parameter such as `file_read`'s.
+  * The string methods work on variables, literals and temporaries alike:
+    * `s.size()` is the number of bytes in the string (an `i32`).
     * `s.hash()` is its 64-bit FNV-1a hash, as an `i64`: the same text always gives the same hash, and
       `"".hash()` is the FNV offset basis (`0xcbf29ce484222325`).
     * `s.lower()` is a new string with the ASCII letters `A`-`Z` made lower case.
     * `s.endswith(x)` is `true` if s ends with the string `x` (an empty `x` always matches). Case matters, so
       `name.lower().endswith(".vc")` ignores it.
-  * `s[i]` reads byte `i` as a `u8`. The index is checked like an array's, and `s[i]` can't be assigned to.
+  * `s[i]` is byte `i`, a `u8`, which can be read and assigned (`s[0] = 72;`). The index is checked like an
+    array's. `iterate<i, b> s { };` visits every byte, and `iterate<i, b&> s { };` can change them.
   * Strings can be local variables, struct fields, array elements, hashtable items, references
     (`string &r := s;`) and reference parameters (`string &name`), and a `string&` parameter also accepts a
     temporary. They can't be globals, by-value parameters, return values or lambda captures yet. Use

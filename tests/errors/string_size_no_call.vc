@@ -1,2 +1,2 @@
-// expect: 'size' is a string method; call it with (): s.size()
+// expect: 'size' is a method of a string; call it with (): x.size()
 i32 main() { string s; return s.size; };

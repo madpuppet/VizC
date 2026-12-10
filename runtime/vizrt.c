@@ -196,17 +196,19 @@ void exitProcess(i32 code) { ExitProcess((u32)code); }
 
 /* ----------------------------------------------------------------------- strings */
 /*
- * A VIZC string is 16 bytes: bytes 0..7 hold the size including the 0 terminator (so the buffer can be
- * passed as a C string), bytes 8..15 point to a heap buffer of that size. The empty string is size 0 with
- * no buffer. Every string owns its buffer: copies duplicate it and vizcomp releases it at scope exit.
+ * A VIZC string is an array<u8> with extra methods: 16 bytes, bytes 0..3 the size (number of bytes),
+ * 4..7 the capacity, and 8..15 a pointer to a heap buffer of capacity bytes. There's no 0 terminator.
+ * The empty string has no buffer. Every string owns its buffer: copies duplicate it and vizcomp releases
+ * it at scope exit. The array functions below (vizc_arr_*) work on strings too, with an element size of 1.
  */
 
 typedef struct vizc_str {
-    u64 size;
+    i32 size;
+    i32 capacity;
     char* data;
 } vizc_str;
 
-static i32 rt_live_blocks; /* heap blocks (strings and lambda captures) not yet freed */
+static i32 rt_live_blocks; /* heap blocks (strings, arrays and lambda captures) not yet freed */
 
 static void* rt_alloc(u64 size) {
     void* p = HeapAlloc(GetProcessHeap(), 0, (usize)size);
@@ -224,47 +226,49 @@ static void rt_free(void* p) {
     --rt_live_blocks;
 }
 
-/* dst = the bytes (size includes the terminator), where dst holds nothing. */
-void vizc_str_set(vizc_str* dst, const char* bytes, u64 size) {
+/* dst = len bytes, where dst holds nothing. */
+void vizc_str_set(vizc_str* dst, const char* bytes, u64 len) {
     dst->size = 0;
+    dst->capacity = 0;
     dst->data = 0;
-    if (size <= 1) return; /* "" is the empty string */
-    dst->data = (char*)rt_alloc(size);
-    memcpy(dst->data, bytes, (usize)(size - 1));
-    dst->data[size - 1] = 0;
-    dst->size = size;
+    if (len == 0) return; /* "" is the empty string */
+    dst->data = (char*)rt_alloc(len);
+    memcpy(dst->data, bytes, (usize)len);
+    dst->size = dst->capacity = (i32)len;
 }
 
-void vizc_str_copy(vizc_str* dst, const vizc_str* src) { vizc_str_set(dst, src->data, src->size); }
+void vizc_str_copy(vizc_str* dst, const vizc_str* src) { vizc_str_set(dst, src->data, (u64)src->size); }
 
-/* Appends bytes (size includes the terminator) to dst. */
-void vizc_str_append(vizc_str* dst, const char* bytes, u64 size) {
-    if (size <= 1) return;
-    if (dst->size == 0) {
-        vizc_str_set(dst, bytes, size);
-        return;
+/* Appends len bytes to dst. A full string grows to double its capacity, or more if it needs it. */
+void vizc_str_append(vizc_str* dst, const char* bytes, u64 len) {
+    if (len == 0) return;
+    u64 total = (u64)dst->size + len;
+    if (total > (u64)dst->capacity) {
+        u64 cap = (u64)dst->capacity * 2;
+        if (cap < total) cap = total;
+        if (cap < 16) cap = 16;
+        char* buf = (char*)rt_alloc(cap);
+        if (dst->size > 0) memcpy(buf, dst->data, (usize)dst->size);
+        rt_free(dst->data);
+        dst->data = buf;
+        dst->capacity = (i32)cap;
     }
-    u64 total = dst->size + size - 1;
-    char* buf = (char*)rt_alloc(total);
-    memcpy(buf, dst->data, (usize)(dst->size - 1));
-    memcpy(buf + dst->size - 1, bytes, (usize)(size - 1));
-    buf[total - 1] = 0;
-    rt_free(dst->data);
-    dst->data = buf;
-    dst->size = total;
+    memcpy(dst->data + dst->size, bytes, (usize)len);
+    dst->size = (i32)total;
 }
 
-void vizc_str_append_str(vizc_str* dst, const vizc_str* src) { vizc_str_append(dst, src->data, src->size); }
+void vizc_str_append_str(vizc_str* dst, const vizc_str* src) { vizc_str_append(dst, src->data, (u64)src->size); }
 
 /* Frees the buffer and leaves the empty string. */
 void vizc_str_release(vizc_str* s) {
     rt_free(s->data);
     s->data = 0;
     s->size = 0;
+    s->capacity = 0;
 }
 
 void printString(const vizc_str* s) {
-    if (s->size > 1) rt_write(s->data, (usize)(s->size - 1));
+    if (s->size > 0) rt_write(s->data, (usize)s->size);
 }
 
 /* ------------------------------------------------------------------- formatting */
@@ -280,15 +284,7 @@ typedef struct vizc_fmtspec {
 } vizc_fmtspec;
 
 static void str_add(vizc_str* dst, const char* bytes, usize n) {
-    char buf[256];
-    while (n > 0) { /* vizc_str_append wants a size that includes a terminator */
-        usize chunk = n < 255 ? n : 255;
-        memcpy(buf, bytes, chunk);
-        buf[chunk] = 0;
-        vizc_str_append(dst, buf, chunk + 1);
-        bytes += chunk;
-        n -= chunk;
-    }
+    vizc_str_append(dst, bytes, (u64)n);
 }
 
 static void str_fill(vizc_str* dst, char ch, i32 n) {
@@ -482,7 +478,7 @@ void vizc_fmt_float(vizc_str* dst, double v, const vizc_fmtspec* s) {
 
 /* A string; a precision keeps at most that many bytes. */
 void vizc_fmt_str(vizc_str* dst, const vizc_str* str, const vizc_fmtspec* s) {
-    usize len = str->size > 1 ? (usize)(str->size - 1) : 0;
+    usize len = (usize)str->size;
     if (s->precision >= 0 && (usize)s->precision < len) len = (usize)s->precision;
     fmt_pad(dst, str->data, len, s, 0, 0);
 }
@@ -833,7 +829,7 @@ void* vizc_ht_next(const vizc_ht* t, i32* cursor, u64 slotSize, u64 itemOffset) 
     return 0;
 }
 
-/* s.hash: the 64-bit FNV-1a hash of a string's bytes (without the terminator). */
+/* s.hash(): the 64-bit FNV-1a hash of a string's bytes. */
 i64 vizc_hash_bytes(const char* bytes, u64 len) {
     u64 h = 0xcbf29ce484222325ULL;
     for (u64 i = 0; i < len; ++i) {
@@ -843,23 +839,23 @@ i64 vizc_hash_bytes(const char* bytes, u64 len) {
     return (i64)h;
 }
 
-i64 vizc_str_hash(const vizc_str* s) { return vizc_hash_bytes(s->data, s->size ? s->size - 1 : 0); }
+i64 vizc_str_hash(const vizc_str* s) { return vizc_hash_bytes(s->data, (u64)s->size); }
 
 /* s.lower(): ASCII A-Z become a-z, in place (on a new copy). */
 void vizc_str_lower(vizc_str* s) {
-    for (u64 i = 0; i + 1 < s->size; ++i)
+    for (i32 i = 0; i < s->size; ++i)
         if (s->data[i] >= 'A' && s->data[i] <= 'Z') s->data[i] = (char)(s->data[i] + 32);
 }
 
 /* s.endswith(suffix): 1 if s's last len bytes are suffix's (an empty suffix always matches). */
 i32 vizc_str_endswith(const vizc_str* s, const char* suffix, u64 len) {
-    u64 n = s->size ? s->size - 1 : 0;
+    u64 n = (u64)s->size;
     if (len > n) return 0;
     return memcmp(s->data + (n - len), suffix, (usize)len) == 0;
 }
 
 i32 vizc_str_endswith_str(const vizc_str* s, const vizc_str* suffix) {
-    return vizc_str_endswith(s, suffix->data, suffix->size ? suffix->size - 1 : 0);
+    return vizc_str_endswith(s, suffix->data, (u64)suffix->size);
 }
 
 /* An index outside 0..size-1: report it and exit with code 3. */

@@ -1,2 +1,2 @@
-// expect: iterate needs an array or a hashtable, not i32
+// expect: iterate needs an array, a string or a hashtable, not i32
 void f() { i32 n = 3; iterate<i, x> n { }; };
