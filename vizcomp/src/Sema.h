@@ -39,7 +39,7 @@ private:
     ValueCat category(const Expr& e) const;
     bool coerce(ExprPtr& e, const Type* to, const std::string& context);
     bool bindReference(ExprPtr& e, const Type* to, const std::string& context);
-    bool bindPointer(ExprPtr& e, const std::string& context);
+    bool bindPointer(ExprPtr& e, const std::string& context, bool raw = false);
     bool requireValue(Expr& e, const char* what);
     bool isLValue(const Expr& e) const { return e.cat != ValueCat::Value; } // can be referred to (maybe read-only)
     void checkArgs(std::vector<ExprPtr>& args, FuncDecl& fn, SourceLoc loc);

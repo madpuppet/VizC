@@ -1,0 +1,2 @@
+// expect: operator '<' can't be used on a rawptr
+i32 main() { rawptr a; rawptr b; bool x = a < b; return 0; };

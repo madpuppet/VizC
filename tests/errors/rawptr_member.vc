@@ -1,0 +1,2 @@
+// expect: a rawptr has no '.size'
+i32 main() { rawptr p; i32 n = p.size; return 0; };

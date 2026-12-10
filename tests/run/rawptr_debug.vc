@@ -1,0 +1,11 @@
+// flags: --debug
+// exit: 3
+// A reference bound to a null rawptr is empty, and a debug build reports its use.
+i32 main()
+{
+    rawptr none;
+    i32 &n := none;
+    print("{}\n", n.valid);
+    n = 5;
+    return 0;
+};

@@ -23,10 +23,11 @@ static const char* kEmptyFn =
     "{ [16 x i8] c\"\\00\\00\\00\\00\\00\\00\\00\\00\\00\\00\\00\\00\\00\\00\\00\\FF\", ptr null, ptr @vizc_fn_empty }";
 
 static std::string fieldDefault(const FieldDecl& f);
+static std::string constText(const ConstValue& cv, const Type* t);
 
 static std::string defaultValue(const Type* t) {
     if (t->isFunction()) return kEmptyFn;
-    if (t->isString() || t->isDynArray() || t->isHashTable() || t->isPointer() || t->isHandle())
+    if (t->isString() || t->isDynArray() || t->isHashTable() || t->isPointer() || t->isHandle() || t->isRawPtr())
         return "zeroinitializer"; // empty: size 0, no buffer (a pointer: points at nothing; a file: not open)
     if (t->isArray()) { // every element starts at its default; all-zero elements need no list
         std::string d = defaultValue(t->elem);
@@ -46,8 +47,15 @@ static std::string defaultValue(const Type* t) {
 // A field's starting value: its default (e.g. "i32 count = 5;"), or its type's.
 static std::string fieldDefault(const FieldDecl& f) {
     ConstValue cv;
-    if (f.init && evalConstant(*f.init, cv, nullptr)) return cv.isFloat ? llvmDouble(cv.f) : std::to_string(cv.i);
+    if (f.init && evalConstant(*f.init, cv, nullptr)) return constText(cv, f.type.type);
     return defaultValue(f.type.type);
+}
+
+// A constant of type t: a number, or for a rawptr (cast<rawptr>(n)) the address n.
+static std::string constText(const ConstValue& cv, const Type* t) {
+    if (cv.isFloat) return llvmDouble(cv.f);
+    if (t && t->isRawPtr()) return cv.i == 0 ? std::string("null") : "inttoptr (i64 " + std::to_string(cv.i) + " to ptr)";
+    return std::to_string(cv.i);
 }
 
 // i8/i16 values are extended to 32 bits at calls, as the C ABI expects (needed on non-Windows targets).
@@ -262,6 +270,7 @@ static int reflectKind(const Type* t) {
     case TypeKind::Pointer: return 19;
     case TypeKind::File: return 20;
     case TypeKind::Dir: return 21;
+    case TypeKind::RawPtr: return 22;
     }
     return 17;
 }
@@ -356,7 +365,7 @@ void IrGen::emitGlobal(const GlobalVarDecl& g) {
     if (g.init && g.init->kind == ExprKind::InitList) init = constInit(*g.init, t);
     else if (g.init) {
         ConstValue cv;
-        if (evalConstant(*g.init, cv, &diag_)) init = cv.isFloat ? llvmDouble(cv.f) : std::to_string(cv.i);
+        if (evalConstant(*g.init, cv, &diag_)) init = constText(cv, t);
     }
     out_ << g.sym.irName << " = dso_local global " << t->llvmName << " " << init << alignSuffix(t) << "\n";
 }
@@ -430,7 +439,7 @@ void IrGen::emitStmt(const Stmt& s) {
         }
         allocas_ << "  " << d.sym.irName << " = alloca " << t->llvmName << alignSuffix(t) << "\n";
         // Locals without an initialiser start at their type's default: zero, empty, or a struct's field defaults.
-        if (d.init && d.initIsBind) emitPointerBind(*d.init, d.sym.irName); // pointer p := object;
+        if (d.init && d.initIsBind) emitPointerBind(*d.init, d.sym.irName, t->isRawPtr()); // pointer p := object;
         else if (d.init) emitValueInto(*d.init, d.sym.irName);
         else body_ << "  store " << t->llvmName << " " << defaultValue(t) << ", ptr " << d.sym.irName << alignSuffix(t) << "\n";
         if (needsDrop(t)) owned_.back().push_back({d.sym.irName, t}); // freed when its block ends
@@ -441,7 +450,7 @@ void IrGen::emitStmt(const Stmt& s) {
         bool refVar = a.target->kind == ExprKind::VarRef && static_cast<const VarRefExpr&>(*a.target).sym->isRef;
         if (a.isBind && !refVar) { // p := object; for a pointer variable, field or element
             std::string dst = emitAddr(*a.target);
-            emitPointerBind(*a.value, dst);
+            emitPointerBind(*a.value, dst, a.target->type->isRawPtr());
             break;
         }
         if (a.isBind) { // store the new target's address in the reference's own slot
@@ -795,6 +804,10 @@ std::string IrGen::emitAddr(const Expr& e) {
     case ExprKind::PtrDeref: { // T &r := p; p's object if its reflect_type is T's, otherwise empty
         auto& d = static_cast<const PtrDerefExpr&>(e);
         std::string v = emitExpr(*d.pointer);
+        if (d.pointer->type->isRawPtr()) { // T &r := p; with a rawptr: p's address, unchecked
+            if (check) refCheck(v, e, "rawptr");
+            return v;
+        }
         std::string obj = tmp(), rt = tmp(), same = tmp(), r = tmp();
         body_ << "  " << obj << " = extractvalue %vizc.ptr " << v << ", 0\n";
         body_ << "  " << rt << " = extractvalue %vizc.ptr " << v << ", 1\n";
@@ -824,6 +837,12 @@ std::string IrGen::emitCast(const std::string& v, const Type* from, const Type* 
     if (from->isEnum()) from = Type::i32(); // an enum is held as an i32
     if (to->isEnum()) to = Type::i32();
     if (from == to) return v;
+    if (from->isRawPtr() || to->isRawPtr()) { // rawptr <-> i64/u64: the address as a number
+        std::string t = tmp();
+        body_ << "  " << t << " = " << (to->isRawPtr() ? "inttoptr i64 " : "ptrtoint ptr ") << v << " to "
+              << to->llvmName << "\n";
+        return t;
+    }
     if (to->isBool()) { // non-zero is true
         std::string t = tmp();
         body_ << "  " << t << " = icmp ne " << from->llvmName << " " << v << ", 0\n";
@@ -1052,7 +1071,7 @@ std::string IrGen::emitExpr(const Expr& e) {
     }
     case ExprKind::Valid: {
         const Expr& ref = *static_cast<const ValidExpr&>(e).ref;
-        if (ref.type->isHandle()) { // f.is_open(): is the handle non-null?
+        if (ref.type->isHandle() || ref.type->isRawPtr()) { // f.is_open(), p.valid: is the handle or pointer non-null?
             std::string v = emitExpr(ref), t = tmp();
             body_ << "  " << t << " = icmp ne ptr " << v << ", null\n";
             return t;
@@ -1289,7 +1308,7 @@ std::string IrGen::constInit(const Expr& e, const Type* t) {
     }
     ConstValue cv;
     if (!evalConstant(e, cv, &diag_)) return "zeroinitializer";
-    return cv.isFloat ? llvmDouble(cv.f) : std::to_string(cv.i);
+    return constText(cv, t);
 }
 
 // ---------------------------------------------------------------------- strings
@@ -1431,9 +1450,14 @@ void IrGen::emitValueInto(const Expr& e, const std::string& dst) {
 
 // pointer := object: its address and the reflect_type of its type. An empty reference gives an empty pointer
 // (no type either). pointer := pointer copies it.
-void IrGen::emitPointerBind(const Expr& e, const std::string& dst) {
-    if (e.type->isPointer()) {
+void IrGen::emitPointerBind(const Expr& e, const std::string& dst, bool raw) {
+    if (raw ? e.type->isRawPtr() : e.type->isPointer()) {
         emitValueInto(e, dst);
+        return;
+    }
+    if (raw) { // rawptr p := object; just its address (null for an empty reference)
+        std::string addr = addrNoRefCheck(e); // emits code, so before the store's text
+        body_ << "  store ptr " << addr << ", ptr " << dst << ", align 8\n";
         return;
     }
     std::string addr = addrNoRefCheck(e); // pointing at an empty reference isn't a use

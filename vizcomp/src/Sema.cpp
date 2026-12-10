@@ -151,6 +151,8 @@ bool Sema::resolveType(TypeRef& t, const char* context, bool allowVoid, bool all
             t.type = &en->second->type;
         } else if (t.name == "file" || t.name == "dir") {
             t.type = t.name == "file" ? Type::file() : Type::dir();
+        } else if (t.name == "rawptr") {
+            t.type = Type::rawptr();
         } else {
             diag_.error(t.loc, "unknown type '" + t.name + "'");
             return false;
@@ -375,7 +377,7 @@ std::string containerMethodList(const Type* t) {
 // The compiler emits one constant reflect_type per known type; x.reflect refers to it. All of it is read-only.
 void Sema::makeReflectionTypes(Module& m) {
     static const char* kinds[] = {"i8", "i16", "i32", "f32", "f64", "struct", "enum", "string", "array",
-                                  "function", "u8", "u16", "u32", "i64", "u64", "bool", "dynarray", "void", "hashtable", "pointer", "file", "dir"};
+                                  "function", "u8", "u16", "u32", "i64", "u64", "bool", "dynarray", "void", "hashtable", "pointer", "file", "dir", "rawptr"};
     auto en = std::make_unique<EnumDecl>();
     en->name = "ReflectionType";
     for (size_t i = 0; i < std::size(kinds); ++i) {
@@ -544,6 +546,16 @@ bool Sema::checkFormat(ExprPtr& e) {
     f->format = std::move(c.args[0]);
     size_t nargs = f->args.size();
     std::vector<bool> used(nargs, false);
+    // A rawptr prints as its address: it's formatted as a u64, in hex with 0x unless the spec says otherwise.
+    std::vector<bool> rawArg(nargs, false);
+    for (size_t i = 0; i < nargs; ++i) {
+        if (!f->args[i]->type->isRawPtr()) continue;
+        rawArg[i] = true;
+        SourceLoc loc = f->args[i]->loc;
+        auto cast = std::make_unique<CastExpr>(loc, typeRefOf(Type::u64(), loc), std::move(f->args[i]), true);
+        cast->type = Type::u64();
+        f->args[i] = std::move(cast);
+    }
     std::string text;
     int nextArg = 0;
     bool manual = false, automatic = false, ok = true;
@@ -618,7 +630,9 @@ bool Sema::checkFormat(ExprPtr& e) {
         if (k < spec.size()) { fail("'{" + field + "}' has an unknown format spec '" + spec + "'"); break; }
         // Check the spec against the argument's type.
         const Type* at = f->args[p.arg]->type;
-        std::string where = "'{" + field + "}' (argument " + std::to_string(p.arg + 1) + ", " + at->name + ")";
+        if (rawArg[p.arg] && s.type == 0) { s.type = 'x'; s.alt = 1; }
+        std::string where = "'{" + field + "}' (argument " + std::to_string(p.arg + 1) + ", " +
+                            (rawArg[p.arg] ? std::string("rawptr") : at->name) + ")";
         auto allowed = [&](const char* types) { return s.type == 0 || std::string(types).find(s.type) != std::string::npos; };
         if (at->isInteger() || at->isBool()) {
             const char* types = at->isBool() ? "sdxXbBo" : "dxXbBoc";
@@ -1060,9 +1074,9 @@ void Sema::checkStmt(Stmt& s) {
                 checkExpr(d.init);
                 if (typeOk) bindReference(d.init, d.type.type, "reference '" + d.name + "'");
             }
-        } else if (d.init && d.initIsBind && typeOk && d.type.type->isPointer()) {
-            checkExpr(d.init); // pointer p := object;
-            bindPointer(d.init, "pointer '" + d.name + "'");
+        } else if (d.init && d.initIsBind && typeOk && (d.type.type->isPointer() || d.type.type->isRawPtr())) {
+            checkExpr(d.init); // pointer p := object; rawptr p := object;
+            bindPointer(d.init, d.type.type->name + " '" + d.name + "'", d.type.type->isRawPtr());
         } else if (d.init && d.initIsBind) {
             diag_.error(d.init->loc, "':=' binds references and pointers, and '" + d.name + "' is not one; use '='");
         } else if (d.init && d.init->kind == ExprKind::InitList) {
@@ -1108,10 +1122,11 @@ void Sema::checkStmt(Stmt& s) {
         }
         if (a.compound.empty()) checkExpr(a.value); // a compound value is checked once the target is known good
         if (!a.target->type) break;
-        if (a.isBind && a.target->type->isPointer() && isLValue(*a.target) &&
+        if (a.isBind && (a.target->type->isPointer() || a.target->type->isRawPtr()) && isLValue(*a.target) &&
             !(a.target->kind == ExprKind::VarRef && static_cast<VarRefExpr&>(*a.target).sym &&
               static_cast<VarRefExpr&>(*a.target).sym->isRef)) {
-            bindPointer(a.value, "the pointer"); // p := object; points p at it (a pointer field or element too)
+            // p := object; points p at it (a pointer or rawptr field or element too)
+            bindPointer(a.value, "the " + a.target->type->name, a.target->type->isRawPtr());
             break;
         }
         if (a.isBind) {
@@ -1421,9 +1436,14 @@ bool Sema::coerce(ExprPtr& e, const Type* to, const std::string& context) {
         diag_.error(e->loc, "a void call has no value to use in " + context);
         return false;
     }
+    if (to->isRawPtr() && e->type->isInteger()) {
+        diag_.error(e->loc, "cannot convert " + e->type->name + " to rawptr in " + context +
+                                "; use cast<rawptr>(value), or test a rawptr with p.valid");
+        return false;
+    }
     if (e->type->isStruct() || to->isStruct() || e->type->isFunction() || to->isFunction() || e->type->isString() ||
         to->isString() || e->type->isArray() || to->isArray() || e->type->isDynArray() || to->isDynArray() ||
-        e->type->isHashTable() || to->isHashTable() || e->type->isPointer() || to->isPointer() || e->type->isHandle() || to->isHandle()) {
+        e->type->isHashTable() || to->isHashTable() || e->type->isPointer() || to->isPointer() || e->type->isHandle() || to->isHandle() || e->type->isRawPtr() || to->isRawPtr()) {
         diag_.error(e->loc, "cannot convert " + e->type->name + " to " + to->name + " in " + context);
         return false;
     }
@@ -1492,6 +1512,13 @@ bool Sema::coerce(ExprPtr& e, const Type* to, const std::string& context) {
 // or another reference (which binds to the same object). No conversions happen.
 bool Sema::bindReference(ExprPtr& e, const Type* to, const std::string& context) {
     if (!e->type) return false;
+    if (e->type->isRawPtr() && to && !to->isRawPtr()) {
+        // T &r := p; with a rawptr isn't checked: r refers to whatever is at p's address (empty if p is null).
+        SourceLoc loc = e->loc;
+        e = std::make_unique<PtrDerefExpr>(loc, std::move(e), to);
+        e->cat = ValueCat::Ref;
+        return true;
+    }
     if (e->type->isPointer() && to && !to->isPointer()) {
         // T &r := p; is checked when it runs: r refers to p's object if p points at a T, and is empty otherwise.
         seeType(to);
@@ -1524,9 +1551,10 @@ bool Sema::bindReference(ExprPtr& e, const Type* to, const std::string& context)
 
 // pointer p := object; points p at any object (a variable, field, element, 'this', or what a reference refers
 // to), remembering its type. p := q; with another pointer copies it.
-bool Sema::bindPointer(ExprPtr& e, const std::string& context) {
+// rawptr p := object; (raw) stores just the object's address, with no type; p := q; copies another rawptr.
+bool Sema::bindPointer(ExprPtr& e, const std::string& context, bool raw) {
     if (!e->type) return false;
-    if (e->type->isPointer()) return true;
+    if (raw ? e->type->isRawPtr() : e->type->isPointer()) return true;
     if (!isLValue(*e)) {
         diag_.error(e->loc, context + " must point at a variable, field or element, not a temporary value");
         return false;
@@ -1536,7 +1564,7 @@ bool Sema::bindPointer(ExprPtr& e, const std::string& context) {
                                       "reflect_type itself or copy the value first");
         return false;
     }
-    seeType(e->type);
+    if (!raw) seeType(e->type);
     return true;
 }
 
@@ -1645,6 +1673,11 @@ void Sema::checkExprKind(ExprPtr& e) {
             diag_.error(m.loc, m.object->type->name + "s have no '." + m.member + "'; they have is_open()");
             break;
         }
+        if (m.object->type->isRawPtr() && m.member != "valid" && m.member != "reflect") {
+            diag_.error(m.loc, "a rawptr has no '." + m.member + "'; it only has .valid (is it non-null?) and .reflect, and its "
+                               "address is cast<u64>(p)");
+            break;
+        }
         if (m.member == "valid") { // ref.valid: does the reference refer to something?
             bool isRef = false;
             if (m.object->kind == ExprKind::VarRef) {
@@ -1657,7 +1690,7 @@ void Sema::checkExprKind(ExprPtr& e) {
             } else if (m.object->kind == ExprKind::MethodCall) {
                 isRef = static_cast<MethodCallExpr&>(*m.object).hashMethod == MethodCallExpr::HashMethod::Find;
             }
-            if (m.object->type->isPointer()) isRef = true; // p.valid: does p point at something?
+            if (m.object->type->isPointer() || m.object->type->isRawPtr()) isRef = true; // p.valid: non-null?
             if (m.object->kind == ExprKind::Member && static_cast<MemberExpr&>(*m.object).pointerType) isRef = true;
             if (!isRef) {
                 diag_.error(m.loc, "'.valid' tests a reference, and this is a " + m.object->type->name +
@@ -1739,6 +1772,10 @@ void Sema::checkExprKind(ExprPtr& e) {
             diag_.error(u.loc, "unary '-' needs a number, not enum " + u.operand->type->name + "; use cast<i32>(value)");
             break;
         }
+        if (u.operand->type->isRawPtr()) {
+            diag_.error(u.loc, "unary '-' needs a number, not a rawptr");
+            break;
+        }
         u.type = u.operand->type;
         break;
     }
@@ -1816,8 +1853,13 @@ void Sema::checkExprKind(ExprPtr& e) {
 
         std::string ctx = std::string("operator '") + opSpelling(b.op) + "'";
         if (!coerce(b.lhs, common, ctx) || !coerce(b.rhs, common, ctx)) break;
+        if (common->isRawPtr() && b.op != Tok::EqEq && b.op != Tok::NotEq) {
+            diag_.error(b.loc, std::string("operator '") + opSpelling(b.op) + "' can't be used on a rawptr; rawptrs can only be "
+                                   "compared with == and != (cast<u64>(p) gives the address as a number)");
+            break;
+        }
         if (isComparison(b.op)) {
-            // == and != compare numbers or bools; < > <= >= compare numbers. Signed, unsigned or float
+            // == and != compare numbers or bools (and rawptrs); < > <= >= compare numbers. Signed, unsigned or float
             // comparison follows the operands' type. The result is a bool.
             if (common->isBool() && b.op != Tok::EqEq && b.op != Tok::NotEq) {
                 diag_.error(b.loc, std::string("operator '") + opSpelling(b.op) + "' can't compare bools; use == or !=");
@@ -1855,6 +1897,21 @@ void Sema::checkExprKind(ExprPtr& e) {
             const Type* other = c.target.type->isBool() ? c.operand->type : c.target.type;
             if (!other->isInteger() && !other->isBool()) {
                 diag_.error(c.loc, "cannot cast between bool and " + other->name + "; bools convert to and from integers");
+                break;
+            }
+            c.type = c.target.type;
+            break;
+        }
+        // rawptr converts to and from the 64-bit integers, so an address can be printed or made from a number.
+        if (c.target.type->isRawPtr() || c.operand->type->isRawPtr()) {
+            const Type* other = c.target.type->isRawPtr() ? c.operand->type : c.target.type;
+            if (c.target.type->isRawPtr() && c.operand->type->isInteger() && isLiteral(*c.operand)) {
+                if (!coerce(c.operand, Type::u64(), "cast<rawptr>")) break;
+                other = Type::u64();
+            }
+            if (!other->isRawPtr() && other != Type::i64() && other != Type::u64()) {
+                diag_.error(c.loc, "cannot cast between rawptr and " + other->name +
+                                       "; a rawptr converts to and from i64 and u64");
                 break;
             }
             c.type = c.target.type;

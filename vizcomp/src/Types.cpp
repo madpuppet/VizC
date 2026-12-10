@@ -94,6 +94,11 @@ const Type* Type::dir() {
     return &t;
 }
 
+const Type* Type::rawptr() {
+    static const Type t{TypeKind::RawPtr, "rawptr", "ptr", 64, 8, false};
+    return &t;
+}
+
 const Type* Type::string() {
     static const Type t = [] {
         Type s{TypeKind::String, "string", "%vizc.arr", 128, 8, false};

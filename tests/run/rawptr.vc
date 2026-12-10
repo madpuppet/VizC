@@ -1,0 +1,108 @@
+// rawptr: an 8-byte C pointer (void*), passed to and returned from extern functions.
+// These kernel32 functions take and return pointers; kernel32 is always linked.
+extern rawptr GetProcessHeap();
+extern rawptr HeapAlloc(rawptr heap, u32 flags, u64 bytes);
+extern u64 HeapSize(rawptr heap, u32 flags, rawptr memory);
+extern i32 HeapFree(rawptr heap, u32 flags, rawptr memory);
+extern rawptr GetModuleHandleA(rawptr name);
+extern i32 lstrlenA(rawptr text);
+
+struct Block
+{
+    rawptr memory;
+    u64 size = 32;
+};
+
+function bool IsSame(rawptr);
+
+rawptr global;
+
+rawptr pick(bool first, rawptr a, rawptr b)
+{
+    if (first) { return a; };
+    return b;
+};
+
+void clear(rawptr &p) { p = cast<rawptr>(0); };
+
+void bump(i64 &n) { n += 1; };
+
+struct Point { i32 x; i32 y; };
+
+i32 main()
+{
+    rawptr none;
+    print("{} {} {}\n", none.valid, global.valid, none);   // false false 0x0
+
+    rawptr heap = GetProcessHeap();
+    print("{}\n", heap.valid);                              // true
+    Block b;
+    print("{}\n", b.memory.valid);                          // false: fields start null
+    b.memory = HeapAlloc(heap, 8, b.size);                  // 8: HEAP_ZERO_MEMORY
+    print("{} {}\n", b.memory.valid, HeapSize(heap, 0, b.memory));  // true 32
+    print("{}\n", lstrlenA(b.memory));                      // 0: the block is zeroed
+
+    rawptr same = b.memory;
+    print("{} {} {}\n", same == b.memory, same != heap, same == none);  // true true false
+    print("{}\n", pick(false, heap, same) == same);         // true
+
+    array<rawptr, 2> pair = { heap, same };
+    array<rawptr> list;
+    list.append(heap);
+    list.append(same);
+    print("{} {}\n", pair[1] == list[1], list.size());      // true 2
+
+    hashtable<rawptr> table;
+    table.insert(1, same);
+    print("{}\n", table.find(1) == same);                   // true
+
+    IsSame isBlock = [same] (rawptr p) { return p == same; };
+    print("{} {}\n", isBlock(b.memory), isBlock(heap));     // true false
+
+    u64 address = cast<u64>(same);
+    rawptr back = cast<rawptr>(address);
+    print("{}\n", back == same);                            // true
+    print("{} {:x} {:d}\n", cast<rawptr>(0xff), cast<rawptr>(0x1234), cast<rawptr>(10));  // 0xff 1234 10
+    print("{}\n", cast<rawptr>(0) == none);                 // true
+
+    rawptr exe = GetModuleHandleA(none);
+    print("{}\n", exe.valid);                               // true
+
+    print("{} {}\n", none.reflect.name, none.reflect.size); // rawptr 8
+    print("{}\n", none.reflect.type);                       // rawptr
+    print("{}\n", Block.reflect.size);                      // 16
+
+    // := stores the address of a variable, field or element; a reference bound to a rawptr isn't checked.
+    i64 some_value = 64;
+    rawptr ptr := some_value;
+    i64 &some_int := ptr;
+    print("result {}\n", some_int);                        // result 64
+    some_int = 65;
+    bump(ptr);                                              // a rawptr passed to an i64& parameter
+    print("{}\n", some_value);                             // 66
+
+    Point pt = { 3, 4 };
+    array<Point, 2> pts = { { 1, 2 }, { 5, 6 } };
+    Block holder;
+    holder.memory := pts[1];                                // a rawptr field pointing at an element
+    Point &q := holder.memory;
+    q.y = 60;
+    print("{} {}\n", pts[1].x, pts[1].y);                   // 5 60
+    ptr := pt.y;
+    i32 &py := ptr;
+    print("{}\n", py);                                     // 4
+    rawptr copy := ptr;                                     // := with another rawptr copies it
+    print("{}\n", copy == ptr);                            // true
+    Point &pr := pt;
+    copy := pr;                                             // the object a reference refers to
+    q := copy;
+    print("{} {}\n", q.x, q.valid);                         // 3 true
+    rawptr empty;
+    Point &e := empty;
+    print("{}\n", e.valid);                                // false
+
+    print("{}\n", HeapFree(heap, 0, b.memory) != 0);        // true
+    clear(b.memory);
+    print("{}\n", b.memory.valid);                          // false
+    return 0;
+};
