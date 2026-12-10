@@ -364,7 +364,7 @@ StmtPtr Parser::parseStmt() {
     if ((check(Tok::Less) && peek(1).kind == Tok::LessEq) || (check(Tok::Greater) && peek(1).kind == Tok::GreaterEq))
         if (peek(1).loc.line == peek().loc.line && peek(1).loc.col == peek().loc.col + 1)
             shiftAssign = check(Tok::Less) ? Tok::Shl : Tok::Shr;
-    // "x += v" is "x = x + v", with x evaluated as an lvalue each time (it has no side effects).
+    // "x += v" works like "x = x + v", but x is only worked out once (see CompoundTargetExpr).
     if (check(Tok::PlusAssign) || check(Tok::MinusAssign) || check(Tok::StarAssign) || check(Tok::SlashAssign) ||
         shiftAssign != Tok::Eof) {
         const Token& op = advance();
@@ -379,12 +379,9 @@ StmtPtr Parser::parseStmt() {
             advance(); // the <= or >=
             spelling = shiftAssign == Tok::Shl ? "<<=" : ">>=";
         }
-        ExprPtr copy = cloneLValue(*e);
-        if (!copy)
-            fail(loc, "left side of '" + spelling + "' must be a variable, field or element, with no calls in it");
         ExprPtr rhs = parseExpr();
         expect(Tok::Semi, "after assignment");
-        auto value = std::make_unique<BinaryExpr>(loc, binOp, std::move(copy), std::move(rhs));
+        auto value = std::make_unique<BinaryExpr>(loc, binOp, std::make_unique<CompoundTargetExpr>(e->loc), std::move(rhs));
         auto a = std::make_unique<AssignStmt>(loc, std::move(e), std::move(value));
         a->compound = spelling;
         return a;
@@ -404,53 +401,6 @@ StmtPtr Parser::parseStmt() {
     return std::make_unique<ExprStmt>(loc, std::move(e));
 }
 
-// A fresh copy of the left side of a compound assignment: a variable, 'this', a field or an element,
-// with indexes made of variables and arithmetic. Anything with a call returns null, so that "x += v"
-// can become "x = x + v" without running a call twice.
-ExprPtr Parser::cloneLValue(const Expr& e) {
-    switch (e.kind) {
-    case ExprKind::IntLit: {
-        auto& l = static_cast<const IntLitExpr&>(e);
-        auto c = std::make_unique<IntLitExpr>(l.loc, l.value);
-        c->isU64Bits = l.isU64Bits;
-        return c;
-    }
-    case ExprKind::BoolLit: return std::make_unique<BoolLitExpr>(e.loc, static_cast<const BoolLitExpr&>(e).value);
-    case ExprKind::VarRef: return std::make_unique<VarRefExpr>(e.loc, static_cast<const VarRefExpr&>(e).name);
-    case ExprKind::This: return std::make_unique<ThisExpr>(e.loc);
-    case ExprKind::Member: {
-        auto& m = static_cast<const MemberExpr&>(e);
-        ExprPtr obj = cloneLValue(*m.object);
-        if (!obj) return nullptr;
-        return std::make_unique<MemberExpr>(m.loc, std::move(obj), m.member);
-    }
-    case ExprKind::Index: {
-        auto& ix = static_cast<const IndexExpr&>(e);
-        ExprPtr obj = cloneLValue(*ix.object), idx = cloneLValue(*ix.index);
-        if (!obj || !idx) return nullptr;
-        return std::make_unique<IndexExpr>(ix.loc, std::move(obj), std::move(idx));
-    }
-    case ExprKind::Unary: {
-        auto& u = static_cast<const UnaryExpr&>(e);
-        ExprPtr o = cloneLValue(*u.operand);
-        if (!o) return nullptr;
-        return std::make_unique<UnaryExpr>(u.loc, u.op, std::move(o));
-    }
-    case ExprKind::Binary: {
-        auto& b = static_cast<const BinaryExpr&>(e);
-        ExprPtr l = cloneLValue(*b.lhs), r = cloneLValue(*b.rhs);
-        if (!l || !r) return nullptr;
-        return std::make_unique<BinaryExpr>(b.loc, b.op, std::move(l), std::move(r));
-    }
-    case ExprKind::Cast: {
-        auto& c = static_cast<const CastExpr&>(e);
-        ExprPtr o = cloneLValue(*c.operand);
-        if (!o) return nullptr;
-        return std::make_unique<CastExpr>(c.loc, c.target, std::move(o), c.isImplicit);
-    }
-    default: return nullptr;
-    }
-}
 
 // if (cond) { ... } elif (cond) { ... } else { ... };
 StmtPtr Parser::parseIf() {

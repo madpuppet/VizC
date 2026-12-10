@@ -51,7 +51,7 @@ struct VarSymbol {
 
 // ---------------------------------------------------------------- expressions
 
-enum class ExprKind { IntLit, FloatLit, StringLit, BoolLit, Index, InitList, VarRef, This, Member, Unary, Binary, Call, MethodCall, Cast, Lambda, EnumValue, Reflect, Valid, Format, PtrDeref };
+enum class ExprKind { IntLit, FloatLit, StringLit, BoolLit, Index, InitList, VarRef, This, Member, Unary, Binary, Call, MethodCall, Cast, Lambda, EnumValue, Reflect, Valid, Format, PtrDeref, CompoundTarget };
 
 // What an expression is, beyond its type. Sema works it out once (Sema::category) and IrGen reads it.
 enum class ValueCat {
@@ -277,11 +277,18 @@ struct VarDeclStmt : Stmt {
 };
 
 // "target = value;" copies a value. "ref := object;" (isBind) points a reference at an object.
+// In "x op= v", the value is "<x> op v": this node stands for x's current value. IrGen works out x's
+// address once, loads it here, and stores the result back, so x's calls and checks run once.
+struct CompoundTargetExpr : Expr {
+    explicit CompoundTargetExpr(SourceLoc l) : Expr(ExprKind::CompoundTarget, l) {}
+};
+
 struct AssignStmt : Stmt {
     ExprPtr target;
     ExprPtr value;
     bool isBind = false;
-    std::string compound; // "+=" etc. when written as a compound assignment (value is then "target op rhs")
+    std::string compound; // "+=" etc. when written as a compound assignment: value is a BinaryExpr whose
+                          // left side is a CompoundTargetExpr
     AssignStmt(SourceLoc l, ExprPtr t, ExprPtr v)
         : Stmt(StmtKind::Assign, l), target(std::move(t)), value(std::move(v)) {}
 };

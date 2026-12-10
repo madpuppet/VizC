@@ -451,6 +451,20 @@ void IrGen::emitStmt(const Stmt& s) {
             break;
         }
         const Type* t = a.target->type;
+        if (!a.compound.empty()) { // x op= v: x's address once, then load, operate and store
+            std::string addr = emitAddr(*a.target);
+            auto& b = static_cast<const BinaryExpr&>(*a.value);
+            if (t->isString()) { // s += x appends in place
+                appendString(addr, *b.rhs);
+                break;
+            }
+            std::string saved = compoundAddr_;
+            compoundAddr_ = addr;
+            std::string v = emitExpr(*a.value);
+            compoundAddr_ = saved;
+            body_ << "  store " << t->llvmName << " " << v << ", ptr " << addr << alignSuffix(t) << "\n";
+            break;
+        }
         if (needsDrop(t) || a.value->kind == ExprKind::InitList || a.value->kind == ExprKind::Lambda) {
             // Build the new value aside first, since it may read the target (s = s + "x", a = { a[1], a[0] }),
             // then free what the target held and move the new value in.
@@ -1018,6 +1032,11 @@ std::string IrGen::emitExpr(const Expr& e) {
         return emitCall(*c.fn, &self, c.args);
     }
     case ExprKind::Lambda: break; // only stored into variables, by emitLambdaInto
+    case ExprKind::CompoundTarget: { // x's value in x op= v, from the address the assignment worked out
+        std::string t = tmp();
+        body_ << "  " << t << " = load " << e.type->llvmName << ", ptr " << compoundAddr_ << alignSuffix(e.type) << "\n";
+        return t;
+    }
     case ExprKind::EnumValue: return std::to_string(static_cast<const EnumValueExpr&>(e).value);
     case ExprKind::Format: { // print(fmt, args...): build the text, then print and free it
         auto& f = static_cast<const FormatExpr&>(e);

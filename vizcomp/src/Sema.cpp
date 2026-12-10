@@ -1106,7 +1106,7 @@ void Sema::checkStmt(Stmt& s) {
             checkInitList(a.value, a.target->type, "the left side");
             break;
         }
-        checkExpr(a.value);
+        if (a.compound.empty()) checkExpr(a.value); // a compound value is checked once the target is known good
         if (!a.target->type) break;
         if (a.isBind && a.target->type->isPointer() && isLValue(*a.target) &&
             !(a.target->kind == ExprKind::VarRef && static_cast<VarRefExpr&>(*a.target).sym &&
@@ -1125,12 +1125,18 @@ void Sema::checkStmt(Stmt& s) {
             break;
         }
         if (!isLValue(*a.target)) {
-            diag_.error(a.loc, "left side of '=' is not assignable");
+            diag_.error(a.loc, "left side of '" + (a.compound.empty() ? std::string("=") : a.compound) + "' is not assignable");
             break;
         }
         if (a.target->kind == ExprKind::This) {
             diag_.error(a.loc, "cannot assign to 'this'");
             break;
+        }
+        if (!a.compound.empty()) { // x op= v: check "<x> op v", where <x> has x's type
+            compoundTarget_ = a.target->type;
+            checkExpr(a.value);
+            compoundTarget_ = nullptr;
+            if (!a.value->type) break;
         }
         coerce(a.value, a.target->type, a.compound.empty() ? std::string("assignment") : "'" + a.compound + "'");
         break;
@@ -1562,6 +1568,7 @@ void Sema::checkExpr(ExprPtr& e) {
 
 void Sema::checkExprKind(ExprPtr& e) {
     switch (e->kind) {
+    case ExprKind::CompoundTarget: e->type = compoundTarget_; break;
     case ExprKind::IntLit: {
         // A literal is an i32 if it fits, else i64, else u64; it then adapts to the type it's used with.
         auto& lit = static_cast<IntLitExpr&>(*e);

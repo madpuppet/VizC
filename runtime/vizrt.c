@@ -186,11 +186,13 @@ void vizc_str_append(vizc_str* dst, const char* bytes, u64 len) {
         if (cap < 16) cap = 16;
         char* buf = (char*)rt_alloc(cap);
         if (dst->size > 0) memcpy(buf, dst->data, (usize)dst->size);
+        memcpy(buf + dst->size, bytes, (usize)len); /* before the old buffer goes: bytes may be in it (s += s) */
         rt_free(dst->data);
         dst->data = buf;
         dst->capacity = (i32)cap;
+    } else {
+        memmove(dst->data + dst->size, bytes, (usize)len);
     }
-    memcpy(dst->data + dst->size, bytes, (usize)len);
     dst->size = (i32)total;
 }
 

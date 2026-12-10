@@ -84,6 +84,7 @@ private:
     std::ostringstream allocas_; // hoisted into the entry block
     std::ostringstream body_;
     int tmpCounter_ = 0;
+    std::string compoundAddr_; // while emitting x op= v: the address of x
     std::unordered_map<const Type*, size_t> reflectIds_; // type -> its reflection id
     int labelCounter_ = 0;
     std::string curBlock_; // label of the basic block being emitted (for phi)

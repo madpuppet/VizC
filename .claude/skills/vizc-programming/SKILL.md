@@ -28,8 +28,6 @@ and `tests/run/*.vc` are working examples. Check them when this skill doesn't co
      function values can't be struct fields.
    - Nothing that holds a string can be a global or a lambda capture, and neither can dynamic arrays,
      hashtables or function values.
-   - Compound assignment targets can't contain calls: `t.find(h).value += 1;` is an error, so bind a
-     reference first.
 6. **The language is missing several C features.** There are no pointers, `for`, `break`, `continue`
    or `switch`. Use `countup`/`countdown`/`while`/`iterate`, plus a flag or an early `return`.
 7. **Declaration order doesn't matter, and there are no headers.** Every `.vc` file stands alone.
@@ -124,7 +122,8 @@ i32 main()
   It works on static arrays, dynamic arrays and hashtables.
   `iterate arr fn;` calls `fn(index, item)`, in the same order as the block form. The function type must
   take `(i32 index, T &item)` or `(i32 index, T item)`.
-- `x += v; -= *= /= <<= >>=` work on variables, fields, elements and references.
+- `x += v; -= *= /= <<= >>=` work on variables, fields, elements and references, and the target is worked
+  out once, so it can hold calls: `t.find(h).value += 1;`, `a[next()] += 2;`. `s += x` appends in place.
 - `v << s` and `v >> s` work on any integer type. `s` is a `u8`, so cast others: `v >> cast<u8>(n)`.
   `>>` keeps the sign for signed types. Shifting by the width or more gives 0 (or -1 for a negative `>>`).
 

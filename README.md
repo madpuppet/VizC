@@ -274,8 +274,10 @@ i32 useIt()
     0, or -1 for a negative signed value shifted right. Literals alone are worked out as `i64`, so
     `u64 big = 1 << 40;` is right.
   * `>>` is two touching `>`, so `array<array<i32,2>>` still closes both types.
-  Compound assignment `+= -= *= /= <<= >>=` works on variables, fields, array elements and references: `x += v` is `x = x + v`, so
-  `v` must have `x`'s type (`u8 b; b += cast<u8>(myInt);`).
+  * Compound assignment `+= -= *= /= <<= >>=` works on variables, fields, array elements and references.
+    `x += v` works like `x = x + v`, so `v` must have `x`'s type (`u8 b; b += cast<u8>(myInt);`), but `x` is
+    worked out once: calls and index checks in it run once, so `t.find(h).value += 1;` and `a[next()] += 2;`
+    work. `s += x` on a string appends in place, and `s += s` is safe.
 * **if:** `if (a > 0) { ... } elif (a == 0) { ... } else { ... };` The `elif` and `else` parts are optional,
   and the whole statement ends with `;`. A condition must be a `bool`, so write `if (x != 0)`, not `if (x)`.
   A function that returns from every branch, including an `else`, needs no `return` after the `if`.

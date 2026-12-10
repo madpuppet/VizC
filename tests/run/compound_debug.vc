@@ -1,0 +1,9 @@
+// flags: --debug
+// exit: 3
+// x op= v on an empty find() reports it once and exits with code 3 in a debug build.
+i32 main()
+{
+    hashtable<i32> t;
+    t.find(cast<i64>(5)) += 1;
+    return 0;
+};

@@ -1,0 +1,48 @@
+// x op= v works out x once: its calls run once and its checks happen once, so a target can hold calls.
+struct Item { string name; i32 value; };
+
+i32 calls = 0;
+i32 next() { calls += 1; return calls - 1; };
+
+void run()
+{
+    array<i32> a = { 10, 20, 30 };
+    a[next()] += 5;                           // next() runs once
+    a[next()] *= 2;
+    a[next()] -= 1;
+    print("{} {} {} calls {}\n", a[0], a[1], a[2], calls);
+
+    hashtable<Item> t;
+    t.insert("dog".hash(), { "Dog", 1 });
+    t.find("dog".hash()).value += 41;         // straight through a call
+    t.find("dog".hash()).name += "gy";
+    print("{} {}\n", t.find("dog".hash()).name, t.find("dog".hash()).value);
+
+    u32 bits = 3;
+    bits <<= 4;
+    bits >>= cast<u8>(next());                // shift by 3
+    print("{} calls {}\n", bits, calls);
+
+    string s = "ab";
+    s += s;                                   // appending a string to itself
+    s += s;
+    s += "!";
+    print("{} {}\n", s, s.size());
+
+    array<string> words = { "x", "y" };
+    words[next() - 4] += "z";                 // next() is 4 here
+    print("{} {} calls {}\n", words[0], words[1], calls);
+
+    f64 f = 1.5;
+    f /= 2.0;
+    u8 small = 250;
+    small += 10;                              // wraps in its own width
+    print("{} {}\n", f, small);
+};
+
+i32 main()
+{
+    run();
+    print("heap {}\n", heapAllocations());
+    return 0;
+};
