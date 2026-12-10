@@ -1,0 +1,2 @@
+// expect: cannot implicitly convert u64 to i32 in argument 1 of '.set_size()'
+i32 f() { array<i32> a; u64 n = 3; a.set_size(n); return 0; };

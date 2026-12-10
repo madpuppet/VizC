@@ -1,2 +1,2 @@
-// expect: arrays have no method 'push'; they have size(), capacity(), setsize(...)
+// expect: arrays have no method 'push'; they have size(), capacity(), set_size(...)
 i32 f() { array<i32> a; a.push(3); return 0; };

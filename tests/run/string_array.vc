@@ -23,14 +23,14 @@ void run()
     print("{}\n", s);
 
     string t = s;                               // copies are independent
-    t.setsize(2);
+    t.set_size(2);
     t += "y";
     print("{} {} {}\n", s, t, t.size());
 
     string grow;
     countup<i> 0..99 { grow.append(cast<u8>(97 + i % 26)); };
-    print("{} {} {}\n", grow.size(), grow.capacity() >= 100, grow.lower().endswith("uv"));
-    grow.setcapacity(3);
+    print("{} {} {}\n", grow.size(), grow.capacity() >= 100, grow.lower().ends_with("uv"));
+    grow.set_capacity(3);
     print("{} {}\n", grow, grow.capacity());
     grow.clear();
     print("[{}] {} {}\n", grow, grow.size(), grow.capacity());
@@ -45,7 +45,7 @@ void run()
     Named n = { "abc" };
     n.name.append(100);
     n.name[0] = 65;
-    print("{} {} {}\n", n.name, n.name.hash() == "Abcd".hash(), n.name.endswith("cd"));
+    print("{} {} {}\n", n.name, n.name.hash() == "Abcd".hash(), n.name.ends_with("cd"));
 
     array<string> list = { "x", "yz" };
     list[1].append(33);

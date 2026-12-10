@@ -40,7 +40,7 @@ i32 main()
     print("{}\n", cr);
 
     array<pointer> things;
-    things.setsize(3);
+    things.set_size(3);
     things[0] := count;
     things[1] := dog.name;
     things[2] := things[1];   // copies the pointer

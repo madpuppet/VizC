@@ -1,0 +1,2 @@
+// expect: arrays have no method 'setsize'; they have size(), capacity(), set_size(...)
+i32 f() { array<i32> a; a.setsize(3); return 0; };

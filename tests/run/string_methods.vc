@@ -1,13 +1,13 @@
-// String methods: size(), hash(), lower() and endswith(x), on variables, literals and temporaries.
+// String methods: size(), hash(), lower() and ends_with(x), on variables, literals and temporaries.
 void run()
 {
     string name = "Print_VC_Files.VC";
     string low = name.lower();
     print("{} {}\n", low, name);
-    print("{} {} {}\n", name.endswith(".VC"), name.endswith(".vc"), name.lower().endswith(".vc"));
+    print("{} {} {}\n", name.ends_with(".VC"), name.ends_with(".vc"), name.lower().ends_with(".vc"));
     string ext = ".vc";
-    print("{} {} {}\n", low.endswith(ext), low.endswith(""), "vc".endswith(".vc"));
-    print("{} {}\n", (name + "x").endswith("Cx"), name.endswith(ext + ""));
+    print("{} {} {}\n", low.ends_with(ext), low.ends_with(""), "vc".ends_with(".vc"));
+    print("{} {}\n", (name + "x").ends_with("Cx"), name.ends_with(ext + ""));
     string both = "A" + name.lower() + "B";
     both = both.lower();
     print("{} {} {}\n", both, both.size(), "".lower().size());

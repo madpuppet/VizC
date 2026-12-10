@@ -45,7 +45,7 @@ void demo()
 
     // structs, by reference and by copy
     array<Point> pts = { };
-    pts.setsize(3);
+    pts.set_size(3);
     iterate<n, p&> pts { p.x = n; p.y = n * n; };
     iterate<n, p> pts { print("{},{} ", p.x, p.y); };
     print("\n");                                             // 0,0 1,1 2,4

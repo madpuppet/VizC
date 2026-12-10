@@ -321,8 +321,8 @@ const ContainerMethod kContainerMethods[] = {
     // name                args static dyn  string hashtable
     {"size",                0, true,  true,  true,  true},
     {"capacity",            0, false, true,  true,  true},
-    {"setsize",             1, false, true,  true,  false},
-    {"setcapacity",         1, false, true,  true,  false},
+    {"set_size",             1, false, true,  true,  false},
+    {"set_capacity",         1, false, true,  true,  false},
     {"insert",              2, false, true,  true,  true},
     {"append",              1, false, true,  true,  false},
     {"remove",              1, false, true,  true,  true},
@@ -333,7 +333,7 @@ const ContainerMethod kContainerMethods[] = {
     {"free",                0, false, true,  true,  true},
     {"hash",                0, false, false, true,  false},
     {"lower",               0, false, false, true,  false},
-    {"endswith",            1, false, false, true,  false},
+    {"ends_with",            1, false, false, true,  false},
 };
 bool hasMethod(const ContainerMethod& m, const Type* t) {
     return t->isArray()       ? m.staticArray
@@ -1630,7 +1630,7 @@ void Sema::checkExpr(ExprPtr& e) {
             int args = containerMethodArgs(ct, m.member);
             if (args >= 0)
                 diag_.error(m.loc, "'" + m.member + "' is a method of " + what + "; call it with (): x." + m.member +
-                                       (m.member == "endswith" ? "(\".txt\")" : args ? "(...)" : "()"));
+                                       (m.member == "ends_with" ? "(\".txt\")" : args ? "(...)" : "()"));
             else
                 diag_.error(m.loc, std::string(ct->isHashTable() ? "hashtables" : ct->isString() ? "strings" : "arrays") +
                                        " have no '." + m.member + "'; they have " + containerMethodList(ct));
@@ -1892,7 +1892,7 @@ void Sema::checkExpr(ExprPtr& e) {
         }
         if ((c.object->type->isArray() || c.object->type->isGrowable()) && isReflectionPart(*c.object) &&
             !(c.object->type->isString() && (c.method == "size" || c.method == "hash" || c.method == "lower" ||
-                                             c.method == "endswith"))) {
+                                             c.method == "ends_with"))) {
             for (auto& a : c.args) checkExpr(a);
             diag_.error(c.loc, "reflection data is read-only; '." + c.method + "()' can't change it");
             break;
@@ -1904,7 +1904,7 @@ void Sema::checkExpr(ExprPtr& e) {
             // indexes are i32 like size().
             using AM = MethodCallExpr::ArrayMethod;
             static const struct { const char* name; AM m; int args; } methods[] = {
-                {"setsize", AM::SetSize, 1}, {"setcapacity", AM::SetCapacity, 1}, {"insert", AM::Insert, 2},
+                {"set_size", AM::SetSize, 1}, {"set_capacity", AM::SetCapacity, 1}, {"insert", AM::Insert, 2},
                 {"append", AM::Append, 1},   {"remove", AM::Remove, 1},           {"remove_unordered", AM::RemoveUnordered, 1},
                 {"clear", AM::Clear, 0},     {"free", AM::Free, 0},
             };
@@ -2002,10 +2002,10 @@ void Sema::checkExpr(ExprPtr& e) {
             break;
         }
         if (c.object->type->isString()) {
-            // s.size(), s.hash(), s.lower(), s.endswith(x): on any string, a literal or temporary too
+            // s.size(), s.hash(), s.lower(), s.ends_with(x): on any string, a literal or temporary too
             using SM = MethodCallExpr::StringMethod;
             static const struct { const char* name; SM m; int args; } methods[] = {
-                {"size", SM::Size, 0}, {"hash", SM::Hash, 0}, {"lower", SM::Lower, 0}, {"endswith", SM::EndsWith, 1}};
+                {"size", SM::Size, 0}, {"hash", SM::Hash, 0}, {"lower", SM::Lower, 0}, {"ends_with", SM::EndsWith, 1}};
             int nargs = -1;
             for (auto& m : methods)
                 if (c.method == m.name) {
@@ -2024,7 +2024,7 @@ void Sema::checkExpr(ExprPtr& e) {
                                        std::to_string(c.args.size()));
                 break;
             }
-            if (nargs == 1 && c.args[0]->type) coerce(c.args[0], Type::string(), "the argument of '.endswith()'");
+            if (nargs == 1 && c.args[0]->type) coerce(c.args[0], Type::string(), "the argument of '.ends_with()'");
             c.type = c.stringMethod == SM::Size ? Type::i32()
                      : c.stringMethod == SM::Hash ? Type::i64()
                      : c.stringMethod == SM::Lower ? Type::string()

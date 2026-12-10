@@ -52,7 +52,7 @@ void demo()
     {
         string piece = "x";
         s = s + piece;
-        v.setsize(v.size() - 1);
+        v.set_size(v.size() - 1);
     };
     print("{}\n", s);                     // xxxx
 };

@@ -40,7 +40,7 @@ void demo()
 
     // structs, and a reference to an array
     array<Point> pts = { };
-    pts.setsize(2);
+    pts.set_size(2);
     PointVisit fill = [] (i32 index, Point &p) { p.x = index + 1; p.y = 10 * (index + 1); };
     array<Point> &ref := pts;
     iterate ref fill;

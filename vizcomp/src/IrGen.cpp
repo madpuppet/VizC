@@ -1123,7 +1123,7 @@ std::string IrGen::tempSlot(const Type* t) {
     return s;
 }
 
-// a.setsize(n), a.setcapacity(n), a.insert(i, v), a.append(v), a.remove(i), a.remove_unordered(i), a.clear(), a.free()
+// a.set_size(n), a.set_capacity(n), a.insert(i, v), a.append(v), a.remove(i), a.remove_unordered(i), a.clear(), a.free()
 void IrGen::emitArrayMethod(const MethodCallExpr& c) {
     using AM = MethodCallExpr::ArrayMethod;
     const Type* et = c.object->type->elem;
@@ -1630,7 +1630,7 @@ std::string IrGen::stringPtr(const Expr& e, std::vector<std::string>& temps) {
     return t;
 }
 
-// s.size(), s.hash(), s.endswith(x), and s.lower() where a value is wanted (it's built and freed).
+// s.size(), s.hash(), s.ends_with(x), and s.lower() where a value is wanted (it's built and freed).
 // A literal's size and hash work on its constant directly.
 std::string IrGen::emitStringMethod(const MethodCallExpr& c) {
     using SM = MethodCallExpr::StringMethod;

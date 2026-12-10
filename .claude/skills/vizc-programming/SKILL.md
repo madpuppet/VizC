@@ -36,6 +36,7 @@ and `tests/run/*.vc` are working examples. Check them when this skill doesn't co
 8. **Strings, arrays and hashtables have methods, not properties.** Write `a.size()`, `a.capacity()`,
    `s.size()`, `s.hash()`. `a.size` without `()` is an error. (Struct fields, such as `reflect_type`'s
    `size`, are still read without `()`.)
+   Built-in method names put `_` between words: `set_size`, `set_capacity`, `remove_unordered`, `ends_with`.
 
 ## Types
 
@@ -44,7 +45,7 @@ and `tests/run/*.vc` are working examples. Check them when this skill doesn't co
 | `i8 u8 i16 u16 i32 u32 i64 u64` | Wrap in their own width; `/ %` are signed or unsigned to match |
 | `f32 f64` | IEEE floats; float to integer truncates |
 | `bool` | `true`/`false`, 1 byte; `cast<i32>(b)`, `cast<bool>(n)` |
-| `string` | An `array<u8>` with extra methods. Owns a heap buffer, with no 0 terminator; `+` joins, `+=` appends, copies duplicate, freed at scope exit. Has every array method (`s.size()`, `s.capacity()`, `s.append(b)`, `s.insert(i, b)`, `s.setsize(n)`, ...) plus `s.hash()`, `s.lower()`, `s.endswith(x)`. `s[i]` is a byte (u8) you can read and write |
+| `string` | An `array<u8>` with extra methods. Owns a heap buffer, with no 0 terminator; `+` joins, `+=` appends, copies duplicate, freed at scope exit. Has every array method (`s.size()`, `s.capacity()`, `s.append(b)`, `s.insert(i, b)`, `s.set_size(n)`, ...) plus `s.hash()`, `s.lower()`, `s.ends_with(x)`. `s[i]` is a byte (u8) you can read and write |
 | `array<T,N>` | Static array: N packed elements; `{ ... }` must have exactly N values; `a.size()` is N |
 | `array<T>` | Dynamic array: methods `a.size()`, `a.capacity()`, and more (see below) |
 | `hashtable<T>`, `hashtable<T&>` | Items (or references) keyed by an `i64` hash; see below |
@@ -91,7 +92,7 @@ i32 main()
     string name = "James";
     string msg = "hello " + name + "\n";
     i64 h = name.hash();                      // 64-bit FNV-1a; "Dog".hash() works too
-    bool vc = name.lower().endswith(".vc");   // string methods work on temporaries too
+    bool vc = name.lower().ends_with(".vc");   // string methods work on temporaries too
     name[0] = 106;                            // a string is an array<u8>: "james"
     name.append(33);                          // "james!"
     iterate<i, b> name { print("{:c}", b); };
@@ -131,10 +132,10 @@ i32 main()
   with code 3.
 - Dynamic array methods take `i32` counts and indexes:
   - `append(v)` and `insert(i, v)` double the capacity when the array is full, to at least 4.
-  - `setsize(n)` zeroes any new elements.
+  - `set_size(n)` zeroes any new elements.
   - `remove(i)` shifts the later elements down (keeps order); `remove_unordered(i)` moves the last
     element into slot `i` (faster). A removed element that owns memory is freed.
-  - `setcapacity(n)`, `clear()` (keeps the buffer) and `free()`.
+  - `set_capacity(n)`, `clear()` (keeps the buffer) and `free()`.
 - Elements can be numbers, bools, enums, strings, structs or static arrays, but not dynamic arrays,
   hashtables or function values.
 - `{ ... }` fills a static array, a dynamic array or a struct. For a struct the values go to its fields in
@@ -224,7 +225,7 @@ file_erase("out.txt");
 
 - Paths are UTF-8 strings, and literals work. Handles are `i64`, and 0 means the open failed.
 - A result can be ignored, as in `file_close(h);`.
-- There's no `==` on strings and there are no character literals. Use `name.lower().endswith(".txt")`,
+- There's no `==` on strings and there are no character literals. Use `name.lower().ends_with(".txt")`,
   `name.hash() == "x.txt".hash()` for a whole name, or `s[i]` with a code (`46` is `.`).
   `examples/print_vc_files.vc` is a complete program that lists a folder and reads files.
 

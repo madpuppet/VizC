@@ -341,6 +341,7 @@ i32 useIt()
   * Containers (arrays, hashtables and strings) have methods, not properties, so sizes always take `()`:
     `a.size()`, never `a.size`. Writing `a.size` is an error that says to add `()`. A static array has
     `size()` only.
+    Built-in method names put `_` between words: `set_size`, `set_capacity`, `remove_unordered`, `ends_with`.
   * `a[i]` reads and writes elements, with any integer index. Every index is checked: a constant index into
     a static array at compile time, anything else when it runs, which reports the index and size and exits
     with code 3.
@@ -350,15 +351,15 @@ i32 useIt()
     | --- | --- |
     | `a.append(v)` | Adds `v` at the end. A full array first doubles its capacity, to at least 4. |
     | `a.insert(i, v)` | Inserts `v` at index `i` (0 to `a.size()`), shifting the elements from `i` up by one. Grows like `append`. |
-    | `a.setsize(n)` | Sets the size to `n`. New elements are zeroed; past the capacity, the capacity grows to exactly `n`. |
-    | `a.setcapacity(n)` | Moves the elements to a new buffer of exactly `n` elements and frees the old one. If the size is above `n`, it's cut to `n`. |
+    | `a.set_size(n)` | Sets the size to `n`. New elements are zeroed; past the capacity, the capacity grows to exactly `n`. |
+    | `a.set_capacity(n)` | Moves the elements to a new buffer of exactly `n` elements and frees the old one. If the size is above `n`, it's cut to `n`. |
     | `a.remove(i)` | Removes element `i` and moves the elements above it down by one, keeping their order. |
     | `a.remove_unordered(i)` | Removes element `i` and moves the last element into its place. Quicker, but the order changes. |
     | `a.clear()` | Sets the size to 0 and keeps the capacity and buffer. |
     | `a.free()` | Sets size and capacity to 0 and frees the buffer. |
 
     `a.append(a[0])` is safe: the value is read before the buffer can move. An `insert` index outside 0 to
-    `a.size()`, a `remove` or `remove_unordered` index outside 0 to `a.size() - 1`, or a negative `setsize`/`setcapacity`, reports it and exits with code 3.
+    `a.size()`, a `remove` or `remove_unordered` index outside 0 to `a.size() - 1`, or a negative `set_size`/`set_capacity`, reports it and exits with code 3.
   * `iterate` loops over every element of a static or dynamic array, in order:
     ```
     iterate<index, item> myArray  { print("{}:{}\n", index, item); };
@@ -385,7 +386,7 @@ i32 useIt()
     buffer. Assigning a list replaces the contents. Dynamic arrays free their buffer when their block ends
     or their function returns, like strings, and `heapAllocations()` counts their buffers.
   * Elements can be numbers, bools, strings, structs or static arrays. Elements that hold strings are
-    copied with the array and freed when they're removed (`setsize`, `setcapacity`, `clear`, `free`) or when
+    copied with the array and freed when they're removed (`set_size`, `set_capacity`, `clear`, `free`) or when
     the array is. Static arrays can be locals, globals (with a list of constants, and no strings), struct
     fields, lambda captures (no strings) and reference parameters. Dynamic arrays can be locals, references
     and reference parameters (`array<i32> &values`).
@@ -513,7 +514,7 @@ i32 useIt()
     block ends or its function returns. Temporaries, like the middle of `"a" + s + "b"` or a string built for a
     `string&` argument, are freed straight away.
   * Strings have every dynamic array method, with bytes (`u8`) as the elements: `s.capacity()`,
-    `s.append(b)`, `s.insert(i, b)`, `s.setsize(n)`, `s.setcapacity(n)`, `s.clear()` and `s.free()`. These
+    `s.append(b)`, `s.insert(i, b)`, `s.set_size(n)`, `s.set_capacity(n)`, `s.clear()` and `s.free()`. These
     work on string variables, fields, elements and references, as they do for arrays.
   * `string` and `array<u8>` are still different types, but a `string&` can refer to an `array<u8>` and an
     `array<u8>&` to a string, since they're laid out the same: `string &text := bytes;`, or pass a string to
@@ -523,8 +524,8 @@ i32 useIt()
     * `s.hash()` is its 64-bit FNV-1a hash, as an `i64`: the same text always gives the same hash, and
       `"".hash()` is the FNV offset basis (`0xcbf29ce484222325`).
     * `s.lower()` is a new string with the ASCII letters `A`-`Z` made lower case.
-    * `s.endswith(x)` is `true` if s ends with the string `x` (an empty `x` always matches). Case matters, so
-      `name.lower().endswith(".vc")` ignores it.
+    * `s.ends_with(x)` is `true` if s ends with the string `x` (an empty `x` always matches). Case matters, so
+      `name.lower().ends_with(".vc")` ignores it.
   * `s[i]` is byte `i`, a `u8`, which can be read and assigned (`s[0] = 72;`). The index is checked like an
     array's. `iterate<i, b> s { };` visits every byte, and `iterate<i, b&> s { };` can change them.
   * Strings can be local variables, struct fields, array elements, hashtable items, references

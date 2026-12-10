@@ -40,7 +40,7 @@ i32 main()
     i32 found = 0;
     while (dir_getnext(dir, name, type) == file_error_code.Success)
     {
-        if (type == dir_entry_type.File && name.lower().endswith(".vc")) {   // any case, as Windows ignores it
+        if (type == dir_entry_type.File && name.lower().ends_with(".vc")) {   // any case, as Windows ignores it
             bool exists;
             i64 size;
             file_exists(name, exists, size, type);

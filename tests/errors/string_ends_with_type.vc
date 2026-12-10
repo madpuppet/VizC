@@ -1,0 +1,2 @@
+// expect: cannot convert i32 to string in the argument of '.ends_with()'
+i32 main() { string s; bool b = s.ends_with(3); return 0; };
