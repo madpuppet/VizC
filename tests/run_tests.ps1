@@ -1,7 +1,7 @@
 # Usage: tests\run_tests.ps1 [-VizComp <path>]
 # 1. Builds each tests\run\*.vc into its own exe, runs it, and checks that it prints exactly its
 #    .expected file and exits with the code on its "// exit: N" line (default 0). A "// flags: ..." line
-#    adds vizcomp options, e.g. --debug.
+#    adds vizcomp options, e.g. --debug, or {dir}\helper.c to compile and link a C file from the test's folder.
 # 2. Checks that --list keeps the .ll file next to the exe, --map writes the linker map, and unused
 #    functions are stripped from the exe.
 # 3. Builds tests\multi (two files importing one file) and checks it runs.
@@ -37,6 +37,7 @@ foreach ($f in Get-ChildItem "$PSScriptRoot\run\*.vc") {
     $exe = "$out\$name.exe"
     $flagsLine = Select-String -Path $f.FullName -Pattern '^// flags: (.*)' | Select-Object -First 1
     $flags = if ($flagsLine) { @($flagsLine.Matches[0].Groups[1].Value.Trim() -split '\s+') } else { @() }
+    $flags = @($flags | ForEach-Object { $_.Replace('{dir}', $f.DirectoryName) }) # {dir}: this test's folder
     $build = Invoke-Captured $VizComp (@($f.FullName, "-o", $exe) + $flags)
     if ($build.ExitCode -ne 0) { Write-Host "FAIL run\$name (build):`n$($build.Out)$($build.Err)"; $fail = $true; continue }
 

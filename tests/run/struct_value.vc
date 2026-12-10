@@ -1,0 +1,89 @@
+// Structs and unions passed by value: to VIZC functions, methods and lambdas, and to and from C
+// (struct_value_c.c), which follow the Windows x64 convention: 1, 2, 4 or 8 bytes in a register, anything
+// else as a pointer to a copy the caller makes.
+// flags: {dir}\struct_value_c.c
+
+struct S1 { u8 a; };
+struct S2 { u8 a; u8 b; };
+struct S4 { u16 a; u16 b; };
+struct S8 { f32 x; f32 y; };
+struct S12 { i32 a; i32 b; i32 c; };
+struct S16 { f64 x; f64 y; };
+struct S24 { i64 a; i64 b; i64 c; };
+
+extern i64 c_take1(S1 v);
+extern i64 c_take2(S2 v);
+extern i64 c_take4(S4 v);
+extern i64 c_take8(S8 v);
+extern i64 c_take12(S12 v);
+extern i64 c_take16(S16 v);
+extern i64 c_take24(S24 v);
+extern i64 c_mixed(i32 first, S8 small, f64 d, S24 big, S2 tiny, i64 last);
+extern i64 c_call_vizc();
+
+// Called from C.
+i64 vz_sum12(S12 v) { return cast<i64>(v.a + v.b + v.c); };
+i64 vz_sum24(S24 v) { v.a = 0; return v.a + v.b + v.c; };
+
+// A struct that owns memory: the callee gets its own copy and frees it.
+struct Named { string name; i32 count; };
+
+i32 rename(Named n)
+{
+    n.name += "!";              // changes only this copy
+    n.count += 1;
+    print("inside: {} {}\n", n.name, n.count);
+    return n.name.size();
+};
+
+union Bits { f32 f; u32 u; };
+u32 bitsOf(Bits b) { return b.u; };
+
+struct Vec2
+{
+    f32 x;
+    f32 y;
+    f32 dot(Vec2 o) { return x * o.x + y * o.y; };
+};
+
+function f32 Combine(Vec2 a, Vec2 b);
+
+i32 main()
+{
+    {
+        // VIZC into C, every size.
+        S1 s1 = { 7 };
+        S2 s2 = { 1, 2 };
+        S4 s4 = { 3, 4 };
+        S8 s8 = { 1.5, 2.5 };
+        S12 s12 = { 1, 2, 3 };
+        S16 s16 = { 1.25, 2.5 };
+        S24 s24 = { 100, 200, 300 };
+        print("{} {} {} {}\n", c_take1(s1), c_take2(s2), c_take4(s4), c_take8(s8));   // 7 1002 300004 15025
+        print("{} {} {}\n", c_take12(s12), c_take16(s16), c_take24(s24));             // 10203 375 600
+        print("{} {} {}\n", s24.a, s24.b, s24.c);       // 100 200 300: C changed only its copy
+        print("{}\n", c_mixed(1, s8, 3.0, s24, s2, 1000));                            // 1307
+        print("{}\n", c_take12({ 4, 5, 6 }));            // 40506: a { ... } list as the argument
+        S24 &ref := s24;
+        print("{}\n", c_take24(ref));                    // 600: a reference passes its object's value
+
+        // C into VIZC.
+        print("{}\n", c_call_vizc());                    // 6050
+
+        // VIZC into VIZC, with a struct that owns a string.
+        Named n = { "Rex", 1 };
+        print("{}\n", rename(n));                        // inside: Rex! 2, then 4
+        print("outside: {} {}\n", n.name, n.count);      // outside: Rex 1
+        countup<i> 1..3 { rename({ "Dog", i }); };       // inside: Dog! 2, 3, 4
+
+        Bits b = { 1.0 };
+        print("{:x}\n", bitsOf(b));                      // 3f800000
+
+        Vec2 a = { 1.0, 2.0 };
+        print("{}\n", a.dot({ 3.0, 4.0 }));              // 11.0
+        Combine add = [] (Vec2 p, Vec2 q) { return p.x + q.y; };
+        print("{}\n", add(a, { 0.0, 10.0 }));            // 11.0
+    }
+    print("{}\n", heapAllocations());                    // 0: every copy was freed
+    return 0;
+};

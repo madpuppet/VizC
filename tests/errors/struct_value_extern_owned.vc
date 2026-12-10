@@ -1,0 +1,4 @@
+// expect: extern 'take' can't take Named by value: it holds memory VIZC owns
+struct Named { string name; };
+extern void take(Named n);
+i32 main() { return 0; };

@@ -15,7 +15,9 @@ public:
 
 private:
     void collect(Module& m);
-    bool resolveType(TypeRef& t, const char* context, bool allowVoid, bool allowStruct);
+    // allowStructValue: a by-value struct or union (parameters), though not other aggregates.
+    bool resolveType(TypeRef& t, const char* context, bool allowVoid, bool allowStruct, bool allowStructValue = false);
+    void checkByValueParams(FuncDecl& fn);
     void checkStructCycles(Module& m);
     void checkEnum(EnumDecl& e);
     bool typeMember(ExprPtr& e);

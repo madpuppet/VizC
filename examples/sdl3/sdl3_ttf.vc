@@ -1,8 +1,6 @@
-// A small SDL3_ttf wrapper (SDL_ttf 3.2): fonts, and text drawn with a renderer text engine.
+// A small SDL3_ttf wrapper (SDL_ttf 3.2): fonts, text rendered once to a surface (then a texture), and text
+// drawn with a renderer text engine, which suits text that changes.
 // Link with -lSDL3_ttf as well as -lSDL3, and put SDL3_ttf.dll next to the exe (build.ps1 does both).
-//
-// It uses SDL_ttf's text engine API (TTF_CreateText / TTF_DrawRendererText) rather than rendering to a
-// surface: the surface functions take an SDL_Color by value, and VIZC can't pass a struct by value to C yet.
 import "sdl3.vc";
 
 enum TTF_FontStyleFlags : u32
@@ -20,6 +18,9 @@ extern void TTF_Quit();
 extern rawptr TTF_OpenFont(rawptr file, f32 ptsize);                  // TTF_Font*
 extern void TTF_CloseFont(rawptr font);
 extern void TTF_SetFontStyle(rawptr font, TTF_FontStyleFlags style);
+
+// Renders UTF-8 text in colour fg (an SDL_Color passed by value) to a new SDL_Surface*, which the caller destroys.
+extern rawptr TTF_RenderText_Blended(rawptr font, rawptr text, u64 length, SDL_Color fg);
 
 extern rawptr TTF_CreateRendererTextEngine(rawptr renderer);          // TTF_TextEngine*
 extern void TTF_DestroyRendererTextEngine(rawptr engine);
@@ -43,6 +44,12 @@ rawptr ttf_open_font(string &path, f32 ptsize)
 rawptr ttf_create_text(rawptr engine, rawptr font, string &text)
 {
     return TTF_CreateText(engine, font, text.cstr(), cast<u64>(text.size()));
+};
+
+// TTF_RenderText_Blended with a VIZC string: an SDL_Surface* to turn into a texture and destroy.
+rawptr ttf_render_blended(rawptr font, string &text, SDL_Color fg)
+{
+    return TTF_RenderText_Blended(font, text.cstr(), cast<u64>(text.size()), fg);
 };
 
 // Replaces a TTF_Text's string.

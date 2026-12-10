@@ -96,7 +96,8 @@ void Sema::run(Module& m) {
 }
 
 // allowStruct also covers function types: both are passed by reference, never by value.
-bool Sema::resolveType(TypeRef& t, const char* context, bool allowVoid, bool allowStruct) {
+// allowStructValue allows a struct or union by value (a parameter), but not other aggregates.
+bool Sema::resolveType(TypeRef& t, const char* context, bool allowVoid, bool allowStruct, bool allowStructValue) {
     if (!t.type && t.elem && t.isHashTable) { // hashtable<T> or hashtable<T&>
         if (!resolveType(*t.elem, "a hashtable item type", false, true)) return false;
         const Type* et = t.elem->type;
@@ -192,7 +193,7 @@ bool Sema::resolveType(TypeRef& t, const char* context, bool allowVoid, bool all
         diag_.error(t.loc, std::string("'void' is not allowed as ") + context);
         return false;
     }
-    if (t.type->isStruct() && !allowStruct) {
+    if (t.type->isStruct() && !allowStruct && !allowStructValue) {
         diag_.error(t.loc, "struct type '" + t.name + "' is not supported as " + context +
                                " yet (pass a struct to a method instead)");
         return false;
@@ -782,7 +783,7 @@ void Sema::collect(Module& m) {
     for (auto& f : m.funcTypes) {
         resolveType(f->sig.ret, "a return type", true, false);
         if (f->sig.ret.isRef) diag_.error(f->sig.ret.loc, "functions can't return references yet");
-        for (auto& p : f->sig.params) resolveType(p.type, "a parameter type", false, p.type.isRef);
+        for (auto& p : f->sig.params) resolveType(p.type, "a parameter type", false, p.type.isRef, true);
     }
 
     for (auto& s : m.structs) {
@@ -952,10 +953,24 @@ void Sema::declareFunction(FuncDecl& fn) {
     if (fn.ret.isRef) diag_.error(fn.ret.loc, "functions can't return references yet");
     for (size_t i = 0; i < fn.params.size(); ++i) {
         auto& p = fn.params[i];
-        // Structs can't be passed by value yet, but can be passed by reference: "Counter &c".
-        resolveType(p.type, "a parameter type", false, p.type.isRef);
+        // Structs and unions can be passed by value ("Point p", a copy) or by reference ("Counter &c").
+        resolveType(p.type, "a parameter type", false, p.type.isRef, true);
         for (size_t j = 0; j < i; ++j)
             if (fn.params[j].name == p.name) diag_.error(p.loc, "duplicate parameter '" + p.name + "'");
+    }
+    checkByValueParams(fn);
+}
+
+// A struct passed by value to a C function is copied byte for byte, so it must be plain data: C can't copy or
+// free what a VIZC string or array owns. (A VIZC function gets its own copy, and frees it when it returns.)
+void Sema::checkByValueParams(FuncDecl& fn) {
+    if (!fn.isExtern) return;
+    for (auto& p : fn.params) {
+        const Type* t = p.type.type;
+        if (!t || p.type.isRef || !t->isStruct() || !needsDrop(t)) continue;
+        diag_.error(p.loc, "extern '" + fn.name + "' can't take " + t->name + " by value: it holds memory VIZC owns "
+                           "(a string or array), which C can't copy or free; pass plain-data structs by value, or this one "
+                           "by reference (" + t->name + " &" + p.name + ")");
     }
 }
 
@@ -1620,9 +1635,15 @@ void Sema::checkArgs(std::vector<ExprPtr>& args, FuncDecl& fn, SourceLoc loc) {
                              std::to_string(args.size()));
     }
     for (size_t i = 0; i < args.size(); ++i) {
+        std::string what = "argument " + std::to_string(i + 1) + " of '" + display + "'";
+        // f({ 1, 2 }): a { ... } list makes a struct passed by value.
+        if (args[i]->kind == ExprKind::InitList && i < fn.params.size() && fn.params[i].type.type &&
+            !fn.params[i].type.isRef && fn.params[i].type.type->isStruct()) {
+            checkInitList(args[i], fn.params[i].type.type, what);
+            continue;
+        }
         checkExpr(args[i]);
         if (i >= fn.params.size() || !fn.params[i].type.type) continue;
-        std::string what = "argument " + std::to_string(i + 1) + " of '" + display + "'";
         // A string temporary ("a" + s) can be passed to a string& parameter; it's freed after the call.
         if (fn.params[i].type.isRef && fn.params[i].type.type->isString() && args[i]->type &&
             args[i]->type->isString() && !isLValue(*args[i]))
@@ -2481,7 +2502,7 @@ void Sema::checkLambda(LambdaExpr& l, const Type* fnType) {
     auto spell = [](const TypeRef& t) { return (t.type ? t.type->name : t.name) + (t.isRef ? "&" : ""); };
     for (size_t i = 0; i < fn.params.size(); ++i) {
         auto& p = fn.params[i];
-        resolveType(p.type, "a parameter type", false, p.type.isRef);
+        resolveType(p.type, "a parameter type", false, p.type.isRef, true);
         for (size_t j = 0; j < i; ++j)
             if (fn.params[j].name == p.name) diag_.error(p.loc, "duplicate parameter '" + p.name + "'");
         if (i < sig.params.size() && p.type.type && sig.params[i].type.type &&

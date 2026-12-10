@@ -3,8 +3,8 @@
 // next to the exe (see build.ps1 here).
 //
 // SDL3 functions that can fail return a C bool (1 byte, as VIZC's bool); call sdl_report to print why.
-// Pointers to SDL objects (SDL_Window*, SDL_Renderer*) are rawptrs; pointers to small structs are passed as
-// VIZC references.
+// Pointers to SDL objects (SDL_Window*, SDL_Renderer*, SDL_Texture*) are rawptrs; pointers to small structs are
+// passed as VIZC references, and structs C takes by value (SDL_Color) are passed by value.
 
 // ------------------------------------------------------------------ flags
 
@@ -99,6 +99,15 @@ struct SDL_FRect
     f32 h;
 };
 
+// An RGBA colour, passed to C by value (4 bytes, so in a register).
+struct SDL_Color
+{
+    u8 r;
+    u8 g;
+    u8 b;
+    u8 a;
+};
+
 // ------------------------------------------------------------------ functions
 
 extern bool SDL_Init(SDL_InitFlags flags);
@@ -114,6 +123,13 @@ extern bool SDL_SetRenderDrawColor(rawptr renderer, u8 r, u8 g, u8 b, u8 a);
 extern bool SDL_RenderClear(rawptr renderer);
 extern bool SDL_RenderFillRect(rawptr renderer, SDL_FRect &rect);
 extern bool SDL_RenderPresent(rawptr renderer);
+
+extern rawptr SDL_CreateTextureFromSurface(rawptr renderer, rawptr surface);   // SDL_Texture*
+extern void SDL_DestroyTexture(rawptr texture);
+extern bool SDL_GetTextureSize(rawptr texture, f32 &w, f32 &h);
+// srcrect may be null (the whole texture): a rawptr, made with `rawptr src := rect;` when there is one.
+extern bool SDL_RenderTexture(rawptr renderer, rawptr texture, rawptr srcrect, SDL_FRect &dstrect);
+extern void SDL_DestroySurface(rawptr surface);
 
 extern bool SDL_PollEvent(SDL_Event &event);  // true if it filled event
 extern u64 SDL_GetTicks();                    // milliseconds since SDL_Init

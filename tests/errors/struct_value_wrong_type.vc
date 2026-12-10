@@ -1,0 +1,5 @@
+// expect: argument 1 of 'f'
+struct A { i32 x; };
+struct B { i32 x; };
+void f(A a) { };
+i32 main() { B b; f(b); return 0; };

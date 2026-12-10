@@ -30,6 +30,7 @@ private:
     void emitDeclaration(const FuncDecl& fn);
     void emitEntryPoint();
     std::string signature(const FuncDecl& fn, bool withNames);
+    std::string paramIrType(const TypeRef& t); // a parameter's LLVM type, following the C convention for structs
 
     void emitStmt(const Stmt& s);
     std::string emitExpr(const Expr& e);   // returns an operand: constant or %temp

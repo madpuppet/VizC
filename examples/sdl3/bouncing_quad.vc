@@ -1,6 +1,6 @@
 // Opens a borderless 800x600 SDL3 window, bounces a coloured quad off its edges for a few seconds, then
-// closes. Text drawn with SDL3_ttf shows a title, live frame/fps/bounce counts, and a label riding on the
-// quad. Escape or a quit event ends it early. Build and run with build.ps1 in this folder.
+// closes. Text drawn with SDL3_ttf shows a title (rendered once to a texture, with an SDL_Color passed by
+// value), live frame/fps/bounce counts, and a label riding on the quad (TTF_Text, drawn each frame). Escape or a quit event ends it early. Build and run with build.ps1 in this folder.
 import "sdl3.vc";
 import "sdl3_ttf.vc";
 
@@ -12,7 +12,7 @@ struct Scene
     rawptr engine;
     rawptr titleFont;
     rawptr smallFont;
-    rawptr title;
+    rawptr title;                        // SDL_Texture*
     rawptr stats;
     rawptr label;
     bool ttf;
@@ -21,7 +21,7 @@ struct Scene
     {
         if (label.valid) { TTF_DestroyText(label); };
         if (stats.valid) { TTF_DestroyText(stats); };
-        if (title.valid) { TTF_DestroyText(title); };
+        if (title.valid) { SDL_DestroyTexture(title); };
         if (smallFont.valid) { TTF_CloseFont(smallFont); };
         if (titleFont.valid) { TTF_CloseFont(titleFont); };
         if (engine.valid) { TTF_DestroyRendererTextEngine(engine); };
@@ -64,12 +64,20 @@ i32 main()
     scene.engine = TTF_CreateRendererTextEngine(scene.renderer);
     if (!scene.engine.valid) { return fail(scene, "TTF_CreateRendererTextEngine"); };
 
-    scene.title = ttf_create_text(scene.engine, scene.titleFont, "VIZC + SDL3_ttf");
+    // The title never changes: render it once to a surface, and make a texture from that.
+    SDL_Color titleColour = { 240, 240, 255, 255 };
+    rawptr surface = ttf_render_blended(scene.titleFont, "VIZC + SDL3_ttf", titleColour);
+    if (!surface.valid) { return fail(scene, "TTF_RenderText_Blended"); };
+    scene.title = SDL_CreateTextureFromSurface(scene.renderer, surface);
+    SDL_DestroySurface(surface);
+    if (!scene.title.valid) { return fail(scene, "SDL_CreateTextureFromSurface"); };
+    SDL_FRect titleRect = { 20.0, 14.0, 0.0, 0.0 };
+    if (!SDL_GetTextureSize(scene.title, titleRect.w, titleRect.h)) { return fail(scene, "SDL_GetTextureSize"); };
+
     scene.stats = ttf_create_text(scene.engine, scene.smallFont, "starting");
     scene.label = ttf_create_text(scene.engine, scene.smallFont, "VIZC");
-    if (!scene.title.valid || !scene.stats.valid || !scene.label.valid) { return fail(scene, "TTF_CreateText"); };
-    bool coloured = TTF_SetTextColor(scene.title, 240, 240, 255, 255) &&
-                    TTF_SetTextColor(scene.stats, 150, 200, 255, 255) &&
+    if (!scene.stats.valid || !scene.label.valid) { return fail(scene, "TTF_CreateText"); };
+    bool coloured = TTF_SetTextColor(scene.stats, 150, 200, 255, 255) &&
                     TTF_SetTextColor(scene.label, 20, 20, 40, 255);
     if (!coloured) { return fail(scene, "TTF_SetTextColor"); };
     i32 labelW = 0;
@@ -134,7 +142,7 @@ i32 main()
                   SDL_SetRenderDrawColor(scene.renderer, red, green, 220, 255) &&
                   SDL_RenderFillRect(scene.renderer, quad) &&
                   TTF_DrawRendererText(scene.label, labelX, labelY) &&
-                  TTF_DrawRendererText(scene.title, 20.0, 14.0) &&
+                  SDL_RenderTexture(scene.renderer, scene.title, cast<rawptr>(0), titleRect) &&
                   TTF_DrawRendererText(scene.stats, 22.0, 56.0) &&
                   SDL_RenderPresent(scene.renderer);
         if (!ok) { sdl_report("drawing"); running = false; result = 1; };

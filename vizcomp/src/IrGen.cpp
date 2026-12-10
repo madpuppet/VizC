@@ -400,11 +400,31 @@ std::string IrGen::signature(const FuncDecl& fn, bool withNames) {
     for (auto& p : fn.params) {
         if (!first) s += ", ";
         first = false;
-        s += p.type.isRef ? std::string("ptr noundef") // references pass an address
-                          : p.type.type->llvmName + ext(p.type.type) + " noundef";
+        s += paramIrType(p.type);
         if (withNames) s += " " + p.sym.irName + ".in";
     }
     return s + ")";
+}
+
+// A struct (or union) passed by value travels as C passes it on Windows x64: one of 1, 2, 4 or 8 bytes in an
+// integer register (this gives its LLVM type, e.g. "i64"); any other size as a pointer to a copy the caller
+// made (""). VIZC functions use the same convention, so they can be called from C and C can call them.
+static std::string structRegister(const Type* t) {
+    unsigned n = typeSize(t);
+    return n == 1 || n == 2 || n == 4 || n == 8 ? "i" + std::to_string(n * 8) : "";
+}
+
+static bool isStructValue(const TypeRef& t) { return !t.isRef && t.type && t.type->isStruct(); }
+
+// A parameter's LLVM type and attributes: an address for a reference or a struct too large for a register.
+// A struct in a register isn't noundef, as its padding bytes may be undefined (clang does the same).
+std::string IrGen::paramIrType(const TypeRef& t) {
+    if (t.isRef) return "ptr noundef"; // references pass an address
+    if (isStructValue(t)) {
+        std::string reg = structRegister(t.type);
+        return reg.empty() ? "ptr noundef" : reg;
+    }
+    return t.type->llvmName + ext(t.type) + " noundef";
 }
 
 void IrGen::emitDeclaration(const FuncDecl& fn) { out_ << "declare " << signature(fn, false) << "\n"; }
@@ -419,7 +439,22 @@ void IrGen::emitFunction(const FuncDecl& fn) {
     owned_.clear();
 
     // Parameters live in stack slots like any local; LLVM's mem2reg cleans this up.
+    owned_.emplace_back(); // the parameters' scope: a struct passed by value is this function's to free
     for (auto& p : fn.params) {
+        if (isStructValue(p.type)) {
+            // Its own copy: from the register's bytes, or from the copy the caller made (which the caller
+            // doesn't free: whatever it owns now belongs to this function, and is freed when it returns).
+            const Type* t = p.type.type;
+            allocas_ << "  " << p.sym.irName << " = alloca " << t->llvmName << alignSuffix(t) << "\n";
+            std::string reg = structRegister(t);
+            if (!reg.empty())
+                body_ << "  store " << reg << " " << p.sym.irName << ".in, ptr " << p.sym.irName << alignSuffix(t) << "\n";
+            else
+                body_ << "  call void @llvm.memcpy.p0.p0.i64(ptr " << p.sym.irName << ", ptr " << p.sym.irName
+                      << ".in, i64 " << typeSize(t) << ", i1 false)\n";
+            if (needsDrop(t)) owned_.back().push_back({p.sym.irName, t});
+            continue;
+        }
         std::string ty = p.sym.isRef ? "ptr" : p.type.type->llvmName;
         std::string align = p.sym.isRef ? ", align 8" : alignSuffix(p.type.type);
         allocas_ << "  " << p.sym.irName << " = alloca " << ty << align << "\n";
@@ -427,6 +462,8 @@ void IrGen::emitFunction(const FuncDecl& fn) {
     }
 
     emitStmt(*fn.body);
+    if (!terminated_) releaseScopes(0); // falling off the end of a void function
+    owned_.pop_back();
     if (!terminated_) {
         if (fn.ret.type->isVoid()) body_ << "  ret void\n";
         else body_ << "  unreachable\n"; // Sema already reported the missing return
@@ -902,8 +939,7 @@ std::string IrGen::emitCall(const FuncDecl& fn, const std::string* thisPtr, cons
     for (size_t i = 0; i < args.size(); ++i) {
         if (!first) call += ", ";
         first = false;
-        bool byRef = i < fn.params.size() && fn.params[i].type.isRef;
-        call += (byRef ? std::string("ptr") : args[i]->type->llvmName + ext(args[i]->type)) + " noundef " + vals[i];
+        call += paramIrType(fn.params[i].type) + " " + vals[i];
     }
     call += ")";
     std::string t;
@@ -920,6 +956,23 @@ std::string IrGen::emitCall(const FuncDecl& fn, const std::string* thisPtr, cons
 // An argument's operand. A string temporary passed to a string& parameter is built in a temporary
 // slot that the caller releases after the call.
 std::string IrGen::callArg(const Param& p, const Expr& arg, std::vector<std::string>& temps) {
+    if (isStructValue(p.type)) {
+        // A struct by value. In a register: its bytes, loaded as an integer (it's plain data, as anything
+        // that owns memory is at least 16 bytes). Otherwise: a fresh copy for the callee, which frees it.
+        const Type* t = p.type.type;
+        std::string reg = structRegister(t);
+        std::string src;
+        if (!reg.empty() && arg.addressable()) src = emitAddr(arg);
+        else {
+            src = "%.arg" + std::to_string(++tmpCounter_);
+            allocas_ << "  " << src << " = alloca " << t->llvmName << alignSuffix(t) << "\n";
+            emitValueInto(arg, src); // { ... } lists, and copies (cloning whatever the struct owns)
+        }
+        if (reg.empty()) return src;
+        std::string v = tmp();
+        body_ << "  " << v << " = load " << reg << ", ptr " << src << alignSuffix(t) << "\n";
+        return v;
+    }
     if (!p.type.isRef) return emitExpr(arg);
     if (arg.addressable()) return addrNoRefCheck(arg); // passing a reference on (even an empty one) isn't a use
     std::string t = tempString();
@@ -1177,8 +1230,7 @@ std::string IrGen::emitFnCall(const MethodCallExpr& c) {
     body_ << "  " << action << " = load ptr, ptr " << actionPtr << ", align 8\n";
     std::string call = "call " + retExt(sig.ret.type) + sig.ret.type->llvmName + " " + action + "(ptr noundef " + env;
     for (size_t i = 0; i < c.args.size(); ++i)
-        call += std::string(", ") + (sig.params[i].type.isRef ? "ptr" : c.args[i]->type->llvmName + ext(c.args[i]->type)) +
-                " noundef " + vals[i];
+        call += ", " + paramIrType(sig.params[i].type) + " " + vals[i];
     call += ")";
     std::string t;
     if (sig.ret.type->isVoid()) {
