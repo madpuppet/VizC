@@ -48,11 +48,11 @@ void demo()
     // owned values in the body are released each pass; the condition can read a dynamic array
     array<i32> v = { 1, 2, 3, 4 };
     string s = "";
-    while (v.size > 0)
+    while (v.size() > 0)
     {
         string piece = "x";
         s = s + piece;
-        v.setsize(v.size - 1);
+        v.setsize(v.size() - 1);
     };
     printString(s); printNewline();                     // xxxx
 };

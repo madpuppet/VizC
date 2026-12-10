@@ -306,6 +306,41 @@ bool Sema::typeMember(ExprPtr& e) {
     return true;
 }
 
+// ------------------------------------------------------------- container methods
+
+// The built-in methods of each container type, in one place: their names and argument counts.
+namespace {
+struct ContainerMethod {
+    const char* name;
+    int args;
+    bool staticArray, dynArray, hashTable; // which containers have it
+};
+const ContainerMethod kContainerMethods[] = {
+    {"size", 0, true, true, true},        {"capacity", 0, false, true, true}, {"setsize", 1, false, true, false},
+    {"setcapacity", 1, false, true, false}, {"insert", 2, false, true, true}, {"append", 1, false, true, false},
+    {"find", 1, false, false, true},       {"contains", 1, false, false, true}, {"remove", 1, false, false, true},
+    {"clear", 0, false, true, true},       {"free", 0, false, true, true},
+};
+bool hasMethod(const ContainerMethod& m, const Type* t) {
+    return t->isArray() ? m.staticArray : t->isDynArray() ? m.dynArray : t->isHashTable() && m.hashTable;
+}
+} // namespace
+
+// The number of arguments container type t's method `name` takes, or -1 if it has no such method.
+int containerMethodArgs(const Type* t, const std::string& name) {
+    for (auto& m : kContainerMethods)
+        if (name == m.name && hasMethod(m, t)) return m.args;
+    return -1;
+}
+
+// "size(), capacity(), ..." for messages.
+std::string containerMethodList(const Type* t) {
+    std::string s;
+    for (auto& m : kContainerMethods)
+        if (hasMethod(m, t)) s += (s.empty() ? "" : ", ") + std::string(m.name) + "()";
+    return s;
+}
+
 // ------------------------------------------------------------------- reflection
 //
 // enum ReflectionType { i8, i16, i32, f32, f64, struct, enum, string, array, function,
@@ -1589,26 +1624,14 @@ void Sema::checkExpr(ExprPtr& e) {
                                    : "strings have no '." + m.member + "'; they have size(), hash(), lower() and endswith(x)");
             break;
         }
-        if (m.object->type->isHashTable()) { // .size and .capacity, like a dynamic array's
-            if (m.member == "size") m.arrayProp = 0;
-            else if (m.member == "capacity") m.arrayProp = 1;
-            else {
-                diag_.error(m.loc, "hashtables have no '." + m.member + "'; use .size or .capacity, or .find(hash)");
-                break;
-            }
-            m.type = Type::i32();
-            break;
-        }
-        if (m.object->type->isArray() || m.object->type->isDynArray()) {
-            // .size on any array; .capacity on dynamic arrays. Both are i32 and read-only.
-            if (m.member == "size") m.arrayProp = 0;
-            else if (m.member == "capacity" && m.object->type->isDynArray()) m.arrayProp = 1;
-            else {
-                diag_.error(m.loc, "arrays have no '." + m.member + "'; use ." +
-                                       (m.object->type->isDynArray() ? "size or .capacity" : "size"));
-                break;
-            }
-            m.type = Type::i32();
+        if (m.object->type->isHashTable() || m.object->type->isArray() || m.object->type->isDynArray()) {
+            // Containers have methods only: a.size(), a.capacity(), ...
+            const char* what = m.object->type->isHashTable() ? "a hashtable" : "an array";
+            if (containerMethodArgs(m.object->type, m.member) >= 0)
+                diag_.error(m.loc, "'" + m.member + "' is a method of " + what + "; call it with (): x." + m.member + "()");
+            else
+                diag_.error(m.loc, std::string(m.object->type->isHashTable() ? "hashtables" : "arrays") + " have no '." +
+                                       m.member + "'; they have " + containerMethodList(m.object->type));
             break;
         }
         if (!m.object->type->isStruct()) {
@@ -1833,6 +1856,24 @@ void Sema::checkExpr(ExprPtr& e) {
         checkExpr(c.object);
         if (!c.object->type) {
             for (auto& a : c.args) checkExpr(a);
+            break;
+        }
+        if ((c.object->type->isArray() || c.object->type->isDynArray() || c.object->type->isHashTable()) &&
+            (c.method == "size" || c.method == "capacity")) {
+            // a.size() and a.capacity(): read-only i32s, kept as a MemberExpr for IrGen. A static array has no capacity.
+            for (auto& a : c.args) checkExpr(a);
+            if (c.method == "capacity" && c.object->type->isArray()) {
+                diag_.error(c.loc, "a static array (" + c.object->type->name + ") has no capacity(); its size() is fixed");
+                break;
+            }
+            if (!c.args.empty()) {
+                diag_.error(c.loc, "'." + c.method + "()' expects 0 argument(s), got " + std::to_string(c.args.size()));
+                break;
+            }
+            auto mem = std::make_unique<MemberExpr>(c.loc, std::move(c.object), c.method);
+            mem->arrayProp = c.method == "size" ? 0 : 1;
+            mem->type = Type::i32();
+            e = std::move(mem);
             break;
         }
         if ((c.object->type->isArray() || c.object->type->isDynArray()) && isReflectionPart(*c.object)) {

@@ -1,0 +1,2 @@
+// expect: 'capacity' is a method of a hashtable; call it with (): x.capacity()
+i32 f() { hashtable<i32> t; return t.capacity; };

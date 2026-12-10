@@ -5,16 +5,16 @@ struct Pair { i32 a; i32 b = 9; };
 void show(array<i32> &v)
 {
     printString("[");
-    if (v.size > 0) { printI32(v[0]); };
-    if (v.size > 1) { printString(","); printI32(v[1]); };
-    if (v.size > 2) { printString(","); printI32(v[2]); };
-    if (v.size > 3) { printString(","); printI32(v[3]); };
-    if (v.size > 4) { printString(","); printI32(v[4]); };
-    if (v.size > 5) { printString(",..."); };
+    if (v.size() > 0) { printI32(v[0]); };
+    if (v.size() > 1) { printString(","); printI32(v[1]); };
+    if (v.size() > 2) { printString(","); printI32(v[2]); };
+    if (v.size() > 3) { printString(","); printI32(v[3]); };
+    if (v.size() > 4) { printString(","); printI32(v[4]); };
+    if (v.size() > 5) { printString(",..."); };
     printString("] size ");
-    printI32(v.size);
+    printI32(v.size());
     printString(" capacity ");
-    printI32(v.capacity);
+    printI32(v.capacity());
     printNewline();
 };
 
@@ -35,7 +35,7 @@ void demo()
     v.insert(0, 0);
     v.insert(3, 99);
     show(v);                    // [0,1,2,99,3,...] size 7 capacity 8
-    v.insert(v.size, 100);      // inserting at .size appends
+    v.insert(v.size(), 100);      // inserting at .size appends
     printI32(v[7]); printNewline();   // 100
     v.insert(2, 7);             // full: doubles to 16
     show(v);                    // [0,1,7,2,99,...] size 9 capacity 16
@@ -47,7 +47,7 @@ void demo()
     v.setsize(5);
     show(v);                    // [0,1,7,0,0] size 5 capacity 16
     v.setsize(20);
-    printI32(v.capacity); printI32(v[19]); printNewline();   // 200
+    printI32(v.capacity()); printI32(v[19]); printNewline();   // 200
 
     // setcapacity: a new buffer of exactly n; a size above n is cut to n
     v.setcapacity(4);
@@ -82,7 +82,7 @@ void demo()
     printI32(pairs[0].a + pairs[0].b + pairs[1].b); printNewline();   // 12
     array<i32> &ref := listed;
     ref.clear();
-    printI32(listed.size); printNewline();   // 0
+    printI32(listed.size()); printNewline();   // 0
 
     array<f64> floats;
     floats.append(1.5);

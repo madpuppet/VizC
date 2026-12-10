@@ -19,10 +19,10 @@ array<f64,2> gZeroes;
 i32 sum(array<i32> &values)
 {
     i32 total = 0;
-    if (values.size > 0) { total += values[0]; };
-    if (values.size > 1) { total += values[1]; };
-    if (values.size > 2) { total += values[2]; };
-    if (values.size > 3) { total += values[3]; };
+    if (values.size() > 0) { total += values[0]; };
+    if (values.size() > 1) { total += values[1]; };
+    if (values.size() > 2) { total += values[2]; };
+    if (values.size() > 3) { total += values[3]; };
     return total;
 };
 
@@ -33,7 +33,7 @@ void demo()
     // Static arrays: N packed values
     array<i32,2> range = { 2, 5 };
     printI32(range[0] + range[1]); printNewline();       // 7
-    printI32(range.size); printNewline();                // 2
+    printI32(range.size()); printNewline();                // 2
 
     array<array<i32,3>,2> arr2d = { { 1, 2, 3 }, { 4, 5, 6 } };
     printI32(arr2d[1][2]); printNewline();               // 6
@@ -43,8 +43,8 @@ void demo()
 
     // Dynamic arrays: size, capacity and a heap buffer
     array<i32> dynamic_range = { 2, 5, 6, 7 };
-    printI32(dynamic_range.size); printNewline();        // 4
-    printI32(dynamic_range.capacity); printNewline();    // 4
+    printI32(dynamic_range.size()); printNewline();        // 4
+    printI32(dynamic_range.capacity()); printNewline();    // 4
     printI32(dynamic_range[3]); printNewline();          // 7
     printI32(sum(dynamic_range)); printNewline();        // 20
 
@@ -64,7 +64,7 @@ void demo()
 
     // Assigning a list replaces the contents; a dynamic array gets a new buffer of the list's size
     dynCopy = { 9, 8 };
-    printI32(dynCopy.size); printI32(dynCopy[1]); printNewline();   // 28
+    printI32(dynCopy.size()); printI32(dynCopy[1]); printNewline();   // 28
     range = { range[1], range[0] };                      // reads the old values first: a swap
     printI32(range[0]); printI32(range[1]); printNewline();         // 52
     printI32(heapAllocations()); printNewline();         // 2
@@ -72,7 +72,7 @@ void demo()
     // Empty dynamic arrays have no buffer
     array<f64> none;
     array<f64> alsoNone = {};
-    printI32(none.size + alsoNone.capacity); printNewline();        // 0
+    printI32(none.size() + alsoNone.capacity()); printNewline();        // 0
 
     // Arrays of structs and structs holding arrays, with field defaults
     Grid g;

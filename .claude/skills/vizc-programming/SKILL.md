@@ -33,6 +33,9 @@ and `tests/run/*.vc` are working examples. Check them when this skill doesn't co
 6. **The language is missing several C features.** There are no pointers, `for`, `break`, `continue`
    or `switch`. Use `countup`/`countdown`/`while`/`iterate`, plus a flag or an early `return`.
 7. **Declaration order doesn't matter, and there are no headers.** Every `.vc` file stands alone.
+8. **Strings, arrays and hashtables have methods, not properties.** Write `a.size()`, `a.capacity()`,
+   `s.size()`, `s.hash()`. `a.size` without `()` is an error. (Struct fields, such as `reflect_type`'s
+   `size`, are still read without `()`.)
 
 ## Types
 
@@ -42,8 +45,8 @@ and `tests/run/*.vc` are working examples. Check them when this skill doesn't co
 | `f32 f64` | IEEE floats; float to integer truncates |
 | `bool` | `true`/`false`, 1 byte; `cast<i32>(b)`, `cast<bool>(n)` |
 | `string` | Owns a heap buffer; `+` joins, `+=` appends, copies duplicate, freed at scope exit; methods `s.size()` (bytes, i32), `s.hash()`, `s.lower()`, `s.endswith(x)`; `s[i]` reads a byte (u8) |
-| `array<T,N>` | Static array: N packed elements; `{ ... }` must have exactly N values |
-| `array<T>` | Dynamic array: `.size`, `.capacity`, and methods (see below) |
+| `array<T,N>` | Static array: N packed elements; `{ ... }` must have exactly N values; `a.size()` is N |
+| `array<T>` | Dynamic array: methods `a.size()`, `a.capacity()`, and more (see below) |
 | `hashtable<T>`, `hashtable<T&>` | Items (or references) keyed by an `i64` hash; see below |
 | `enum E { a, b = 5, c };` | 4-byte values written `E.a`; `E.count`, `E.max`; only comparisons |
 | `struct S { ... };` | Fields with constant defaults (not strings), and methods; `S s = { a, b };` |
@@ -96,7 +99,7 @@ i32 main()
     array<i32> list = { 4, 5 };
     list.append(6);
     iterate<i, x&> list { x *= 2; };          // index first, then the item (& = by reference)
-    countup<i> 0..fixed.size - 1 { fixed[i] += 1; };   // inclusive end; "step 2" optional
+    countup<i> 0..fixed.size() - 1 { fixed[i] += 1; };   // inclusive end; "step 2" optional
     countdown<i> 10..0 step -5 { print("{} ", i); };  // 10 5 0
     while (v > 0) { v -= 4; };
 
@@ -149,7 +152,7 @@ bool gone = items.remove("Cat".hash());         // true if it was there
 iterate<i, it&> items { print("{} {}\n", it.name, it.value); };   // in no particular order
 ```
 
-- Hashes are `i64`. `.size` is the number of items and `.capacity` the number of slots. The capacity doubles,
+- Hashes are `i64`. `t.size()` is the number of items and `t.capacity()` the number of slots. The capacity doubles,
   starting at 8, when the table would be more than 3/4 full.
 - `t.find(h)` can be used directly (`t.find(h).value = 3;`). If the hash isn't there, using the result
   crashes, or reports and exits with code 3 in a `--debug` build. Check it with `.valid` or `contains` first.

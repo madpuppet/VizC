@@ -1,0 +1,2 @@
+// expect: '.size()' expects 0 argument(s), got 1
+i32 f() { array<i32> a = { 1 }; return a.size(2); };

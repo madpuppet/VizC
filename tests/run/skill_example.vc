@@ -45,11 +45,11 @@ i32 main()
     };
     iterate items show;
 
-    string summary = string.format("{} items, total area {:.1f}", items.size, totalArea(items));
+    string summary = string.format("{} items, total area {:.1f}", items.size(), totalArea(items));
     print("{}\n", summary);
 
     Item &biggest;                       // an empty reference
-    countdown<i> items.size - 1..0
+    countdown<i> items.size() - 1..0
     {
         if (!biggest.valid) { biggest := items[i]; }
         elif (items[i].area() > biggest.area()) { biggest := items[i]; };

@@ -15,7 +15,7 @@ void run()
     Item item3 = { "Emu" };
     item3.value = 2;
     itemset.insert(item3.name.hash(), item3);
-    print("size {} capacity {}\n", itemset.size, itemset.capacity);
+    print("size {} capacity {}\n", itemset.size(), itemset.capacity());
 
     Item &dog := itemset.find("Dog".hash());
     if (dog.valid) { print("found {} {}\n", dog.name, dog.value); };
@@ -30,25 +30,25 @@ void run()
     print("remove Emu {} again {}\n", itemset.remove("Emu".hash()), itemset.remove("Emu".hash()));
     i32 total = 0;
     iterate<i, it&> itemset { total += it.value; };
-    print("total {} size {}\n", total, itemset.size);
+    print("total {} size {}\n", total, itemset.size());
 
     // grow
     countup<i> 0..999 { itemset.insert(cast<i64>(i), { string.format("n{}", i), i }); };
-    print("size {} capacity {}\n", itemset.size, itemset.capacity);
+    print("size {} capacity {}\n", itemset.size(), itemset.capacity());
     i64 sum = 0;
     iterate<i, it> itemset { sum += cast<i64>(it.value); };
     print("sum {}\n", sum);
     countup<i> 0..999 step 2 { if (!itemset.remove(cast<i64>(i))) { print("missing {}\n", i); }; };
     i32 missing = 0;
     countup<i> 1..999 step 2 { if (!itemset.contains(cast<i64>(i))) { missing += 1; }; };
-    print("after remove size {} missing {}\n", itemset.size, missing);
+    print("after remove size {} missing {}\n", itemset.size(), missing);
 
     // copies
     hashtable<Item> copy = itemset;
     copy.clear();
-    print("copy {} orig {}\n", copy.size, itemset.size);
+    print("copy {} orig {}\n", copy.size(), itemset.size());
     copy = itemset;
-    print("copy {} {}\n", copy.size, copy.find(cast<i64>(7)).name);
+    print("copy {} {}\n", copy.size(), copy.find(cast<i64>(7)).name);
 
     // references
     hashtable<Item&> refs;
@@ -61,7 +61,7 @@ void run()
     string s = "hello";
     print("{:x} {:x}\n", s.hash(), "".hash());
     itemset.free();
-    print("freed {} {}\n", itemset.size, itemset.capacity);
+    print("freed {} {}\n", itemset.size(), itemset.capacity());
 };
 
 i32 main()

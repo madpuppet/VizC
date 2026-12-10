@@ -76,7 +76,7 @@ void demo()
 
     // iterating an array by index, with owned values in the body
     array<i32> v = { 10, 20, 30 };
-    countup<i> 0..v.size - 1 step 2 { string t = "x"; t = t + "y"; printI32(v[i]); printString(" "); };
+    countup<i> 0..v.size() - 1 step 2 { string t = "x"; t = t + "y"; printI32(v[i]); printString(" "); };
     printNewline();                                     // 10 30
 };
 

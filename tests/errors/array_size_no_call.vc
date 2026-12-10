@@ -1,0 +1,2 @@
+// expect: 'size' is a method of an array; call it with (): x.size()
+i32 f() { array<i32> a = { 1 }; return a.size; };

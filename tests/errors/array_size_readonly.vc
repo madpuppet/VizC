@@ -1,2 +1,2 @@
 // expect: left side of '=' is not assignable
-i32 f() { array<i32> a = { 1 }; a.size = 5; return 0; };
+i32 f() { array<i32> a = { 1 }; a.size() = 5; return 0; };

@@ -47,13 +47,13 @@ void run()
     array<Person> more = people;
     people.setsize(2);
     people.setsize(3);
-    print("{} '{}' {}\n", people.size, people[2].name.first, people[2].age);
+    print("{} '{}' {}\n", people.size(), people[2].name.first, people[2].age);
     people.setcapacity(1);
-    print("{} {}\n", people.size, people[0].name.last);
+    print("{} {}\n", people.size(), people[0].name.last);
     more[0] = more[4];
     more.clear();
     more.append({ { "Last" } });
-    print("{} {}\n", more.size, more[0].name.first);
+    print("{} {}\n", more.size(), more[0].name.first);
 
     array<string> words = { "a", "bb" };
     words.append("ccc");
@@ -70,10 +70,10 @@ void run()
     names.insert(2, "two");
     names.insert(1, "uno");
     string &n1 := names.find(1);
-    print("{} {} {}\n", n1, names.find(2), names.size);
+    print("{} {} {}\n", n1, names.find(2), names.size());
     hashtable<i32> nums;
     countup<i> 1..20 { nums.insert(cast<i64>(i * i), i); };
-    print("{} {} {}\n", nums.find(49), nums.contains(50), nums.size);
+    print("{} {} {}\n", nums.find(49), nums.contains(50), nums.size());
     i32 total = 0;
     iterate<i, x> nums { total += x; };
     print("total {}\n", total);

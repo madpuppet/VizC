@@ -336,13 +336,16 @@ i32 useIt()
   array<i32,2> range = { 2, 5 };
   array<array<i32,3>,2> arr2d = { { 1, 2, 3 }, { 4, 5, 6 } };
   array<i32> dynamic_range = { 2, 5, 6, 7 };
-  i32 last = dynamic_range[dynamic_range.size - 1];
+  i32 last = dynamic_range[dynamic_range.size() - 1];
   ```
   * A static array is just N packed elements, laid out like a C array. Its `{ ... }` list must have exactly N
-    values; without one it starts zeroed (or at its struct elements' field defaults). `.size` is the constant N.
+    values; without one it starts zeroed (or at its struct elements' field defaults). `a.size()` is the constant N.
   * A dynamic array is 16 bytes: bytes 0..3 the size, 4..7 the capacity, 8..15 a pointer to a heap buffer of
     packed elements. A list sets size and capacity to its length; `{}` or no initialiser is empty, with no
-    buffer. `.size` and `.capacity` are read-only `i32`s.
+    buffer. `a.size()` and `a.capacity()` give `i32`s.
+  * Containers (arrays, hashtables and strings) have methods, not properties, so sizes always take `()`:
+    `a.size()`, never `a.size`. Writing `a.size` is an error that says to add `()`. A static array has
+    `size()` only.
   * `a[i]` reads and writes elements, with any integer index. Every index is checked: a constant index into
     a static array at compile time, anything else when it runs, which reports the index and size and exits
     with code 3.
@@ -351,20 +354,20 @@ i32 useIt()
     | Method | Does |
     | --- | --- |
     | `a.append(v)` | Adds `v` at the end. A full array first doubles its capacity, to at least 4. |
-    | `a.insert(i, v)` | Inserts `v` at index `i` (0 to `.size`), shifting the elements from `i` up by one. Grows like `append`. |
+    | `a.insert(i, v)` | Inserts `v` at index `i` (0 to `a.size()`), shifting the elements from `i` up by one. Grows like `append`. |
     | `a.setsize(n)` | Sets the size to `n`. New elements are zeroed; past the capacity, the capacity grows to exactly `n`. |
     | `a.setcapacity(n)` | Moves the elements to a new buffer of exactly `n` elements and frees the old one. If the size is above `n`, it's cut to `n`. |
     | `a.clear()` | Sets the size to 0 and keeps the capacity and buffer. |
     | `a.free()` | Sets size and capacity to 0 and frees the buffer. |
 
     `a.append(a[0])` is safe: the value is read before the buffer can move. An `insert` index outside 0 to
-    `.size`, or a negative `setsize`/`setcapacity`, reports it and exits with code 3.
+    `a.size()`, or a negative `setsize`/`setcapacity`, reports it and exits with code 3.
   * `iterate` loops over every element of a static or dynamic array, in order:
     ```
     iterate<index, item> myArray  { printI32(index); printString(":"); printI32(item); printNewline(); };
     iterate<index, item&> myArray { item = item * 2; };   // item& refers to the element itself
     ```
-    The names are yours to choose. The first is always the index, an `i32` from 0 to `.size - 1`, and
+    The names are yours to choose. The first is always the index, an `i32` from 0 to `a.size() - 1`, and
     the second is the item: a copy of the element, or with `&` a reference to it. Both belong to the loop
     and end with it. Changing `index`, or a copied `item`, doesn't change the array or which element comes
     next. The array can be a variable, reference, field or element (`iterate<c, cell> grid[1] { ... };`),
@@ -408,7 +411,7 @@ i32 useIt()
       reports `vizc: empty reference 'find(...)'` and exits with code 3; a release build crashes.
     * `contains(hash)` and `remove(hash)` give a `bool` (`remove` is `true` if it removed something).
     * `clear()` removes every item and keeps the capacity, and `free()` also frees the buffer.
-    * `.size` (the number of items) and `.capacity` (the number of slots) are read-only `i32`s.
+    * `size()` (the number of items) and `capacity()` (the number of slots) give `i32`s.
   * `iterate<index, item> table { ... };` and `iterate table fn;` visit every item, as with arrays. Inserting or
     removing items inside the loop is safe, but the loop may then see some items twice or miss some.
   * Items can be numbers, bools, enums, strings, structs or static arrays. A `hashtable<T&>`'s `insert` takes a
@@ -489,7 +492,7 @@ i32 useIt()
   ```
   countup<index> 1..7 step 2 { printI32(index); printNewline(); };    // 1 3 5 7
   countdown<index> 7..1 step -2 { printI32(index); printNewline(); }; // 7 5 3 1
-  countdown<i> v.size - 1..0 { printI32(v[i]); };                     // an array, backwards
+  countdown<i> v.size() - 1..0 { printI32(v[i]); };                     // an array, backwards
   ```
   * `index` takes the type of the bounds, which must be integers of one type. Literals adapt, so
     `countup<i> 0..count` with a `u8 count` gives a `u8` index, and all literals give an `i32`.

@@ -56,7 +56,7 @@ void demo()
     show(favourite); printI32(colourCount); printNewline();             // 2 5
 
     array<i32, Colour.count> perColour;
-    printI32(perColour.size); printNewline();                           // 5
+    printI32(perColour.size()); printNewline();                           // 5
     array<Colour> palette = { Colour.blue, Colour.red };
     palette.append(Colour.alpha);
     iterate<i, col> palette { show(col); };

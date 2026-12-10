@@ -49,7 +49,7 @@ void demo()
 
     // walking an array backwards
     array<i32> v = { 10, 20, 30 };
-    countdown<i> v.size - 1..0 { printI32(v[i]); printString(" "); };
+    countdown<i> v.size() - 1..0 { printI32(v[i]); printString(" "); };
     printNewline();                                     // 30 20 10
 };
 

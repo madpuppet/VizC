@@ -58,7 +58,7 @@ void demo()
     reflect_type &t := p.reflect;
     showType(t);                                  // Particle size 48 struct
     showMembers(t);
-    printI32(t.members.size); printNewline();     // 5
+    printI32(t.members.size()); printNewline();     // 5
 
     // every type has its own id; the same type always gives the same one
     i32 a = 1;
@@ -95,8 +95,8 @@ void demo()
     showEntries(col.reflect);                     // red = 0, green = 1, blue = 2
     showSignature(Mixer.reflect);                 // f64 Mixer(c:Colour&, amount:f64, :i32)
     showSignature(Callback.reflect);              // void Callback(:i32)
-    printI32(t.entries.size + t.params.size); printBool(t.returnType.valid); printNewline();   // 0false
-    printI32(ReflectionType.reflect.entries.size); printNewline();   // 20
+    printI32(t.entries.size() + t.params.size()); printBool(t.returnType.valid); printNewline();   // 0false
+    printI32(ReflectionType.reflect.entries.size()); printNewline();   // 20
 
     // reflection of the reflection types
     showType(t.reflect);                          // reflect_type size 56 struct

@@ -75,6 +75,10 @@ private:
     int lambdaCount_ = 0;
 };
 
+// Container methods (arrays and hashtables): argument count, or -1; and the list, for messages.
+int containerMethodArgs(const Type* t, const std::string& name);
+std::string containerMethodList(const Type* t);
+
 // "add" or "Vec2.dot"; used in messages.
 std::string displayName(const FuncDecl& fn);
 
