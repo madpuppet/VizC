@@ -1,0 +1,2 @@
+// expect: has type file& and can't refer to a value of type dir
+i32 main() { dir d; file_close(d); return 0; };

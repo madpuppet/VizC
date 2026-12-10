@@ -138,6 +138,7 @@ struct FormatSpec {
 // text, or an argument with its spec.
 struct FormatExpr : Expr {
     bool toString = false; // string.format: the result is a string; print: void
+    ExprPtr file;          // fprint(f, ...): the file (a file&) to write to; the result is a file_error_code
     ExprPtr format;        // the literal format string (kept: the module's string list points at it)
     std::vector<ExprPtr> args;
     struct Piece {

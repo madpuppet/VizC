@@ -1,0 +1,2 @@
+// expect: files have no '.handle'; they have is_open()
+i32 main() { file f; i64 h = f.handle; return 0; };

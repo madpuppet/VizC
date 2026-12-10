@@ -149,6 +149,8 @@ bool Sema::resolveType(TypeRef& t, const char* context, bool allowVoid, bool all
             t.type = &ft->second->type;
         } else if (auto en = enums_.find(t.name); en != enums_.end()) {
             t.type = &en->second->type;
+        } else if (t.name == "file" || t.name == "dir") {
+            t.type = t.name == "file" ? Type::file() : Type::dir();
         } else {
             diag_.error(t.loc, "unknown type '" + t.name + "'");
             return false;
@@ -373,7 +375,7 @@ std::string containerMethodList(const Type* t) {
 // The compiler emits one constant reflect_type per known type; x.reflect refers to it. All of it is read-only.
 void Sema::makeReflectionTypes(Module& m) {
     static const char* kinds[] = {"i8", "i16", "i32", "f32", "f64", "struct", "enum", "string", "array",
-                                  "function", "u8", "u16", "u32", "i64", "u64", "bool", "dynarray", "void", "hashtable", "pointer"};
+                                  "function", "u8", "u16", "u32", "i64", "u64", "bool", "dynarray", "void", "hashtable", "pointer", "file", "dir"};
     auto en = std::make_unique<EnumDecl>();
     en->name = "ReflectionType";
     for (size_t i = 0; i < std::size(kinds); ++i) {
@@ -487,9 +489,26 @@ bool Sema::isReflectionPart(const Expr& e) const {
 bool Sema::checkFormat(ExprPtr& e) {
     auto& c = static_cast<CallExpr&>(*e);
     bool toString = c.callee == "string.format";
-    if (!toString && (c.callee != "print" || lookupVar("print") || (funcs_.count("print") && !funcs_["print"]->isRuntime)))
+    bool toFile = c.callee == "fprint"; // fprint(f, fmt, args...): writes to a file, gives a file_error_code
+    if (!toString && ((c.callee != "print" && !toFile) || lookupVar(c.callee) ||
+                      (funcs_.count(c.callee) && !funcs_[c.callee]->isRuntime)))
         return false;
-    std::string what = toString ? "string.format" : "print";
+    std::string what = toString ? "string.format" : toFile ? "fprint" : "print";
+    ExprPtr file;
+    if (toFile) {
+        if (c.args.size() < 2) {
+            for (auto& a : c.args) checkExpr(a);
+            diag_.error(c.loc, "fprint needs a file and a format string, as in fprint(f, \"x = {}\\n\", x)");
+            return true;
+        }
+        checkExpr(c.args[0]);
+        if (c.args[0]->type && !bindReference(c.args[0], Type::file(), "the file (argument 1) of fprint")) {
+            for (size_t i = 1; i < c.args.size(); ++i) checkExpr(c.args[i]);
+            return true;
+        }
+        file = std::move(c.args[0]);
+        c.args.erase(c.args.begin());
+    }
     if (c.args.empty()) {
         diag_.error(c.loc, what + " needs a format string, as in " + what + "(\"x = {}\\n\", x)");
         return true;
@@ -502,12 +521,13 @@ bool Sema::checkFormat(ExprPtr& e) {
             diag_.error(c.args[0]->loc, what + "'s first argument is the format string, not " + c.args[0]->type->name);
             return true;
         }
-        if (c.args.size() == 1) { // print(s) / string.format(s): s as is
+        if (c.args.size() == 1) { // print(s) / string.format(s) / fprint(f, s): s as is
             if (toString) {
                 e = std::move(c.args[0]);
                 return true;
             }
-            auto call = std::make_unique<CallExpr>(c.loc, ".print_str");
+            auto call = std::make_unique<CallExpr>(c.loc, toFile ? ".fprint_str" : ".print_str");
+            if (toFile) call->args.push_back(std::move(file));
             call->args.push_back(std::move(c.args[0]));
             e = std::move(call);
             checkExpr(e);
@@ -517,6 +537,7 @@ bool Sema::checkFormat(ExprPtr& e) {
         return true;
     }
     auto f = std::make_unique<FormatExpr>(c.loc, toString);
+    f->file = std::move(file);
     const std::string fmt = static_cast<StringLitExpr&>(*c.args[0]).value;
     SourceLoc floc = c.args[0]->loc;
     for (size_t i = 1; i < c.args.size(); ++i) f->args.push_back(std::move(c.args[i]));
@@ -632,7 +653,7 @@ bool Sema::checkFormat(ExprPtr& e) {
     for (size_t i = 0; i < nargs; ++i)
         if (!used[i]) diag_.warning(f->args[i]->loc, "argument " + std::to_string(i + 1) + " isn't used by the format string");
     module_->usesStrings = true;
-    f->type = toString ? Type::string() : Type::voidTy();
+    f->type = toString ? Type::string() : f->file ? fileErrorType_ : Type::voidTy();
     e = std::move(f);
     return true;
 }
@@ -703,7 +724,7 @@ void Sema::collect(Module& m) {
     };
     const Type* openMode = systemEnum("file_open_mode", {"Read", "Create", "Append"});
     const Type* seekMode = systemEnum("file_seek_mode", {"Start", "Current", "End"});
-    const Type* fileError = systemEnum("file_error_code", {"Success", "UnknownPath", "Failure"});
+    const Type* fileError = fileErrorType_ = systemEnum("file_error_code", {"Success", "UnknownPath", "Failure"});
     const Type* entryType = systemEnum("dir_entry_type", {"File", "Folder"});
 
     // Function types: "function i32 Callback(i32);"
@@ -809,22 +830,24 @@ void Sema::collect(Module& m) {
         // print(s) with one string becomes a call to this. Its name starts with '.', so VIZC code can't name it.
         {".print_str", Type::voidTy(), {{Type::string(), "msg", true}}},
         // The filesystem (runtime/vizrt_fs_<os>.c). Paths are string& so literals and temporaries work too.
-        {"file_open", fileError, {{Type::string(), "path", true}, {openMode, "mode"}, {Type::i64(), "handle", true}}},
-        {"file_size", fileError, {{Type::i64(), "handle"}, {Type::i64(), "size", true}}},
-        {"file_seek", fileError, {{Type::i64(), "handle"}, {seekMode, "mode"}, {Type::i64(), "offset"}}},
+        {"file_open", fileError, {{Type::string(), "path", true}, {openMode, "mode"}, {Type::file(), "f", true}}},
+        {"file_size", fileError, {{Type::file(), "f", true}, {Type::i64(), "size", true}}},
+        {"file_seek", fileError, {{Type::file(), "f", true}, {seekMode, "mode"}, {Type::i64(), "offset"}}},
         {"file_read", fileError,
-         {{Type::i64(), "handle"}, {Type::i64(), "length"}, {Type::array(Type::u8(), 0, true), "memory", true},
+         {{Type::file(), "f", true}, {Type::i64(), "length"}, {Type::array(Type::u8(), 0, true), "memory", true},
           {Type::i64(), "bytesRead", true}}},
-        {"file_write", fileError, {{Type::i64(), "handle"}, {Type::array(Type::u8(), 0, true), "memory", true}}},
-        {"file_close", fileError, {{Type::i64(), "handle"}}},
+        {"file_write", fileError, {{Type::file(), "f", true}, {Type::array(Type::u8(), 0, true), "memory", true}}},
+        {"file_close", fileError, {{Type::file(), "f", true}}},
         {"file_erase", fileError, {{Type::string(), "path", true}}},
         {"file_exists", fileError,
          {{Type::string(), "path", true}, {Type::boolean(), "exists", true}, {Type::i64(), "size", true},
           {entryType, "type", true}}},
-        {"dir_open", fileError, {{Type::string(), "path", true}, {Type::i64(), "handle", true}}},
+        {"dir_open", fileError, {{Type::string(), "path", true}, {Type::dir(), "folder", true}}},
         {"dir_getnext", fileError,
-         {{Type::i64(), "handle"}, {Type::string(), "name", true}, {entryType, "type", true}}},
-        {"dir_close", fileError, {{Type::i64(), "handle"}}},
+         {{Type::dir(), "folder", true}, {Type::string(), "name", true}, {entryType, "type", true}}},
+        {"dir_close", fileError, {{Type::dir(), "folder", true}}},
+        // fprint(f, s) with one string becomes a call to this.
+        {".fprint_str", fileError, {{Type::file(), "f", true}, {Type::string(), "text", true}}},
     };
     for (const RuntimeFn& r : runtimeFns) {
         if (irNames_.count(r.name) || structs_.count(r.name) || funcTypes_.count(r.name)) continue;
@@ -1374,6 +1397,11 @@ bool Sema::requireValue(Expr& e, const char* what) {
         diag_.error(e.loc, std::string("a pointer cannot be used as ") + what + "; bind a reference to it first: MyType &r := p;");
         return false;
     }
+    if (e.type->isHandle()) {
+        diag_.error(e.loc, "a " + e.type->name + " cannot be used as " + what + "; it's only passed to the " + e.type->name +
+                               "_... functions" + (e.type->isFile() ? " and fprint" : "") + ", and x.is_open() tests it");
+        return false;
+    }
     return true;
 }
 
@@ -1389,7 +1417,7 @@ bool Sema::coerce(ExprPtr& e, const Type* to, const std::string& context) {
     }
     if (e->type->isStruct() || to->isStruct() || e->type->isFunction() || to->isFunction() || e->type->isString() ||
         to->isString() || e->type->isArray() || to->isArray() || e->type->isDynArray() || to->isDynArray() ||
-        e->type->isHashTable() || to->isHashTable() || e->type->isPointer() || to->isPointer()) {
+        e->type->isHashTable() || to->isHashTable() || e->type->isPointer() || to->isPointer() || e->type->isHandle() || to->isHandle()) {
         diag_.error(e->loc, "cannot convert " + e->type->name + " to " + to->name + " in " + context);
         return false;
     }
@@ -1606,6 +1634,10 @@ void Sema::checkExprKind(ExprPtr& e) {
         auto& m = static_cast<MemberExpr&>(*e);
         checkExpr(m.object);
         if (!m.object->type) break;
+        if (m.object->type->isHandle()) {
+            diag_.error(m.loc, m.object->type->name + "s have no '." + m.member + "'; they have is_open()");
+            break;
+        }
         if (m.member == "valid") { // ref.valid: does the reference refer to something?
             bool isRef = false;
             if (m.object->kind == ExprKind::VarRef) {
@@ -1989,6 +2021,17 @@ void Sema::checkExprKind(ExprPtr& e) {
                     coerce(c.args[i], isValue ? at->elem : Type::i32(), what);
             }
             c.type = Type::voidTy();
+            break;
+        }
+        if (c.object->type->isHandle()) { // f.is_open(): is the file (or dir) open?
+            for (auto& a : c.args) checkExpr(a);
+            if (c.method != "is_open" || !c.args.empty()) {
+                diag_.error(c.loc, c.object->type->name + "s have one method, is_open()");
+                break;
+            }
+            SourceLoc loc = c.loc;
+            e = std::make_unique<ValidExpr>(loc, std::move(c.object));
+            e->type = Type::boolean();
             break;
         }
         if (c.object->type->isHashTable()) {

@@ -100,6 +100,8 @@ static void fs_set_name(vizc_str* name, const u16* wide) {
     name->capacity = bytes;
 }
 
+/* A VIZC file or dir is 8 bytes holding the native handle (a HANDLE, or a vizc_dir* for a folder
+   listing), 0 when it isn't open. The functions take it by reference (file&), as an i64*. */
 static HANDLE fs_handle(i64 handle) { return (HANDLE)handle; }
 
 /* ------------------------------------------------------------------- files */
@@ -125,21 +127,24 @@ i32 file_open(const vizc_str* path, i32 mode, i64* handle) {
     return FS_SUCCESS;
 }
 
-i32 file_size(i64 handle, i64* size) {
+i32 file_size(i64* file, i64* size) {
+    i64 handle = *file;
     *size = 0;
     if (!handle || !GetFileSizeEx(fs_handle(handle), size)) return FS_FAILURE;
     return FS_SUCCESS;
 }
 
 /* Moves the read/write position to offset bytes from the start, the current position or the end. */
-i32 file_seek(i64 handle, i32 mode, i64 offset) {
+i32 file_seek(i64* file, i32 mode, i64 offset) {
+    i64 handle = *file;
     if (!handle || mode < 0 || mode > 2) return FS_FAILURE;
     return SetFilePointerEx(fs_handle(handle), offset, 0, (u32)mode) ? FS_SUCCESS : FS_FAILURE;
 }
 
 /* Reads up to length bytes into memory, which ends up holding exactly the bytes read (fewer at the end of
    the file, none after it). */
-i32 file_read(i64 handle, i64 length, vizc_arr* memory, i64* bytesRead) {
+i32 file_read(i64* file, i64 length, vizc_arr* memory, i64* bytesRead) {
+    i64 handle = *file;
     *bytesRead = 0;
     if (!handle || length < 0 || length > 0x7fffffff) return FS_FAILURE;
     vizc_arr_setsize(memory, (i32)length, 1, 0);
@@ -161,7 +166,8 @@ i32 file_read(i64 handle, i64 length, vizc_arr* memory, i64* bytesRead) {
 }
 
 /* Writes all of memory at the current position. */
-i32 file_write(i64 handle, const vizc_arr* memory) {
+i32 file_write(i64* file, const vizc_arr* memory) {
+    i64 handle = *file;
     if (!handle) return FS_FAILURE;
     i64 total = 0, length = memory->size;
     while (total < length) {
@@ -173,8 +179,10 @@ i32 file_write(i64 handle, const vizc_arr* memory) {
     return FS_SUCCESS;
 }
 
-i32 file_close(i64 handle) {
+i32 file_close(i64* file) {
+    i64 handle = *file;
     if (!handle) return FS_FAILURE;
+    *file = 0; /* closed: f.is_open() is false */
     return CloseHandle(fs_handle(handle)) ? FS_SUCCESS : FS_FAILURE;
 }
 
@@ -244,7 +252,8 @@ static int fs_is_dot(const u16* n) { return n[0] == '.' && (n[1] == 0 || (n[1] =
 
 /* The next entry's name and type, skipping "." and "..". After the last one it returns Failure with an
    empty name. */
-i32 dir_getnext(i64 handle, vizc_str* name, i32* type) {
+i32 dir_getnext(i64* folder, vizc_str* name, i32* type) {
+    i64 handle = *folder;
     vizc_dir* d = (vizc_dir*)handle;
     *type = FS_ENTRY_FILE;
     if (!d) {
@@ -266,10 +275,22 @@ i32 dir_getnext(i64 handle, vizc_str* name, i32* type) {
     }
 }
 
-i32 dir_close(i64 handle) {
+i32 dir_close(i64* folder) {
+    i64 handle = *folder;
+    *folder = 0; /* closed: dir_open again to reuse it */
     vizc_dir* d = (vizc_dir*)handle;
     if (!d) return FS_FAILURE;
     if (d->find != FS_INVALID_HANDLE) FindClose(d->find);
     rt_free(d);
     return FS_SUCCESS;
+}
+
+/* fprint(f, s): writes a string's bytes to an open file. */
+i32 vizc_fprint_str(i64* file, const vizc_str* s) { return file_write(file, (const vizc_arr*)s); }
+
+/* fprint(f, fmt, args...): writes the built text, then frees it. */
+i32 vizc_fmt_fprint(i64* file, vizc_str* s) {
+    i32 r = vizc_fprint_str(file, s);
+    vizc_str_release(s);
+    return r;
 }

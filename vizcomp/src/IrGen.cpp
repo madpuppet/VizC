@@ -26,8 +26,8 @@ static std::string fieldDefault(const FieldDecl& f);
 
 static std::string defaultValue(const Type* t) {
     if (t->isFunction()) return kEmptyFn;
-    if (t->isString() || t->isDynArray() || t->isHashTable() || t->isPointer())
-        return "zeroinitializer"; // empty: size 0, no buffer (a pointer: points at nothing)
+    if (t->isString() || t->isDynArray() || t->isHashTable() || t->isPointer() || t->isHandle())
+        return "zeroinitializer"; // empty: size 0, no buffer (a pointer: points at nothing; a file: not open)
     if (t->isArray()) { // every element starts at its default; all-zero elements need no list
         std::string d = defaultValue(t->elem);
         if (d == "0" || d == "0.0" || d == "zeroinitializer") return "zeroinitializer";
@@ -147,7 +147,8 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
                 "declare void @vizc_fmt_str(ptr, ptr, ptr)\n"
                 "declare void @vizc_fmt_bool(ptr, i32, ptr)\n"
                 "declare void @vizc_fmt_enum(ptr, i32, ptr, ptr)\n"
-                "declare void @vizc_fmt_print(ptr)\n\n";
+                "declare void @vizc_fmt_print(ptr)\n"
+                "declare i32 @vizc_fmt_fprint(ptr, ptr)\n\n";
     }
 
     if (m.usesReflection) emitReflection(m);
@@ -259,6 +260,8 @@ static int reflectKind(const Type* t) {
     case TypeKind::Void: return 17;
     case TypeKind::HashTable: return 18;
     case TypeKind::Pointer: return 19;
+    case TypeKind::File: return 20;
+    case TypeKind::Dir: return 21;
     }
     return 17;
 }
@@ -1017,13 +1020,24 @@ std::string IrGen::emitExpr(const Expr& e) {
     case ExprKind::Lambda: break; // only stored into variables, by emitLambdaInto
     case ExprKind::EnumValue: return std::to_string(static_cast<const EnumValueExpr&>(e).value);
     case ExprKind::Format: { // print(fmt, args...): build the text, then print and free it
+        auto& f = static_cast<const FormatExpr&>(e);
         std::string t = tempString();
-        emitFormatInto(static_cast<const FormatExpr&>(e), t);
+        emitFormatInto(f, t);
+        if (f.file) { // fprint(f, fmt, args...): write it to the file and free it
+            std::string fp = emitAddr(*f.file), r = tmp();
+            body_ << "  " << r << " = call i32 @vizc_fmt_fprint(ptr " << fp << ", ptr " << t << ")\n";
+            return r;
+        }
         body_ << "  call void @vizc_fmt_print(ptr " << t << ")\n";
         return "";
     }
     case ExprKind::Valid: {
         const Expr& ref = *static_cast<const ValidExpr&>(e).ref;
+        if (ref.type->isHandle()) { // f.is_open(): is the handle non-null?
+            std::string v = emitExpr(ref), t = tmp();
+            body_ << "  " << t << " = icmp ne ptr " << v << ", null\n";
+            return t;
+        }
         if (ref.type->isPointer()) { // p.valid: is its object's address non-zero?
             std::string v = emitExpr(ref), obj = tmp(), t = tmp();
             body_ << "  " << obj << " = extractvalue %vizc.ptr " << v << ", 0\n";

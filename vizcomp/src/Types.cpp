@@ -84,6 +84,16 @@ const Type* Type::pointer() {
     return &t;
 }
 
+const Type* Type::file() {
+    static const Type t{TypeKind::File, "file", "ptr", 64, 8, false};
+    return &t;
+}
+
+const Type* Type::dir() {
+    static const Type t{TypeKind::Dir, "dir", "ptr", 64, 8, false};
+    return &t;
+}
+
 const Type* Type::string() {
     static const Type t = [] {
         Type s{TypeKind::String, "string", "%vizc.arr", 128, 8, false};

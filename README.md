@@ -101,49 +101,61 @@ enum file_seek_mode  { Start, Current, End };
 enum file_error_code { Success, UnknownPath, Failure };
 enum dir_entry_type  { File, Folder };
 
-file_error_code file_open(string &path, file_open_mode mode, i64 &handle);
-file_error_code file_size(i64 handle, i64 &size);
-file_error_code file_seek(i64 handle, file_seek_mode mode, i64 offset);
-file_error_code file_read(i64 handle, i64 length, array<u8> &memory, i64 &bytesRead);
-file_error_code file_write(i64 handle, array<u8> &memory);
-file_error_code file_close(i64 handle);
+file_error_code file_open(string &path, file_open_mode mode, file &f);
+file_error_code file_size(file &f, i64 &size);
+file_error_code file_seek(file &f, file_seek_mode mode, i64 offset);
+file_error_code file_read(file &f, i64 length, array<u8> &memory, i64 &bytesRead);
+file_error_code file_write(file &f, array<u8> &memory);
+file_error_code file_close(file &f);
+file_error_code fprint(file &f, fmt, args...);   // like print, into the file
 file_error_code file_erase(string &path);
 file_error_code file_exists(string &path, bool &exists, i64 &size, dir_entry_type &type);
 
-file_error_code dir_open(string &path, i64 &handle);
-file_error_code dir_getnext(i64 handle, string &name, dir_entry_type &type);
-file_error_code dir_close(i64 handle);
+file_error_code dir_open(string &path, dir &folder);
+file_error_code dir_getnext(dir &folder, string &name, dir_entry_type &type);
+file_error_code dir_close(dir &folder);
 ```
 
 ```c
-i64 h;
-if (file_open("notes.txt", file_open_mode.Read, h) == file_error_code.Success)
+file f;
+if (file_open("notes.txt", file_open_mode.Read, f) == file_error_code.Success)
 {
     i64 size;
-    file_size(h, size);
-    array<u8> bytes;
+    file_size(f, size);
+    string text;                      // a string is an array<u8>, so file_read can fill it
     i64 got;
-    file_read(h, size, bytes, got);   // bytes now holds exactly the bytes read
-    file_close(h);
+    file_read(f, size, text, got);    // text now holds exactly the bytes read
+    file_close(f);
 };
 
-i64 dir;
+file log;
+file_open("log.txt", file_open_mode.Append, log);
+fprint(log, "{} files, {:.1f}% done\n", 12, 37.5);
+file_close(log);
+
+dir folder;
 string name;
 dir_entry_type type;
-dir_open(".", dir);
-while (dir_getnext(dir, name, type) == file_error_code.Success) { print("{} {}\n", type, name); };
-dir_close(dir);
+dir_open(".", folder);
+while (dir_getnext(folder, name, type) == file_error_code.Success) { print("{} {}\n", type, name); };
+dir_close(folder);
 ```
 
 * Paths are UTF-8 strings, relative to the working folder or absolute. `\` and `/` both work. A literal or a
   temporary can be passed as the path.
 * `UnknownPath` means the path, or a folder on it, doesn't exist or isn't a valid path (an empty path is one).
-  `Failure` is anything else, such as a file in use, a missing permission or a handle of 0.
+  `Failure` is anything else, such as a file in use, a missing permission or a file that isn't open.
 * `file_open` modes:
   * `Read` opens an existing file for reading.
   * `Create` makes a new file, or empties an existing one, for reading and writing.
   * `Append` opens a file, making it if needed, for reading and writing, starting at its end.
-* `handle` is 0 when `file_open` or `dir_open` fails. Close every handle you open.
+* `file` and `dir` hold the platform's native handle (on Windows a `HANDLE`). They start empty, and
+  `f.is_open()` says whether one is open. `file_open` and `dir_open` set it, and leave it empty when they
+  fail; `file_close` and `dir_close` empty it again. Close every one you open.
+  * They are copied like numbers: a copy refers to the same open file, and closing one doesn't change the
+    other, which then holds a closed handle. They can't be compared, printed or used in arithmetic.
+  * `fprint(f, fmt, args...)` formats exactly like `print` and writes the text to `f`, and `fprint(f, s)`
+    writes a string as it is. It returns a `file_error_code`, which can be ignored.
 * `file_read` reads up to `length` bytes (at most 2 GB at a time) from the current position. `memory` is
   resized to the bytes read, which is fewer at the end of the file and 0 after it.
 * `file_write` writes all of `memory` at the current position. `file_seek` moves that position `offset` bytes
@@ -152,7 +164,7 @@ dir_close(dir);
   whether it's a `File` or a `Folder`, and a folder has size 0.
 * `dir_getnext` gives the next entry's name (not its full path) and type, in the order the system gives
   them, skipping `.` and `..`. After the last entry it returns `Failure` and an empty name, so a loop can run
-  until it doesn't return `Success`. A directory handle is a heap block until `dir_close` frees it.
+  until it doesn't return `Success`. An open `dir` is a heap block until `dir_close` frees it.
 
 ### Formatting
 
@@ -452,7 +464,7 @@ i32 useIt()
   Every type the compiler knows has a unique `i32` id, and the compiler builds the data as constants:
   ```
   enum ReflectionType { i8, i16, i32, f32, f64, struct, enum, string, array, function,
-                        u8, u16, u32, i64, u64, bool, dynarray, void, hashtable, pointer };
+                        u8, u16, u32, i64, u64, bool, dynarray, void, hashtable, pointer, file, dir };
 
   struct reflect_member     { string name; reflect_type &type; i32 offset; };   // offset in bytes
   struct reflect_enum_entry { string name; i32 value; };

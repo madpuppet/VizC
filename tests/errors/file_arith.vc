@@ -1,0 +1,2 @@
+// expect: a file cannot be used as an operand of '+'
+i32 main() { file a; file b; bool x = a + b > 0; return 0; };

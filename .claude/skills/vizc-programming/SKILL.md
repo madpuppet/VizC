@@ -196,12 +196,13 @@ if (!f.valid) { print("not an f64\n"); };
 Built in (Windows so far). Every function returns a `file_error_code` (`Success`, `UnknownPath`, `Failure`).
 
 ```c
-i64 h;
+file h;                                       // the native handle; h.is_open() tests it
 if (file_open("out.txt", file_open_mode.Create, h) == file_error_code.Success)   // Read, Create, Append
 {
     array<u8> bytes = { 72, 105, 10 };
     file_write(h, bytes);
-    file_close(h);
+    fprint(h, "{} + {} = {}\n", 1, 2, 3);     // like print, into the file
+    file_close(h);                            // h is empty again
 };
 bool exists;
 i64 size;
@@ -215,17 +216,21 @@ if (file_open("out.txt", file_open_mode.Read, h) == file_error_code.Success)
     file_seek(h, file_seek_mode.Start, 0);    // Start, Current, End; the offset is an i64
     file_close(h);
 };
-i64 dir;
+dir folder;
 string name;
-if (dir_open(".", dir) == file_error_code.Success)
+if (dir_open(".", folder) == file_error_code.Success)
 {
-    while (dir_getnext(dir, name, type) == file_error_code.Success) { print("{} {}\n", type, name); };
-    dir_close(dir);                           // dir_getnext returns Failure after the last entry
+    while (dir_getnext(folder, name, type) == file_error_code.Success) { print("{} {}\n", type, name); };
+    dir_close(folder);                        // dir_getnext returns Failure after the last entry
 };
 file_erase("out.txt");
 ```
 
-- Paths are UTF-8 strings, and literals work. Handles are `i64`, and 0 means the open failed.
+- Paths are UTF-8 strings, and literals work.
+- `file` and `dir` are native handles passed by reference (`file &f`). They start empty and copy like numbers,
+  and can't be compared, printed or used in arithmetic; `f.is_open()` is the only method.
+- `fprint(f, fmt, args...)` returns a `file_error_code`, and `fprint(f, s)` writes a string as it is.
+- `file_read` can fill a string directly (`string text; file_read(h, size, text, n);`).
 - A result can be ignored, as in `file_close(h);`.
 - There's no `==` on strings and there are no character literals. Use `name.lower().ends_with(".txt")`,
   `name.hash() == "x.txt".hash()` for a whole name, or `s[i]` with a code (`46` is `.`).

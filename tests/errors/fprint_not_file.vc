@@ -1,0 +1,2 @@
+// expect: the file (argument 1) of fprint has type file& and can't refer to a value of type i64
+i32 main() { i64 h = 0; fprint(h, "hi"); return 0; };

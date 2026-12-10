@@ -7,15 +7,21 @@ void check(file_error_code e, string &what)
 void run()
 {
     string path = "vizc_fs_test.tmp";
-    i64 h;
+    file h;
+    print("before open: {}\n", h.is_open());
     check(file_open(path, file_open_mode.Create, h), "create");
     array<u8> data = { 72, 101, 108, 108, 111 };      // "Hello"
     check(file_write(h, data), "write");
+    print("open: {}\n", h.is_open());
     check(file_close(h), "close");
+    print("after close: {}\n", h.is_open());
 
     check(file_open(path, file_open_mode.Append, h), "append");
     array<u8> more = { 44, 32, 86, 73, 90, 67 };      // ", VIZC"
     check(file_write(h, more), "write more");
+    check(fprint(h, "! {} + {} = {}", 2, 3, 2 + 3), "fprint");
+    string tail = " end";
+    check(fprint(h, tail), "fprint string");
     check(file_close(h), "close");
 
     bool exists;
@@ -46,19 +52,20 @@ void run()
     check(file_close(h), "close");
 
     // list the folder and find the file
-    i64 dir;
-    check(dir_open(".", dir), "dir_open");
+    dir folder;
+    check(dir_open(".", folder), "dir_open");
     string name;
     dir_entry_type kind;
     bool found = false;
     i32 dots = 0;
-    while (dir_getnext(dir, name, kind) == file_error_code.Success)
+    while (dir_getnext(folder, name, kind) == file_error_code.Success)
     {
         if (name.hash() == "vizc_fs_test.tmp".hash()) { found = true; print("listed {} as a {}\n", name, kind); };
         if (name.hash() == ".".hash() || name.hash() == "..".hash()) { dots += 1; };
     };
     print("found {} dots {} last name '{}'\n", found, dots, name);
-    check(dir_close(dir), "dir_close");
+    check(dir_close(folder), "dir_close");
+    print("dir open after close: {}\n", folder.is_open());
 
     check(file_erase(path), "erase");
     bool still;
@@ -66,9 +73,10 @@ void run()
     print("after erase: exists {} size {}\n", still, size);
     print("open missing: {}\n", file_open("no_such_folder/x.txt", file_open_mode.Read, h));
     print("erase missing: {}\n", file_erase(path));
-    print("dir missing: {}\n", dir_open("no_such_folder", dir));
+    print("dir missing: {}\n", dir_open("no_such_folder", folder));
     print("empty path: {}\n", file_open("", file_open_mode.Read, h));
-    print("bad handle: {}\n", file_close(0));
+    file never;
+    print("close unopened: {} write unopened: {}\n", file_close(never), fprint(never, "x"));
     i64 n;
     check(file_exists(".", exists, n, type), "exists .");
     print(". is a {}\n", type);

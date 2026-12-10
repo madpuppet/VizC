@@ -8,7 +8,7 @@ struct StructDecl;
 struct FuncTypeDecl;
 struct EnumDecl;
 
-enum class TypeKind { Void, I8, U8, I16, U16, I32, U32, I64, U64, F32, F64, Bool, String, Array, DynArray, Struct, Function, Enum, HashTable, Pointer };
+enum class TypeKind { Void, I8, U8, I16, U16, I32, U32, I64, U64, F32, F64, Bool, String, Array, DynArray, Struct, Function, Enum, HashTable, Pointer, File, Dir };
 
 // Built-in types are singletons; struct and function types are owned by their declarations,
 // so types compare by pointer.
@@ -40,7 +40,10 @@ struct Type {
     // array<T> or string (an array<u8> with extra methods): both have the array methods and indexing.
     bool isGrowable() const { return kind == TypeKind::DynArray || kind == TypeKind::String; }
     bool isHashTable() const { return kind == TypeKind::HashTable; } // hashtable<T>: size, capacity, slots
-    bool isPointer() const { return kind == TypeKind::Pointer; } // pointer: an object's address and its reflect_type
+    bool isPointer() const { return kind == TypeKind::Pointer; }
+    // file and dir: the platform's native handle (on Windows a HANDLE), empty (null) until opened.
+    bool isFile() const { return kind == TypeKind::File; }
+    bool isHandle() const { return kind == TypeKind::File || kind == TypeKind::Dir; } // pointer: an object's address and its reflect_type
     // Holds a heap buffer that copies duplicate and scope exit frees.
     bool ownsHeap() const {
         return kind == TypeKind::String || kind == TypeKind::DynArray || kind == TypeKind::Function ||
@@ -68,7 +71,9 @@ struct Type {
     static const Type* boolean();
     // "pointer": 16 bytes, bytes 0..7 the address of the object it points at (0 when empty), 8..15 the
     // address of that object's reflect_type.
-    static const Type* pointer(); // "bool": true or false, 1 byte in memory
+    static const Type* pointer();
+    static const Type* file(); // an open file: the platform's handle, copied like a number, closed with file_close
+    static const Type* dir();  // a folder being listed: dir_open, dir_get_next, dir_close // "bool": true or false, 1 byte in memory
     // The built-in numeric type spelled `name` ("u16", "f32", ...), or null.
     static const Type* numeric(const std::string& name);
 };

@@ -1,14 +1,18 @@
-exists true size 11 type File
-read 11 bytes: Hello, VIZC (buf.size 11)
-after seek: 4 bytes, first V
-end: 1 bytes C; at end: 0 bytes
+before open: false
+open: true
+after close: false
+exists true size 26 type File
+read 26 bytes: Hello, VIZC! 2 + 3 = 5 end (buf.size 26)
+after seek: 19 bytes, first V
+end: 1 bytes d; at end: 0 bytes
 listed vizc_fs_test.tmp as a File
 found true dots 0 last name ''
+dir open after close: false
 after erase: exists false size 0
 open missing: UnknownPath
 erase missing: UnknownPath
 dir missing: UnknownPath
 empty path: UnknownPath
-bad handle: Failure
+close unopened: Failure write unopened: Failure
 . is a Folder
 heap 0

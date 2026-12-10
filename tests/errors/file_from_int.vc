@@ -1,0 +1,2 @@
+// expect: cannot convert i32 to file
+i32 main() { file f = 0; return 0; };

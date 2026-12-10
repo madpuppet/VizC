@@ -4,7 +4,7 @@
 // Prints a file's contents. Returns false if it can't be read.
 bool printFile(string &path)
 {
-    i64 handle;
+    file handle;
     file_error_code err = file_open(path, file_open_mode.Read, handle);
     if (err != file_error_code.Success) {
         print("  can't open {}: {}\n", path, err);
@@ -28,8 +28,8 @@ bool printFile(string &path)
 
 i32 main()
 {
-    i64 dir;
-    file_error_code err = dir_open(".", dir);
+    dir folder;
+    file_error_code err = dir_open(".", folder);
     if (err != file_error_code.Success) {
         print("can't list the current folder: {}\n", err);
         return 1;
@@ -38,7 +38,7 @@ i32 main()
     string name;
     dir_entry_type type;
     i32 found = 0;
-    while (dir_getnext(dir, name, type) == file_error_code.Success)
+    while (dir_getnext(folder, name, type) == file_error_code.Success)
     {
         if (type == dir_entry_type.File && name.lower().ends_with(".vc")) {   // any case, as Windows ignores it
             bool exists;
@@ -50,7 +50,7 @@ i32 main()
             found += 1;
         };
     };
-    dir_close(dir);
+    dir_close(folder);
 
     print("{} .vc file(s) found\n", found);
     return 0;

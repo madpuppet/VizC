@@ -96,7 +96,7 @@ void demo()
     showSignature(Mixer.reflect);                 // f64 Mixer(c:Colour&, amount:f64, :i32)
     showSignature(Callback.reflect);              // void Callback(:i32)
     print("{}{}\n", t.entries.size() + t.params.size(), t.returnType.valid);   // 0false
-    print("{}\n", ReflectionType.reflect.entries.size());   // 20
+    print("{}\n", ReflectionType.reflect.entries.size());   // 22
 
     // reflection of the reflection types
     showType(t.reflect);                          // reflect_type size 56 struct
