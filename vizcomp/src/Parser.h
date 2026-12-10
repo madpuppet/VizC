@@ -47,7 +47,10 @@ private:
     ExprPtr parseOr();
     ExprPtr parseXor();
     ExprPtr parseAnd();
+    ExprPtr parseShift();
     ExprPtr parseAdditive();
+    // << or >> (two touching < or >) at the current token, but not <<= or >>=: Shl, Shr or Eof.
+    Tok shiftAt(int at = 0);
     ExprPtr parseMultiplicative();
     ExprPtr parseUnary();
     ExprPtr parsePostfix();

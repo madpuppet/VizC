@@ -942,6 +942,24 @@ std::string IrGen::emitExpr(const Expr& e) {
             return t;
         }
         const Type* ty = b.type;
+        if (b.op == Tok::Shl || b.op == Tok::Shr) {
+            // LLVM's shifts are poison at the width or more, so those give 0 (or the sign for a signed >>).
+            std::string amt = r, big = tmp(), safe = tmp(), t = tmp(), res = tmp();
+            if (ty->bits > 8) {
+                amt = tmp();
+                body_ << "  " << amt << " = zext i8 " << r << " to " << ty->llvmName << "\n";
+            }
+            bool sign = b.op == Tok::Shr && ty->isSigned;
+            body_ << "  " << big << " = icmp uge " << ty->llvmName << " " << amt << ", " << ty->bits << "\n";
+            body_ << "  " << safe << " = select i1 " << big << ", " << ty->llvmName << " " << (sign ? ty->bits - 1 : 0)
+                  << ", " << ty->llvmName << " " << amt << "\n";
+            body_ << "  " << t << " = " << (b.op == Tok::Shl ? "shl" : sign ? "ashr" : "lshr") << " " << ty->llvmName
+                  << " " << l << ", " << safe << "\n";
+            if (sign) return t;
+            body_ << "  " << res << " = select i1 " << big << ", " << ty->llvmName << " 0, " << ty->llvmName << " " << t
+                  << "\n";
+            return res;
+        }
         bool f = ty->isFloat();
         const char* op = "add";
         switch (b.op) {

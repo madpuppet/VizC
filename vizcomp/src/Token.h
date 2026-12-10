@@ -17,6 +17,8 @@ enum class Tok {
     KwStruct, KwReturn, KwExtern, KwThis, KwFunction, KwCast, KwIf, KwElif, KwElse, KwTrue, KwFalse, KwBool, KwArray, KwIterate, KwCountUp, KwCountDown, KwWhile, KwEnum, KwHashtable, KwPointer,
     // punctuation
     LParen, RParen, LBrace, RBrace, LBracket, RBracket, Semi, Comma, Dot, DotDot, Assign, Bind, Less, Greater, LessEq, GreaterEq, EqEq, NotEq, AndAnd, OrOr, Bang, PlusAssign, MinusAssign, StarAssign, SlashAssign,
+    Shl, Shr, // << and >>: the parser joins two touching < or > (the lexer keeps them apart for array<array<T,N>>)
+   
     Plus, Minus, Star, Slash, Percent, Pipe, Amp, Caret,
 };
 

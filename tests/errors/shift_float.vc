@@ -1,0 +1,2 @@
+// expect: '<<' shifts an integer, not f64
+i32 main() { f64 x = 1.0; f64 y = x << 2; return 0; };

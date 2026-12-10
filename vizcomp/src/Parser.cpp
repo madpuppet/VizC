@@ -359,16 +359,26 @@ StmtPtr Parser::parseStmt() {
     }
 
     ExprPtr e = parseExpr();
+    // <<= and >>= are a < or > touching a <= or >=.
+    Tok shiftAssign = Tok::Eof;
+    if ((check(Tok::Less) && peek(1).kind == Tok::LessEq) || (check(Tok::Greater) && peek(1).kind == Tok::GreaterEq))
+        if (peek(1).loc.line == peek().loc.line && peek(1).loc.col == peek().loc.col + 1)
+            shiftAssign = check(Tok::Less) ? Tok::Shl : Tok::Shr;
     // "x += v" is "x = x + v", with x evaluated as an lvalue each time (it has no side effects).
-    if (check(Tok::PlusAssign) || check(Tok::MinusAssign) || check(Tok::StarAssign) || check(Tok::SlashAssign)) {
+    if (check(Tok::PlusAssign) || check(Tok::MinusAssign) || check(Tok::StarAssign) || check(Tok::SlashAssign) ||
+        shiftAssign != Tok::Eof) {
         const Token& op = advance();
         static const std::pair<Tok, Tok> ops[] = {{Tok::PlusAssign, Tok::Plus}, {Tok::MinusAssign, Tok::Minus},
                                                   {Tok::StarAssign, Tok::Star}, {Tok::SlashAssign, Tok::Slash}};
-        Tok binOp = Tok::Plus;
+        Tok binOp = shiftAssign != Tok::Eof ? shiftAssign : Tok::Plus;
         for (auto& [compound, plain] : ops)
             if (op.kind == compound) binOp = plain;
         SourceLoc loc = op.loc;
         std::string spelling = op.text;
+        if (shiftAssign != Tok::Eof) {
+            advance(); // the <= or >=
+            spelling = shiftAssign == Tok::Shl ? "<<=" : ">>=";
+        }
         ExprPtr copy = cloneLValue(*e);
         if (!copy)
             fail(loc, "left side of '" + spelling + "' must be a variable, field or element, with no calls in it");
@@ -558,10 +568,37 @@ ExprPtr Parser::parseEquality() {
 }
 
 ExprPtr Parser::parseRelational() {
-    ExprPtr e = parseAdditive();
+    ExprPtr e = parseShift();
     while (check(Tok::Less) || check(Tok::Greater) || check(Tok::LessEq) || check(Tok::GreaterEq)) {
+        // A < or > touching another < <= or > >= starts <<= or >>=, which the statement handles.
+        const Token& a = peek();
+        const Token& b = peek(1);
+        if ((a.kind == Tok::Less || a.kind == Tok::Greater) && b.loc.line == a.loc.line && b.loc.col == a.loc.col + 1 &&
+            (b.kind == a.kind || b.kind == (a.kind == Tok::Less ? Tok::LessEq : Tok::GreaterEq)))
+            break;
         const Token& op = advance();
-        e = std::make_unique<BinaryExpr>(op.loc, op.kind, std::move(e), parseAdditive());
+        e = std::make_unique<BinaryExpr>(op.loc, op.kind, std::move(e), parseShift());
+    }
+    return e;
+}
+
+Tok Parser::shiftAt(int at) {
+    const Token& a = peek(at);
+    const Token& b = peek(at + 1);
+    if ((a.kind != Tok::Less && a.kind != Tok::Greater) || b.kind != a.kind || b.loc.line != a.loc.line ||
+        b.loc.col != a.loc.col + 1)
+        return Tok::Eof;
+    return a.kind == Tok::Less ? Tok::Shl : Tok::Shr;
+}
+
+// value << shift and value >> shift, between + - and the comparisons, as in C.
+ExprPtr Parser::parseShift() {
+    ExprPtr e = parseAdditive();
+    for (Tok op = shiftAt(); op != Tok::Eof; op = shiftAt()) {
+        SourceLoc loc = peek().loc;
+        advance();
+        advance();
+        e = std::make_unique<BinaryExpr>(loc, op, std::move(e), parseAdditive());
     }
     return e;
 }

@@ -58,6 +58,8 @@ static const char* opSpelling(Tok op) {
     case Tok::Slash: return "/";
     case Tok::Percent: return "%";
     case Tok::Pipe: return "|";
+    case Tok::Shl: return "<<";
+    case Tok::Shr: return ">>";
     case Tok::Amp: return "&";
     case Tok::Caret: return "^";
     case Tok::EqEq: return "==";
@@ -1718,6 +1720,22 @@ void Sema::checkExpr(ExprPtr& e) {
         bool rok = requireValue(*b.rhs, what.c_str());
         if (!lok || !rok) break;
 
+        // value << shift and value >> shift: value is any integer and keeps its type, shift is a u8.
+        // >> fills with the sign bit for signed types. Shifting by the type's width or more gives 0
+        // (or -1 for a negative signed value shifted right).
+        if (b.op == Tok::Shl || b.op == Tok::Shr) {
+            if (!b.lhs->type->isInteger()) {
+                diag_.error(b.lhs->loc, std::string("'") + opSpelling(b.op) + "' shifts an integer, not " + b.lhs->type->name);
+                break;
+            }
+            if (!coerce(b.rhs, Type::u8(), std::string("the shift amount of '") + opSpelling(b.op) + "' (a u8)")) break;
+            // Literals alone are worked out as an i64, so 1 << 40 is right; like other literal arithmetic, the
+            // result then adapts to wherever it's used if it fits.
+            if (isLiteral(*b.lhs) && isLiteral(*b.rhs) && b.lhs->type == Type::i32()) coerce(b.lhs, Type::i64(), "");
+            b.type = b.lhs->type;
+            break;
+        }
+
         // A literal adapts to the other side's type (so "myByte + 1" stays u8);
         // otherwise both sides widen to the smallest type that holds both (see commonType).
         // Both sides must have the same type. A literal side adapts to the other side's type;
@@ -2404,6 +2422,15 @@ bool evalConstant(const Expr& e, ConstValue& out, Diagnostics* diag) {
             return false;
         }
         uint64_t lu = static_cast<uint64_t>(l.i), ru = static_cast<uint64_t>(r.i);
+        if (b.op == Tok::Shl || b.op == Tok::Shr) {
+            unsigned bits = e.type->bits;
+            uint64_t n = static_cast<uint8_t>(r.i);
+            if (b.op == Tok::Shl) out.i = n >= bits ? 0 : static_cast<int64_t>(lu << n);
+            else if (e.type->isSigned) out.i = n >= bits ? (l.i < 0 ? -1 : 0) : (l.i >> n);
+            else out.i = n >= bits ? 0 : static_cast<int64_t>(lu >> n);
+            wrapTo(out, e.type);
+            return true;
+        }
         switch (b.op) {
         case Tok::Plus: out.i = static_cast<int64_t>(lu + ru); break;
         case Tok::Minus: out.i = static_cast<int64_t>(lu - ru); break;

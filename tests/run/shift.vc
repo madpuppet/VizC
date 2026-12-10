@@ -1,0 +1,42 @@
+// value << shift and value >> shift on every integer type; the shift is a u8.
+// >> is arithmetic for signed types and logical for unsigned ones. Shifting by the width or more gives 0
+// (or -1 for a negative signed value shifted right).
+u32 gMask = 1 << 12;                          // constant folding
+
+i32 main()
+{
+    u8 s = 3;
+    i8 a = -64;      u8 b = 0x81;
+    i16 c = -1000;   u16 d = 0xF000;
+    i32 e = -1;      u32 f = 0x80000000;
+    i64 g = -256;    u64 h = 0xFFFFFFFFFFFFFFFF;
+    print("{} {} {} {}\n", a << s, a >> s, b << s, b >> s);
+    print("{} {} {} {}\n", c << s, c >> s, d << s, d >> s);
+    print("{} {} {} {}\n", e << s, e >> s, f << s, f >> s);
+    print("{} {} {} {}\n", g << s, g >> s, h << s, h >> s);
+
+    // the width or more
+    u8 big = 200;
+    print("{} {} {} {}\n", e << big, e >> big, f >> big, b << 8);
+    u32 thirtyOne = 1 << 31;
+    print("{} {} {}\n", thirtyOne, cast<u32>(e) >> 31, e >> 31);
+
+    // literals, precedence and compound assignment
+    u64 wide = 1 << 40;
+    i32 p = 1 + 2 << 3;                       // (1 + 2) << 3: shifts bind looser than + -
+    bool cmp = 1 << 4 > 15;                   // and tighter than comparisons
+    print("{} {} {} {}\n", wide, p, cmp, gMask);
+    u32 bits = 1;
+    bits <<= 5;
+    bits <<= s;
+    bits >>= 2;
+    i32 neg = -100;
+    neg >>= 1;
+    print("{} {}\n", bits, neg);
+
+    // nested generics still close with >>
+    array<array<i32,2>> grid = { { 1, 2 }, { 3, 4 } };
+    hashtable<array<i32,2>> t;
+    print("{} {}\n", grid[1][0] << 2, t.size());
+    return 0;
+};

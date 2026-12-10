@@ -1,0 +1,2 @@
+// expect: integer literal 300 does not fit in u8
+i32 main() { i32 x = 64; i32 y = x << 300; return 0; };

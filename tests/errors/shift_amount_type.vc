@@ -1,0 +1,2 @@
+// expect: cannot implicitly convert i32 to u8 in the shift amount of '>>' (a u8)
+i32 main() { i32 x = 64; i32 n = 2; i32 y = x >> n; return 0; };

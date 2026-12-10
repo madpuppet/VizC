@@ -124,7 +124,9 @@ i32 main()
   It works on static arrays, dynamic arrays and hashtables.
   `iterate arr fn;` calls `fn(index, item)`, in the same order as the block form. The function type must
   take `(i32 index, T &item)` or `(i32 index, T item)`.
-- `x += v; -= *= /=` work on variables, fields, elements and references.
+- `x += v; -= *= /= <<= >>=` work on variables, fields, elements and references.
+- `v << s` and `v >> s` work on any integer type. `s` is a `u8`, so cast others: `v >> cast<u8>(n)`.
+  `>>` keeps the sign for signed types. Shifting by the width or more gives 0 (or -1 for a negative `>>`).
 
 ## Arrays
 

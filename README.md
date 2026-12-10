@@ -251,12 +251,18 @@ i32 useIt()
 * **Types:** `i8 u8 i16 u16 i32 u32 i64 u64` (signed and unsigned integers), `f32 f64` (IEEE floats) and
   `bool` (`true` or `false`, 1 byte).
   Integer arithmetic wraps in the type's own width. `/` and `%` are signed or unsigned to match the type.
-* **Operators:** `+ - * / %` and, for integers, `|` `&` `^`. Comparisons `== != < > <= >=` give a `bool`;
+* **Operators:** `+ - * / %` and, for integers, `|` `&` `^` `<<` `>>`. Comparisons `== != < > <= >=` give a `bool`;
   both sides must have the same type, and `<` etc. are signed, unsigned or floating to match it (bools only
   compare with `==` and `!=`). `&&` `||` and `!` work on bools, and `&&` `||` only evaluate their right side
   when it decides the result. Precedence follows C: `||` lowest, then `&&`, `|`, `^`, `&`, `== !=`,
-  `< > <= >=`, `+ -`, `* / %`, then unary `-` and `!`.
-  Compound assignment `+= -= *= /=` works on variables, fields, array elements and references: `x += v` is `x = x + v`, so
+  `< > <= >=`, `<< >>`, `+ -`, `* / %`, then unary `-` and `!`.
+  * `value << shift` and `value >> shift` work on every integer type, and the result has `value`'s type.
+    `shift` is a `u8` (a literal adapts; cast anything else, as in `x >> cast<u8>(n)`). `>>` copies the sign
+    bit for signed types and shifts in zeros for unsigned ones. Shifting by the type's width or more gives
+    0, or -1 for a negative signed value shifted right. Literals alone are worked out as `i64`, so
+    `u64 big = 1 << 40;` is right.
+  * `>>` is two touching `>`, so `array<array<i32,2>>` still closes both types.
+  Compound assignment `+= -= *= /= <<= >>=` works on variables, fields, array elements and references: `x += v` is `x = x + v`, so
   `v` must have `x`'s type (`u8 b; b += cast<u8>(myInt);`).
 * **if:** `if (a > 0) { ... } elif (a == 0) { ... } else { ... };` The `elif` and `else` parts are optional,
   and the whole statement ends with `;`. A condition must be a `bool`, so write `if (x != 0)`, not `if (x)`.

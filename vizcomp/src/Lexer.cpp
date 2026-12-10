@@ -25,6 +25,8 @@ const char* tokName(Tok t) {
     case Tok::KwCast: return "'cast'";
     case Tok::Less: return "'<'";
     case Tok::Greater: return "'>'";
+    case Tok::Shl: return "'<<'";
+    case Tok::Shr: return "'>>'";
     case Tok::LessEq: return "'<='";
     case Tok::GreaterEq: return "'>='";
     case Tok::EqEq: return "'=='";
