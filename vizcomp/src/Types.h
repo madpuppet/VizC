@@ -8,7 +8,7 @@ struct StructDecl;
 struct FuncTypeDecl;
 struct EnumDecl;
 
-enum class TypeKind { Void, I8, U8, I16, U16, I32, U32, I64, U64, F32, F64, Bool, String, Array, DynArray, Struct, Function, Enum, HashTable, Pointer, File, Dir };
+enum class TypeKind { Void, I8, U8, I16, U16, I32, U32, I64, U64, F32, F64, Bool, String, Array, DynArray, Struct, Function, Enum, HashTable, Pointer, File, Dir, RawPtr };
 
 // Built-in types are singletons; struct and function types are owned by their declarations,
 // so types compare by pointer.
@@ -43,7 +43,9 @@ struct Type {
     bool isPointer() const { return kind == TypeKind::Pointer; }
     // file and dir: the platform's native handle (on Windows a HANDLE), empty (null) until opened.
     bool isFile() const { return kind == TypeKind::File; }
-    bool isHandle() const { return kind == TypeKind::File || kind == TypeKind::Dir; } // pointer: an object's address and its reflect_type
+    bool isHandle() const { return kind == TypeKind::File || kind == TypeKind::Dir; }
+    // rawptr: a plain 8-byte C pointer (void*), for passing pointers to and from extern functions.
+    bool isRawPtr() const { return kind == TypeKind::RawPtr; }
     // Holds a heap buffer that copies duplicate and scope exit frees.
     bool ownsHeap() const {
         return kind == TypeKind::String || kind == TypeKind::DynArray || kind == TypeKind::Function ||
@@ -73,7 +75,9 @@ struct Type {
     // address of that object's reflect_type.
     static const Type* pointer();
     static const Type* file(); // an open file: the platform's handle, copied like a number, closed with file_close
-    static const Type* dir();  // a folder being listed: dir_open, dir_get_next, dir_close // "bool": true or false, 1 byte in memory
+    static const Type* dir();  // a folder being listed: dir_open, dir_get_next, dir_close
+    // "rawptr": 8 bytes, any C pointer. VIZC code can't read through it; it's passed to and from extern functions.
+    static const Type* rawptr();
     // The built-in numeric type spelled `name` ("u16", "f32", ...), or null.
     static const Type* numeric(const std::string& name);
 };

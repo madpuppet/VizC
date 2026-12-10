@@ -1,0 +1,2 @@
+// expect: cannot convert i32 to rawptr in initialiser of 'p'; use cast<rawptr>(value)
+i32 main() { rawptr p = 0; return 0; };

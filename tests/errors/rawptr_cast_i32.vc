@@ -1,0 +1,2 @@
+// expect: cannot cast between rawptr and i32; a rawptr converts to and from i64 and u64
+i32 main() { rawptr p; i32 n = cast<i32>(p); return 0; };

@@ -346,6 +346,24 @@ i32 useIt()
     `p := x;` also works on a pointer field or element (`h.target := dog;`). A global pointer starts empty.
   * Like a reference, a pointer doesn't keep its object alive: don't use it after the object's block ends,
     or after the array or hashtable holding the object grows or removes it.
+* **Raw C pointers:** a `rawptr` is a plain 8-byte C pointer (`void*`), for passing pointers to and from
+  `extern` functions such as `HeapAlloc`, `SDL_CreateWindow` or `GetModuleHandleA`.
+  ```c
+  extern rawptr GetProcessHeap();
+  extern rawptr HeapAlloc(rawptr heap, u32 flags, u64 bytes);
+  rawptr heap = GetProcessHeap();
+  rawptr mem = HeapAlloc(heap, 8, 64);
+  if (mem.valid) { print("{}\n", mem); };   // the address in hex, e.g. 0x1a2b3c0
+  ```
+  * It starts null (0). `p.valid` is `true` when it isn't null. VIZC code can't read or write through it.
+  * `=` copies one, and `==` and `!=` compare two. Nothing else works on it: no arithmetic, no `<`.
+  * `cast<u64>(p)` and `cast<i64>(p)` give the address as a number, and `cast<rawptr>(n)` turns an `i64`,
+    `u64` or integer literal back into one (`cast<rawptr>(0)` is null). A literal never converts on its
+    own, so `rawptr p = 0;` is an error.
+  * `print("{}", p)` prints the address in hex with `0x`; an integer spec such as `{:x}` or `{:d}` prints it
+    like a `u64`.
+  * It can be a local, global, struct field (laid out like a C pointer), array element, hashtable item,
+    lambda capture, parameter (by value or `rawptr &p`) and return value.
 * **Arrays:** `array<T,N>` is a static array, `array<T>` a dynamic one.
   ```c
   array<i32,2> range = { 2, 5 };
@@ -466,7 +484,8 @@ i32 useIt()
   Every type the compiler knows has a unique `i32` id, and the compiler builds the data as constants:
   ```
   enum ReflectionType { i8, i16, i32, f32, f64, struct, enum, string, array, function,
-                        u8, u16, u32, i64, u64, bool, dynarray, void, hashtable, pointer, file, dir };
+                        u8, u16, u32, i64, u64, bool, dynarray, void, hashtable, pointer, file, dir,
+                          rawptr };
 
   struct reflect_member     { string name; reflect_type &type; i32 offset; };   // offset in bytes
   struct reflect_enum_entry { string name; i32 value; };

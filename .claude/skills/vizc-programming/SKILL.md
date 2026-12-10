@@ -51,6 +51,7 @@ and `tests/run/*.vc` are working examples. Check them when this skill doesn't co
 | `struct S { ... };` | Fields with constant defaults (not strings), and methods; `S s = { a, b };` |
 | `function R Name(params);` | A function type; values are lambdas |
 | `pointer` | Points at an object of any type and remembers the type (see below) |
+| `rawptr` | A plain 8-byte C pointer (`void*`) for extern functions; `==`, `!=`, `.valid` only (see below) |
 
 On its own, an integer literal is `i32`, or `i64`/`u64` if it's too big for `i32`. A float literal is `f64`.
 Hex literals look like `0xFF`. String escapes are `\n \t \r \0 \\ \" \'` and `\xHH`.
@@ -189,6 +190,23 @@ if (!f.valid) { print("not an f64\n"); };
 - `=` only copies another pointer. A pointer can't point at a temporary, and it can't be compared, printed
   or used in arithmetic.
 - It doesn't keep its object alive, just like a reference.
+
+## Raw C pointers
+
+```c
+extern rawptr GetProcessHeap();
+extern rawptr HeapAlloc(rawptr heap, u32 flags, u64 bytes);
+rawptr heap = GetProcessHeap();
+rawptr mem = HeapAlloc(heap, 8, 64);
+if (mem.valid) { print("{}\n", mem); };     // prints the address in hex, e.g. 0x1a2b3c0
+```
+
+- `rawptr` is any C pointer, 8 bytes, starting null. It exists to hold what C functions return and pass it
+  back; VIZC can't read or write through it.
+- Only `=`, `==`, `!=` and `.valid` (non-null) work on it. `cast<u64>(p)` / `cast<i64>(p)` give the address
+  and `cast<rawptr>(n)` makes one from an `i64`, `u64` or literal (`cast<rawptr>(0)` is null). A literal
+  never converts to a rawptr on its own: `rawptr p = 0;` is an error.
+- It can be a local, global, field, element, hashtable item, capture, parameter and return value.
 
 ## Files and folders
 
