@@ -16,7 +16,9 @@ namespace viz {
 class IrGen {
 public:
     // debug: check every use of a reference, and report an empty one by name and line instead of crashing.
-    IrGen(Diagnostics& diag, bool debug = false) : diag_(diag), debug_(debug) {}
+    // debugInfo: emit debug metadata (CodeView, for a PDB); optimized: the code is optimised (-O1 and up).
+    IrGen(Diagnostics& diag, bool debug = false, bool debugInfo = false, bool optimized = false)
+        : diag_(diag), debug_(debug), dbg_(debugInfo), optimized_(optimized) {}
     // A module that defines main also gets the exe's entry point, mainCRTStartup,
     // which calls main and passes its result to ExitProcess (VIZC never uses the C runtime).
     std::string generate(const Module& m, const std::string& sourceName, const std::string& triple);
@@ -82,6 +84,38 @@ private:
 
     Diagnostics& diag_;
     bool debug_ = false;
+
+    // Debug information (DebugInfo.cpp).
+    bool dbg_ = false, optimized_ = false;
+    std::ostringstream meta_;          // metadata nodes, written after everything else
+    int metaCounter_ = 0;
+    std::string cu_, subprogram_, fnLoc_, diVoidPtr_, diByte_;
+    int diFileOfFn_ = 0;
+    std::vector<std::string> diScopes_; // the function, then its open blocks
+    std::vector<std::string> diGlobals_;
+    std::unordered_map<int, std::string> diFiles_;
+    std::unordered_map<const Type*, std::string> diTypes_, diRefTypes_;
+    std::unordered_map<std::string, std::string> locCache_;
+    const Type* reflectStruct_ = nullptr; // reflect_type, for a pointer's type field
+    std::string meta(const std::string& node);
+    std::string diFile(int file);
+    std::string diType(const Type* t);
+    std::string diRefType(const Type* t);
+    std::string diVoidPtr();
+    std::string diByte();
+    void beginDebugFunction(const FuncDecl& fn, const std::string& displayName);
+    std::string dbgLocation(const SourceLoc& loc);
+    void dbgMark(const SourceLoc& loc);
+    void dbgPushScope(const SourceLoc& loc);
+    void dbgPopScope();
+    void dbgDeclare(const std::string& slot, const std::string& name, const std::string& type, const SourceLoc& loc,
+                    int argNo = 0, const char* flags = nullptr);
+    void dbgDeclareVar(const VarSymbol& sym, const SourceLoc& loc, int argNo = 0);
+    std::string attachLocations(const std::string& body);
+    void emitDebugMetadata();
+    std::string dbgGlobal(const GlobalVarDecl& g);
+    std::unordered_map<const FuncDecl*, const LambdaExpr*> lambdaOf_;
+    bool fnBodyBlock_ = false; // the next block is a function's body: its scope is the function's
     bool skipRefCheck_ = false;            // the next emitAddr is a binding or .valid, not a use
     std::string sourceName_;
     static std::string comdatName(const std::string& irName);

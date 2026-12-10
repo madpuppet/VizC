@@ -1,5 +1,18 @@
 # Plan 1: native debug info (PDB + natvis)
 
+**Status: built** (see the README's Debugging section). How it turned out, where it differs from the plan below:
+- `src/DebugInfo.cpp`. Locations come from marker lines that `emitStmt` writes into the function body
+  (`  ;@dbg !N`); when a function is finished they're removed and every instruction gets the location of the marker
+  before it, so no emitting code knows about debug info. Each `{ }` block is a `DILexicalBlock`.
+- The language is `DW_LANG_C99`. References are `DW_TAG_reference_type` (debuggers show the object). `this` and a
+  lambda's `captures` (its capture block as a struct) are kept in a stack slot so they show at `-O0`.
+- Type names natvis matches: `string`, `array<T>`, `hashtable<T>` (slots are `hashtable<T>.slot`: hash, used,
+  item), `pointer`, `function<Name>`, `mutex`, `semaphore`; a `thread` is a pointer to the runtime's
+  `vizc_thread_rec`, whose full type comes from the runtime's own debug info. Atomics are typedefs of their value.
+- `-g` / `-g0`; `--debug` implies `-g`. With `-g`, `/OPT:ICF` is off (folded functions confuse breakpoints).
+- Tests: `tests/debugger/*.vc` run under cdb from `tests/run_tests.ps1` (skipped without cdb), plus a check that
+  only `-g` or `--debug` writes a PDB. The `--debug` tests in `tests/run` all build with debug info.
+
 **Goal:** debug a VIZC program at the source level in Visual Studio, VS Code (C++ debugger, `cppvsdbg`)
 and WinDbg: breakpoints on `.vc` lines, stepping, call stacks, locals, parameters, watch windows and
 every thread, with VIZC types shown readably.

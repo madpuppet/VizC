@@ -1,0 +1,11 @@
+struct Account * this =
+int64 n = 0n5
+this->m          : held by thread 0, locked 1 time(s) [Type: mutex]
+methods!Account.deposit
+methods!main
+[+0x000] base             : 10 [Type: int]
+p                : "Account" at
+th               :
+"helper" (index 1), finished: 0 [Type: vizc_thread_rec *]
+add              : methods!main.lambda.1+0x0 [Type: function<Op>]
+"[7]"

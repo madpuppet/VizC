@@ -1,0 +1,15 @@
+int total = 0n0
+int i = 0n0
+int x = 0n4
+locals!sum
+locals!main
+Colour c = green (0n1)
+struct string greeting = "hello"
+int s = 0n15
+[+0x000] value            : 1 [Type: int]
+[+0x008] name             : "first" [Type: string]
+a.next.name      : "second" [Type: string]
+list             : { size=3 } [Type: array<i32>]
+[2]              : 6 [Type: int]
+table            : { size=1 } [Type: hashtable<i32>]
+: 70 [Type: int]

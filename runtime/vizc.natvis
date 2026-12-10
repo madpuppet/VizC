@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  How debuggers show VIZC's types. vizcomp's linker step embeds this file in the PDB of any build with debug
+  information (-g, or any debug build), so Visual Studio, VS Code (cppvsdbg) and WinDbg use it with no set-up.
+  The type names are the ones vizcomp gives the types in its debug information (DebugInfo.cpp).
+-->
+<AutoVisualizer xmlns="http://schemas.microsoft.com/vstudio/debugger/natvis/2010">
+
+  <!-- string, and the runtime's own vizc_str: size bytes of UTF-8 text, no terminating 0 -->
+  <Type Name="string">
+    <DisplayString>{data,[size]s8}</DisplayString>
+    <StringView>data,[size]s8</StringView>
+    <Expand>
+      <Item Name="size">size</Item>
+      <Item Name="capacity">capacity</Item>
+    </Expand>
+  </Type>
+  <Type Name="vizc_str">
+    <DisplayString>{data,[size]s8}</DisplayString>
+    <StringView>data,[size]s8</StringView>
+  </Type>
+
+  <!-- array<T>: size elements at data -->
+  <Type Name="array&lt;*&gt;">
+    <DisplayString>{{ size={size} }}</DisplayString>
+    <Expand>
+      <Item Name="[capacity]" ExcludeView="simple">capacity</Item>
+      <ArrayItems>
+        <Size>size</Size>
+        <ValuePointer>data</ValuePointer>
+      </ArrayItems>
+    </Expand>
+  </Type>
+
+  <!-- hashtable<T>: the used slots, each named by its hash -->
+  <Type Name="hashtable&lt;*&gt;">
+    <DisplayString>{{ size={size} }}</DisplayString>
+    <Expand>
+      <Item Name="[capacity]" ExcludeView="simple">capacity</Item>
+      <CustomListItems MaxItemsPerView="5000">
+        <Variable Name="i" InitialValue="0" />
+        <Loop>
+          <Break Condition="i &gt;= capacity" />
+          <If Condition="data[i].used">
+            <Item Name="[{data[i].hash}]">data[i].item</Item>
+          </If>
+          <Exec>i++</Exec>
+        </Loop>
+      </CustomListItems>
+    </Expand>
+  </Type>
+
+  <!-- pointer: what it points at, and that object's type name -->
+  <Type Name="pointer">
+    <DisplayString Condition="object == 0">empty</DisplayString>
+    <DisplayString>{type-&gt;name.data,[type-&gt;name.size]s8} at {object}</DisplayString>
+    <Expand>
+      <Item Name="object">object</Item>
+      <Item Name="type">type</Item>
+    </Expand>
+  </Type>
+
+  <!-- function values: the lambda or function they call -->
+  <Type Name="function&lt;*&gt;">
+    <DisplayString Condition="action == 0">empty</DisplayString>
+    <DisplayString>{action}</DisplayString>
+  </Type>
+
+  <Type Name="mutex">
+    <DisplayString Condition="owner == 0">unlocked</DisplayString>
+    <DisplayString>held by thread {owner - 1}, locked {count} time(s)</DisplayString>
+  </Type>
+
+  <Type Name="semaphore">
+    <DisplayString>count {count}, max {max}</DisplayString>
+  </Type>
+
+  <!-- thread: the runtime's record of it -->
+  <Type Name="vizc_thread_rec">
+    <DisplayString Condition="done">{ctx.name.data,[ctx.name.size]s8} (index {ctx.index}), finished: {result}</DisplayString>
+    <DisplayString>{ctx.name.data,[ctx.name.size]s8} (index {ctx.index}), running</DisplayString>
+    <Expand>
+      <Item Name="context">ctx</Item>
+      <Item Name="result">result</Item>
+      <Item Name="done">done</Item>
+    </Expand>
+  </Type>
+
+  <Type Name="vizc_thread_ctx">
+    <DisplayString>{name.data,[name.size]s8} (index {index}, os id {os_id})</DisplayString>
+  </Type>
+  <Type Name="thread_context">
+    <DisplayString>{name.data,[name.size]s8} (index {index}, os id {os_id})</DisplayString>
+  </Type>
+
+</AutoVisualizer>

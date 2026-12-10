@@ -1,0 +1,38 @@
+// flags: --debug
+// cdb: bp `locals.vc:{inloop}`; bp `locals.vc:{end}`; g; dv /t; k 2; g; g; g; dv /t; dx a; dx a.next.name; dx list; dx table; q
+// Locals, parameters, struct fields, references, enums, strings, arrays and hashtables in a debug build.
+struct Node
+{
+    i32 value;
+    string name;
+    Node &next;
+};
+
+enum Colour { red, green, blue };
+
+i32 gTotal = 5;
+
+i32 sum(array<i32> &items)
+{
+    i32 total = 0;
+    iterate<i, x> items {
+        total += x; // @inloop
+    };
+    return total;
+};
+
+i32 main()
+{
+    Node a = { 1, "first" };
+    Node b = { 2, "second" };
+    a.next := b;
+    b.next := a;
+    array<i32> list = { 4, 5, 6 };
+    hashtable<i32> table;
+    table.insert(7, 70);
+    Colour c = Colour.green;
+    string greeting = "hello";
+    i32 s = sum(list);
+    print("{} {} {}\n", s, a.next.name, greeting); // @end
+    return 0;
+};

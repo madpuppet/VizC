@@ -40,6 +40,7 @@ with the VIZC runtime (`runtime\vizrt.c`) and link them against `kernel32.lib` o
 | `--map` | Write the linker's map file, `<exe>.map`: every section in the exe with its size, and every function and data symbol with its address. The object column shows where each came from: `<source>.obj` for VIZC code, `vizc_runtime.obj` for the runtime, `kernel32` for imports. |
 | `--debug` | Debug build: checks every use of a reference and reports an empty one by name and line (exit code 3). Optimises with `-O0` unless an `-O` option is given. |
 | `--release` | Release build, the default: no checks, `-O2`. |
+| `-g` | Debug information: a PDB next to the exe, for source-level debugging (see [Debugging](#debugging)). On by default in `--debug` builds; `-g0` turns it off. |
 | `-O0`…`-O3`, `-Os`, `-Oz` | Optimisation level clang uses to compile your code and the runtime (default `-O2`). `-Os` and `-Oz` optimise for size. |
 | `-l<lib>`, `-L<dir>` | Extra libraries to link; `.lib` and `.obj` files work too. |
 | `-I<dir>` | Another folder where `import "file.vc";` looks, after the importing file's own folder. |
@@ -79,6 +80,30 @@ Errors are printed as `file(line,col): error: message`, so Visual Studio's Error
   `HeapAlloc`/`HeapFree` on the process heap), the `vizc_fn_destroy` stub, and `vizc_fn_empty`.
 * `extern` can call any Windows API function or other library that doesn't need the C runtime
   (see `tests\run\win32.vc`). Libraries that depend on the C runtime won't link.
+
+### Debugging
+
+A `--debug` build (or any build with `-g`) has debug information: vizcomp writes `<exe>.pdb` beside the exe, so
+Visual Studio, VS Code (the C++ extension's `cppvsdbg` debugger) and WinDbg/cdb debug the `.vc` source directly:
+breakpoints on `.vc` lines, stepping, call stacks (`Account.deposit`, `main.lambda.1`), and every thread.
+
+* Locals, parameters and globals show with their VIZC types; `this` in methods; `captures` in a lambda (its copies
+  of what it captured). Structs, unions, enums (by name), static arrays and references (`Node &`) are shown as C
+  debuggers show them.
+* `runtime\vizc.natvis`, embedded in the PDB, shows the built-in types by content: a `string` as its text, an
+  `array<T>` and a `hashtable<T>` as their items (a hashtable's named by hash), a `pointer` as its object's type
+  name and address, a function value as the function or lambda it calls, a `mutex` as unlocked or held (by which
+  thread index, how many times), a `semaphore` as its count, and a `thread` as its name, index and whether it's
+  finished.
+* In VS Code, open the exe's folder and use a `cppvsdbg` launch configuration whose `program` is the exe.
+  In Visual Studio, open the exe as a project (File > Open > Project/Solution) and press F5. With WinDbg or cdb:
+  ``cdb -lines app.exe``, then ``bp `app.vc:12` `` and ``g``; ``dv`` lists locals and ``dx x`` shows one with the
+  natvis views.
+* `-g` with an optimised build works, but as in C, optimised code inlines functions and keeps locals in registers,
+  so some lines and variables aren't there.
+
+`tests\debugger` has programs that the test runner debugs with cdb (when it's installed), checking that
+breakpoints on `.vc` lines are hit and what the locals look like.
 
 ### Imports
 
@@ -845,7 +870,9 @@ tests\run_tests.ps1                       # uses bin\x64\Debug\vizcomp.exe
 
 Each `tests\run\*.vc` is built into its own exe and run. It must print exactly its `.expected` file
 and exit with the code on its `// exit: N` line (default 0). Each `tests\errors\*.vc` must fail
-to compile with the message on its first `// expect:` line.
+to compile with the message on its first `// expect:` line. Each `tests\debugger\*.vc` is run under cdb with the
+commands on its `// cdb:` line (`{name}` there is the line marked `// @name`), and every line of its `.expected` file
+must appear in cdb's output; these are skipped if cdb (Windows SDK Debugging Tools) isn't installed.
 
 ## Layout
 
@@ -859,5 +886,8 @@ to compile with the message on its first `// expect:` line.
 | `src/main.cpp` | Command line, and running clang to build the exe |
 | `runtime/vizrt.c` | The VIZC runtime: output, exit, and the helpers LLVM code needs |
 | `runtime/vizrt_fs_win32.c` | The filesystem functions for Windows, included by `vizrt.c` |
+| `runtime/vizc.natvis` | How debuggers show VIZC's types, embedded in the PDB of builds with debug information |
+| `src/DebugInfo.cpp` | Debug information (`-g`): LLVM debug metadata for lines, variables and types |
+| `docs/debugging/` | Plans for debugging features, done and to come |
 | `lib/jobs.vc` | A job system (worker threads running queued lambdas), to `import` |
 | `examples/` | Example programs, such as `print_vc_files.vc` (prints every .vc file in the current folder) |

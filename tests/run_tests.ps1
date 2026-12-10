@@ -99,6 +99,33 @@ else {
     else { Write-Host "ok   multi (two files importing one file link and share it)" }
 }
 
+# Debug information: each tests\debugger\X.vc is built with its "// flags:" and run under cdb (from the Windows SDK's
+# Debugging Tools) with the commands on its "// cdb:" line; {name} there is the line marked "// @name" in the source.
+# Every line of X.expected must appear in cdb's output. Skipped when cdb isn't installed.
+$cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
+foreach ($f in Get-ChildItem "$PSScriptRoot\debugger\*.vc") {
+    $name = $f.BaseName
+    if (-not (Test-Path $cdb)) { Write-Host "skip debugger\$name (cdb isn't installed)"; continue }
+    $exe = "$out\debugger\$name.exe"
+    $flagsLine = Select-String -Path $f.FullName -Pattern '^// flags: (.*)' | Select-Object -First 1
+    $flags = if ($flagsLine) { @($flagsLine.Matches[0].Groups[1].Value.Trim() -split '\s+') } else { @() }
+    $build = Invoke-Captured $VizComp (@($f.FullName, "-o", $exe) + $flags)
+    if ($build.ExitCode -ne 0) { Write-Host "FAIL debugger\$name (build):`n$($build.Out)$($build.Err)"; $fail = $true; continue }
+    $commands = (Select-String -Path $f.FullName -Pattern '^// cdb: (.*)' | Select-Object -First 1).Matches[0].Groups[1].Value
+    foreach ($m in Select-String -Path $f.FullName -Pattern '// @(\w+)') { $commands = $commands.Replace("{$($m.Matches[0].Groups[1].Value)}", "$($m.LineNumber)") }
+    $r = Invoke-Captured $cdb @("-lines", "-c", $commands, $exe)
+    $missing = @(Get-Content "$PSScriptRoot\debugger\$name.expected" | Where-Object { $_.Trim() -and -not $r.Out.Contains($_.Trim()) })
+    if ($missing) { Write-Host "FAIL debugger\$name : cdb's output lacks:`n$($missing -join "`n")`n--- cdb said:`n$($r.Out)"; $fail = $true }
+    else { Write-Host "ok   debugger\$name (breakpoints on .vc lines, locals and natvis views in cdb)" }
+}
+
+# A release build gets a PDB only with -g.
+$rel = Invoke-Captured $VizComp @("$PSScriptRoot\run\hello.vc", "-o", "$out\pdb\hello.exe")
+$relG = Invoke-Captured $VizComp @("$PSScriptRoot\run\hello.vc", "-o", "$out\pdbg\hello.exe", "-g")
+if ($rel.ExitCode -ne 0 -or $relG.ExitCode -ne 0) { Write-Host "FAIL pdb (build):`n$($rel.Err)$($relG.Err)"; $fail = $true }
+elseif (Test-Path "$out\pdb\hello.pdb") { Write-Host "FAIL pdb: a release build without -g wrote hello.pdb"; $fail = $true }
+elseif (-not (Test-Path "$out\pdbg\hello.pdb")) { Write-Host "FAIL pdb: -g wrote no hello.pdb"; $fail = $true }
+else { Write-Host "ok   pdb (written only with -g or --debug)" }
 foreach ($f in Get-ChildItem "$PSScriptRoot\errors\*.vc") {
     $expect = ((Get-Content $f.FullName -TotalCount 1) -replace '^// expect: ', '') -replace '\s+', ' '
     $r = Invoke-Captured $VizComp @($f.FullName, "-o", "$out\err.ll")

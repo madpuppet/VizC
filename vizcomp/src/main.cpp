@@ -47,6 +47,8 @@ static void usage() {
         "  --debug             debug build: checks every use of a reference and reports an empty one\n"
         "                      by name and line (exit code 3); optimises with -O0 unless -O is given\n"
         "  --release           release build, the default: no checks, -O2\n"
+        "  -g                  debug information (a PDB beside the exe), for Visual Studio, VS Code and WinDbg;\n"
+        "                      on by default in --debug builds (-g0 turns it off)\n"
         "  -O0 -O1 -O2 -O3     optimisation level clang uses to compile the code (default -O2)\n"
         "  -Os -Oz             optimise for size (-Oz is smaller still)\n"
         "  -l<lib>, -L<dir>    extra libraries to link, e.g. -luser32 (.lib and .obj files work too)\n"
@@ -142,6 +144,8 @@ static Timings* gTimings; // set in main; lives until main returns
 
 // Compiles one .vc file to LLVM IR text. Returns false (after printing errors) on failure.
 static bool gDebug = false; // --debug: check every use of a reference
+static int gDebugInfo = -1;  // -g (1) / -g0 (0): debug information for debuggers; -1: only in --debug builds
+static bool gOptimized = true;
 static std::vector<fs::path> gImportDirs; // -I<dir>: where import "x.vc" looks after the importing file's folder
 
 // A path as a key for "already imported": absolute and normalised (and lower case on Windows, where names
@@ -253,7 +257,7 @@ static bool compileToIr(const std::string& input, std::string& ir) {
         std::fprintf(stderr, "%d error(s)\n", diag.errorCount());
         return false;
     }
-    IrGen gen(diag, gDebug);
+    IrGen gen(diag, gDebug, gDebugInfo == 1, gOptimized);
     ir = t.time(IrGen_, [&] { return gen.generate(module, fs::path(input).filename().string(), kTriple); });
     return true;
 }
@@ -413,6 +417,8 @@ int main(int argc, char** argv) {
         }
         else if (a == "--debug") gDebug = true;
         else if (a == "--release") gDebug = false;
+        else if (a == "-g") gDebugInfo = 1;
+        else if (a == "-g0") gDebugInfo = 0;
         else if (a == "-O0" || a == "-O1" || a == "-O2" || a == "-O3" || a == "-Os" || a == "-Oz") optLevel = a;
         else if (a.rfind("-l", 0) == 0 || a.rfind("-L", 0) == 0) linkInputs.push_back(a);
         else if (a == "-I") gImportDirs.push_back(value("-I"));
@@ -432,6 +438,8 @@ int main(int argc, char** argv) {
         return 2;
     }
     if (optLevel.empty()) optLevel = gDebug ? "-O0" : "-O2";
+    if (gDebugInfo < 0) gDebugInfo = gDebug ? 1 : 0;
+    gOptimized = optLevel != "-O0";
 
     if (dumpTokens) {
         std::string src;
@@ -523,6 +531,7 @@ int main(int argc, char** argv) {
         std::vector<std::string> cmd = {clang, optLevel, "-target", kTriple, "-Wno-override-module",
                                         "-ffunction-sections", "-fdata-sections"};
         if (isRuntime) cmd.push_back("-ffreestanding");
+        if (gDebugInfo == 1) cmd.insert(cmd.end(), {"-g", "-gcodeview"});
         cmd.insert(cmd.end(), {"-c", src.string(), "-o", obj.string()});
         objects.push_back(obj.string());
         return timings.time(Compile, [&] { return runCommand(cmd, verbose); }) == 0;
@@ -539,8 +548,15 @@ int main(int argc, char** argv) {
     // helpers LLVM code needs (memcpy, __chkstk, ...), and kernel32 is the only default library.
     // /OPT:REF drops functions and data nothing refers to (unused runtime and program functions alike),
     // and /OPT:ICF folds identical ones together.
+    // With debug information: a PDB beside the exe, with runtime\vizc.natvis in it (how debuggers show VIZC's
+    // strings, arrays and so on), and no folding of identical functions, which would confuse breakpoints.
     std::vector<std::string> cmd = {clang, "-target", kTriple, "-nostdlib", "-Xlinker", "/NODEFAULTLIB",
-                                    "-Xlinker", "/SUBSYSTEM:CONSOLE", "-Xlinker", "/OPT:REF", "-Xlinker", "/OPT:ICF"};
+                                    "-Xlinker", "/SUBSYSTEM:CONSOLE", "-Xlinker", "/OPT:REF"};
+    if (gDebugInfo == 1) {
+        cmd.insert(cmd.end(), {"-Xlinker", "/DEBUG"});
+        fs::path natvis = fs::path(runtime).parent_path() / "vizc.natvis";
+        if (fs::exists(natvis)) cmd.insert(cmd.end(), {"-Xlinker", "/NATVIS:" + natvis.string()});
+    } else cmd.insert(cmd.end(), {"-Xlinker", "/OPT:ICF"});
 #if !defined(_WIN32)
     cmd.push_back("-fuse-ld=lld");
 #endif

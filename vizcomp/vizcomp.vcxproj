@@ -74,6 +74,7 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="src\DebugInfo.cpp" />
     <ClCompile Include="src\Diagnostics.cpp" />
     <ClCompile Include="src\IrGen.cpp" />
     <ClCompile Include="src\Lexer.cpp" />

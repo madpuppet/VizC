@@ -9,6 +9,7 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="src\DebugInfo.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="src\Diagnostics.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="src\IrGen.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="src\Lexer.cpp"><Filter>Source Files</Filter></ClCompile>

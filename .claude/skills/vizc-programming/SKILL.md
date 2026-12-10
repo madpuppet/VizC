@@ -337,7 +337,8 @@ thread_context &ctx := thread_context.current();   // index (0 = main), os_id, n
 
 ```
 vizcomp app.vc                    # release build (default): -O2, no checks -> app.exe
-vizcomp app.vc --debug            # debug build: -O0, every reference use checked
+vizcomp app.vc --debug            # debug build: -O0, every reference use checked, app.pdb for debuggers
+vizcomp app.vc -g                 # release build with a PDB (-g0: none, even in a debug build)
 vizcomp a.vc b.vc -o build\app.exe
 vizcomp app.vc -o app.ll          # IR only: a quick compile check that works anywhere
 vizcomp app.vc --list --map       # keep the .ll and write the linker map

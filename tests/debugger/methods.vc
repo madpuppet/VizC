@@ -1,0 +1,35 @@
+// flags: --debug
+// cdb: bp `methods.vc:{deposit}`; bp `methods.vc:{lambda}`; bp `methods.vc:{end}`; g; dv /t; dx this->m; k 2; g; dx captures; g; dx p; dx th; dx add; dx t; q
+// Methods (this), a lock held, lambda captures, pointer, thread and function values.
+struct Account
+{
+    mutex m;
+    i64 balance;
+    void deposit(i64 n)
+    {
+        lock (m) {
+            balance += n; // @deposit
+        };
+    };
+};
+
+function i32 Op(i32);
+
+i32 main()
+{
+    Account acct;
+    acct.deposit(5);
+    i32 base = 10;
+    Op add = [base] (i32 x) {
+        return x + base; // @lambda
+    };
+    i32 r = add(1);
+    pointer p := acct;
+    hashtable<i32> t;
+    t.insert(7, 70);
+    thread th;
+    th.start([] () { sleep_ms(1); }, "helper");
+    th.join();
+    print("{}\n", r); // @end
+    return 0;
+};
