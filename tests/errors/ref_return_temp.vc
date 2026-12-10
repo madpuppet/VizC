@@ -1,0 +1,6 @@
+// expect: the returned reference must refer to a variable or field, no
+i32 &f() { return 5;
+};
+i32 main() { f();
+return 0;
+};

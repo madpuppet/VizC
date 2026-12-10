@@ -85,6 +85,12 @@ private:
     std::string sourceName_;
     static std::string comdatName(const std::string& irName);
     std::vector<std::string> refMessages_;
+    bool usesNew_ = false;
+    std::string message(const std::string& text); // a constant C string (@.refmsg.N) for the runtime
+    std::string where(const SourceLoc& loc);      // "file.vc(line,col)"
+    std::string emitNew(const NewExpr& n);         // new T: the new object's address
+    void emitDelete(const DeleteStmt& d);
+    std::string emitRefCall(const Expr& e);        // T& f(): the address it returns, unchecked
     std::vector<FormatSpec> fmtSpecs_;     // each {...} spec, emitted as a constant // debug: the message of each reference check
     std::string addrNoRefCheck(const Expr& e);
     void refCheck(const std::string& ptr, const Expr& e, const std::string& name);

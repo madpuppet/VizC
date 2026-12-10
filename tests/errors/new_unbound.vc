@@ -1,0 +1,4 @@
+// expect: the object made by new would be lost; bind it to a reference
+i32 main() { new i32;
+return 0;
+};

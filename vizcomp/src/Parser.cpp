@@ -381,6 +381,12 @@ StmtPtr Parser::parseStmt() {
         advance();
         return std::make_unique<BlockStmt>(t.loc); // empty statement
     }
+    if (t.kind == Tok::KwDelete) { // delete r;
+        SourceLoc loc = advance().loc;
+        ExprPtr target = parseExpr();
+        expect(Tok::Semi, "after delete statement");
+        return std::make_unique<DeleteStmt>(loc, std::move(target));
+    }
     if (t.kind == Tok::KwReturn) {
         SourceLoc loc = advance().loc;
         ExprPtr value;
@@ -744,6 +750,13 @@ ExprPtr Parser::parsePrimary() {
     case Tok::KwNullptr:
         advance();
         return std::make_unique<NullPtrExpr>(t.loc);
+    case Tok::KwNew: { // new T, or new T { ... }
+        advance();
+        TypeRef target = parseType();
+        ExprPtr init;
+        if (check(Tok::LBrace)) init = parsePrimary();
+        return std::make_unique<NewExpr>(t.loc, std::move(target), std::move(init));
+    }
     case Tok::KwTrue:
     case Tok::KwFalse:
         advance();

@@ -51,7 +51,7 @@ struct VarSymbol {
 
 // ---------------------------------------------------------------- expressions
 
-enum class ExprKind { IntLit, FloatLit, StringLit, BoolLit, Index, InitList, VarRef, This, Member, Unary, Binary, Call, MethodCall, Cast, Lambda, EnumValue, Reflect, Valid, Format, PtrDeref, CompoundTarget, NullPtr };
+enum class ExprKind { IntLit, FloatLit, StringLit, BoolLit, Index, InitList, VarRef, This, Member, Unary, Binary, Call, MethodCall, Cast, Lambda, EnumValue, Reflect, Valid, Format, PtrDeref, CompoundTarget, NullPtr, New };
 
 // What an expression is, beyond its type. Sema works it out once (Sema::category) and IrGen reads it.
 enum class ValueCat {
@@ -87,6 +87,13 @@ struct FloatLitExpr : Expr {
 // nullptr: a null rawptr (or handle), an empty pointer, or bound to a reference, an empty reference.
 struct NullPtrExpr : Expr {
     explicit NullPtrExpr(SourceLoc l) : Expr(ExprKind::NullPtr, l) {}
+};
+
+// new T, or new T { ... }: a new object on the heap, held by a reference or pointer until delete frees it.
+struct NewExpr : Expr {
+    TypeRef target;
+    ExprPtr init; // a { ... } list, or null for T's default value
+    NewExpr(SourceLoc l, TypeRef t, ExprPtr i) : Expr(ExprKind::New, l), target(std::move(t)), init(std::move(i)) {}
 };
 
 struct BoolLitExpr : Expr {
@@ -262,7 +269,7 @@ struct LambdaExpr : Expr {
 
 // ----------------------------------------------------------------- statements
 
-enum class StmtKind { VarDecl, Assign, Return, Expr, Block, If, Iterate, Loop, While };
+enum class StmtKind { VarDecl, Assign, Return, Expr, Block, If, Iterate, Loop, While, Delete };
 
 struct Stmt {
     StmtKind kind;
@@ -301,6 +308,12 @@ struct AssignStmt : Stmt {
 struct ReturnStmt : Stmt {
     ExprPtr value; // may be null
     ReturnStmt(SourceLoc l, ExprPtr v) : Stmt(StmtKind::Return, l), value(std::move(v)) {}
+};
+
+// delete r; (a reference variable or field) or delete p; (a pointer): frees an object made with new, and empties r.
+struct DeleteStmt : Stmt {
+    ExprPtr target;
+    DeleteStmt(SourceLoc l, ExprPtr t) : Stmt(StmtKind::Delete, l), target(std::move(t)) {}
 };
 
 struct ExprStmt : Stmt {
@@ -497,6 +510,7 @@ struct Module {
     std::vector<LambdaExpr*> lambdas; // filled in by Sema; owned by the expressions
     std::vector<StringLitExpr*> strings; // filled in by Sema
     bool usesStrings = false;
+    bool usesNew = false; // new or delete appear, so the runtime's vizc_new / vizc_delete are declared
     bool usesArrays = false;
 };
 

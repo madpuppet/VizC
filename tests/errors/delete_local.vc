@@ -1,0 +1,5 @@
+// expect: delete takes a reference variable, a reference field or a po
+i32 main() { i32 x = 1;
+delete x;
+return 0;
+};

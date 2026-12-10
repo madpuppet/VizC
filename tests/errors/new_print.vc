@@ -1,0 +1,4 @@
+// expect: new makes an object to bind with :=, not a value to print
+i32 main() { print("{}\n", new i32);
+return 0;
+};

@@ -1,0 +1,9 @@
+// expect: field 'next' has type N& and can't refer to a value of type 
+struct N { i32 v;
+N &next;
+};
+i32 main() { N a;
+i32 x;
+a.next := x;
+return 0;
+};

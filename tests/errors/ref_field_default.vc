@@ -1,0 +1,6 @@
+// expect: reference field 'next' starts empty and can't have a default
+struct N { i32 v;
+N &next = nullptr;
+};
+i32 main() { return 0;
+};

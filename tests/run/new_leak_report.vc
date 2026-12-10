@@ -1,0 +1,11 @@
+// flags: --debug
+// Debug builds list the new objects never deleted when main returns.
+struct Item { i32 v; };
+i32 main()
+{
+    Item &a := new Item { 1 };
+    i32 &b := new i32;
+    array<i32> &c := new array<i32>;
+    delete b;
+    return 0;
+};

@@ -5,6 +5,9 @@
 
 namespace viz {
 
+bool isRefCall(const Expr& e);  // a call of a function that returns a reference (T& f())
+bool isRefField(const Expr& e); // node.next: a struct's reference field
+
 // Resolves names and types and checks the rules. There are no implicit conversions: only literals adapt.
 // All top-level names (structs, globals, functions, methods) are collected first,
 // so declaration order never matters: there are no headers or forward declarations.

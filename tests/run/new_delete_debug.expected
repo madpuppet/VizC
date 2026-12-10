@@ -1,0 +1,13 @@
+n = 42
+n.valid after delete: false
+arr has 4 items, last 4
+3:three 2:two 1:one 
+find(2): true two
+find(9).valid: false
+find(30).name: three
+tree: 20 30 40 50 60 70 80 
+p is a Node
+p.valid after delete: false
+total 21
+b.value 20 c.next.name b
+leaked blocks: 0

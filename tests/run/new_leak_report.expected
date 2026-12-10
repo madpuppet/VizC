@@ -1,0 +1,2 @@
+vizc: leaked array<i32> made with new at new_leak_report.vc(8,22)
+vizc: leaked Item made with new at new_leak_report.vc(6,16)

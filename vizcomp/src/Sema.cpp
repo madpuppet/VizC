@@ -567,6 +567,8 @@ bool Sema::checkFormat(ExprPtr& e) {
     // A rawptr prints as its address: it's formatted as a u64, in hex with 0x unless the spec says otherwise.
     std::vector<bool> rawArg(nargs, false);
     for (size_t i = 0; i < nargs; ++i) {
+        if (f->args[i]->kind == ExprKind::New)
+            diag_.error(f->args[i]->loc, "new makes an object to bind with :=, not a value to print");
         if (!f->args[i]->type->isRawPtr()) continue;
         rawArg[i] = true;
         SourceLoc loc = f->args[i]->loc;
@@ -802,8 +804,7 @@ void Sema::collect(Module& m) {
         f->type.funcDecl = f.get();
     }
     for (auto& f : m.funcTypes) {
-        resolveType(f->sig.ret, "a return type", true, false, true);
-        if (f->sig.ret.isRef) diag_.error(f->sig.ret.loc, "functions can't return references yet");
+        resolveType(f->sig.ret, "a return type", true, f->sig.ret.isRef, true);
         for (auto& p : f->sig.params) resolveType(p.type, "a parameter type", false, p.type.isRef, true);
     }
 
@@ -811,12 +812,15 @@ void Sema::collect(Module& m) {
         for (size_t i = 0; i < s->fields.size(); ++i) {
             auto& f = s->fields[i];
             resolveType(f.type, "a field type", false, true);
-            if (f.type.isRef) diag_.error(f.loc, "struct fields can't be references");
-            if (f.type.type && f.type.type->isFunction())
+            // Node &next; a reference field: an address that starts empty, is bound with :=, and owns nothing.
+            if (f.type.isRef && f.init)
+                diag_.error(f.init->loc, "reference field '" + f.name + "' starts empty and can't have a default; "
+                                         "bind it with :=");
+            if (f.type.type && !f.type.isRef && f.type.type->isFunction())
                 diag_.error(f.loc, "struct fields can't hold function values yet; use a local variable");
-            if (f.type.type && f.type.type->isDynArray())
+            if (f.type.type && !f.type.isRef && f.type.type->isDynArray())
                 diag_.error(f.loc, "struct fields can't hold dynamic arrays yet; use a static array, array<T,N>");
-            if (f.type.type && f.type.type->isHashTable())
+            if (f.type.type && !f.type.isRef && f.type.type->isHashTable())
                 diag_.error(f.loc, "struct fields can't hold hashtables yet; use a local variable");
             for (size_t j = 0; j < i; ++j)
                 if (s->fields[j].name == f.name) diag_.error(f.loc, "duplicate field '" + f.name + "'");
@@ -852,7 +856,7 @@ void Sema::collect(Module& m) {
     // Default field values must be constants, e.g. "i32 count = 5;".
     for (auto& s : m.structs) {
         for (auto& f : s->fields) {
-            if (!f.init || !f.type.type || s->isUnion) continue;
+            if (!f.init || !f.type.type || s->isUnion || f.type.isRef) continue;
             if (f.type.type->isString()) {
                 diag_.error(f.init->loc, "string fields can't have a default value yet; they start empty");
                 continue;
@@ -970,8 +974,8 @@ void Sema::collect(Module& m) {
 }
 
 void Sema::declareFunction(FuncDecl& fn) {
-    resolveType(fn.ret, "a return type", true, false, true); // a struct or union can be returned by value
-    if (fn.ret.isRef) diag_.error(fn.ret.loc, "functions can't return references yet");
+    // A struct or union can be returned by value; T& returns a reference to an object of any type.
+    resolveType(fn.ret, "a return type", true, fn.ret.isRef, true);
     for (size_t i = 0; i < fn.params.size(); ++i) {
         auto& p = fn.params[i];
         // Structs and unions can be passed by value ("Point p", a copy) or by reference ("Counter &c").
@@ -1010,6 +1014,7 @@ void Sema::checkStructCycles(Module& m) {
         if (mk == Mark::Visiting) return false;
         mk = Mark::Visiting;
         for (auto& f : s->fields) {
+            if (f.type.isRef) continue; // a reference field is only an address: Node &next; is fine
             const Type* ft = f.type.type;
             while (ft && ft->isArray()) ft = ft->elem; // array<S,N> contains S too
             if (ft && ft->isStruct() && !visit(ft->structDecl)) {
@@ -1215,6 +1220,10 @@ void Sema::checkStmt(Stmt& s) {
             bindPointer(a.value, "the " + a.target->type->name, a.target->type->isRawPtr(), a.target->type);
             break;
         }
+        if (a.isBind && isRefField(*a.target)) { // node.next := other; re-points a reference field
+            bindReference(a.value, a.target->type, "field '" + static_cast<MemberExpr&>(*a.target).member + "'");
+            break;
+        }
         if (a.isBind) {
             // ref := object; re-points a reference variable.
             auto* v = a.target->kind == ExprKind::VarRef ? static_cast<VarRefExpr*>(a.target.get()) : nullptr;
@@ -1242,10 +1251,56 @@ void Sema::checkStmt(Stmt& s) {
         coerce(a.value, a.target->type, a.compound.empty() ? std::string("assignment") : "'" + a.compound + "'");
         break;
     }
+    case StmtKind::Delete: { // delete r; delete node.next; delete p;
+        auto& d = static_cast<DeleteStmt&>(s);
+        checkExpr(d.target);
+        if (!d.target->type) break;
+        const Expr& t = *d.target;
+        bool refVar = t.kind == ExprKind::VarRef && static_cast<const VarRefExpr&>(t).sym &&
+                      static_cast<const VarRefExpr&>(t).sym->isRef &&
+                      static_cast<const VarRefExpr&>(t).sym->storage != VarSymbol::Storage::Capture;
+        bool pointerVar = t.type->isPointer() && isLValue(t) && t.cat != ValueCat::ReadOnly && !refVar;
+        if (!refVar && !isRefField(t) && !pointerVar) {
+            diag_.error(t.loc, "delete takes a reference variable, a reference field or a pointer (made with new), which "
+                               "it empties; bind anything else to one first, as in T &r := ...; delete r;");
+            break;
+        }
+        if (pointerVar) module_->usesReflection = module_->usesStrings = module_->usesArrays = true;
+        module_->usesNew = true;
+        break;
+    }
     case StmtKind::Return: {
         auto& r = static_cast<ReturnStmt&>(s);
         const Type* rt = curFn_->ret.type;
-        if (r.value && r.value->kind == ExprKind::InitList && rt && rt->isStruct()) {
+        if (r.value && curFn_->ret.isRef) { // return x; from a T& function: a reference to x
+            if (r.value->kind == ExprKind::InitList) {
+                diag_.error(r.value->loc, "a reference can't refer to a { ... } list; return an object (new T { ... })");
+            } else {
+                checkExpr(r.value);
+                if (rt && bindReference(r.value, rt, "the returned reference")) {
+                    // A local (or a by-value parameter, or part of one) is freed when the function returns.
+                    const Expr* base = r.value.get();
+                    while (base->kind == ExprKind::Member || base->kind == ExprKind::Index) {
+                        if (base->kind == ExprKind::Member) {
+                            auto& m = static_cast<const MemberExpr&>(*base);
+                            if (m.object->type && m.object->type->isStruct() && m.arrayProp < 0 &&
+                                m.object->type->structDecl->fields[m.fieldIndex].type.isRef)
+                                break; // through a reference field: what it refers to lives elsewhere
+                            base = m.object.get();
+                        } else {
+                            base = static_cast<const IndexExpr&>(*base).object.get();
+                        }
+                    }
+                    if (base->kind == ExprKind::VarRef) {
+                        const VarSymbol* sym = static_cast<const VarRefExpr&>(*base).sym;
+                        if (sym && !sym->isRef && sym->storage != VarSymbol::Storage::Global)
+                            diag_.error(r.value->loc, "'" + curFn_->name + "' would return a reference to '" + sym->name +
+                                                          "', which is freed when the function returns; return a reference "
+                                                          "to a global, a field of this, a reference's object or a new object");
+                    }
+                }
+            }
+        } else if (r.value && r.value->kind == ExprKind::InitList && rt && rt->isStruct()) {
             checkInitList(r.value, rt, "the return value"); // return { x, y };
         } else if (r.value) {
             checkExpr(r.value);
@@ -1430,6 +1485,10 @@ void Sema::checkStmt(Stmt& s) {
     case StmtKind::Expr: {
         auto& e = static_cast<ExprStmt&>(s);
         checkExpr(e.expr);
+        if (e.expr->kind == ExprKind::New) {
+            diag_.error(e.loc, "the object made by new would be lost; bind it to a reference or pointer with :=");
+            break;
+        }
         bool isPrint = e.expr->kind == ExprKind::Format && !static_cast<FormatExpr&>(*e.expr).toString;
         if (e.expr->kind != ExprKind::Call && e.expr->kind != ExprKind::MethodCall && !isPrint)
             diag_.warning(e.loc, "expression result is unused");
@@ -1440,10 +1499,31 @@ void Sema::checkStmt(Stmt& s) {
 
 // ---------------------------------------------------------------- expressions
 
+// A call of a function, method or function value that returns a reference (T& f()).
+bool isRefCall(const Expr& e) {
+    const FuncDecl* fn = nullptr;
+    if (e.kind == ExprKind::Call) fn = static_cast<const CallExpr&>(e).fn;
+    else if (e.kind == ExprKind::MethodCall) {
+        auto& c = static_cast<const MethodCallExpr&>(e);
+        if (c.arrayMethod == MethodCallExpr::ArrayMethod::None && c.hashMethod == MethodCallExpr::HashMethod::None &&
+            c.stringMethod == MethodCallExpr::StringMethod::None)
+            fn = c.fn;
+    }
+    return fn && fn->ret.isRef;
+}
+
+// node.next: a reference field of a struct (not reflection data's, which is read-only).
+bool isRefField(const Expr& e) {
+    if (e.kind != ExprKind::Member) return false;
+    auto& m = static_cast<const MemberExpr&>(e);
+    return m.object && m.object->type && m.object->type->isStruct() && m.arrayProp < 0 && !m.pointerType &&
+           !m.object->type->structDecl->builtin && m.object->type->structDecl->fields[m.fieldIndex].type.isRef;
+}
+
 // A call of a function, method or function value that returns a struct (a new value, not a built-in method's
 // reference such as table.find(h)).
 static bool isStructCallResult(const Expr& e) {
-    if (!e.type || !e.type->isStruct()) return false;
+    if (!e.type || !e.type->isStruct() || isRefCall(e)) return false;
     if (e.kind == ExprKind::Call) return true;
     if (e.kind != ExprKind::MethodCall) return false;
     auto& c = static_cast<const MethodCallExpr&>(e);
@@ -1468,9 +1548,12 @@ ValueCat Sema::category(const Expr& e) const {
         break;
     }
     case ExprKind::PtrDeref: return ValueCat::Ref; // a pointer bound to a reference: empty if the type differs
+    case ExprKind::New: return ValueCat::Ref;      // a new object, held by whatever binds it
+    case ExprKind::Call: return isRefCall(e) ? ValueCat::Ref : ValueCat::Value; // T& f(): the object it refers to
     case ExprKind::MethodCall: // table.find(hash) is a reference to an item, or an empty one
-        return static_cast<const MethodCallExpr&>(e).hashMethod == MethodCallExpr::HashMethod::Find ? ValueCat::Ref
-                                                                                                     : ValueCat::Value;
+        return static_cast<const MethodCallExpr&>(e).hashMethod == MethodCallExpr::HashMethod::Find || isRefCall(e)
+                   ? ValueCat::Ref
+                   : ValueCat::Value;
     case ExprKind::Index: {
         ValueCat o = static_cast<const IndexExpr&>(e).object->cat;
         if (o == ValueCat::Value) return ValueCat::Value;
@@ -1490,6 +1573,10 @@ bool Sema::requireValue(Expr& e, const char* what) {
     if (!e.type) return false;
     if (e.type->isVoid()) {
         diag_.error(e.loc, std::string("a void call cannot be used as ") + what);
+        return false;
+    }
+    if (e.kind == ExprKind::New) {
+        diag_.error(e.loc, std::string("new makes an object to bind with :=, not a value for ") + what);
         return false;
     }
     if (e.type->isStruct()) {
@@ -1529,6 +1616,11 @@ bool Sema::requireValue(Expr& e, const char* what) {
 // Integer literals adapt to the target type if they fit; narrowing needs an explicit cast.
 bool Sema::coerce(ExprPtr& e, const Type* to, const std::string& context) {
     if (!e->type || !to) return false;
+    if (e->kind == ExprKind::New) {
+        diag_.error(e->loc, "new makes an object that only a reference or pointer can hold (bind it with :=), so it can't "
+                            "be the value of " + context);
+        return false;
+    }
     if (e->kind == ExprKind::NullPtr) { // null for any rawptr or handle typedef, empty for a pointer; nothing else
         if (to->isRawPtr() || to->isPointer()) {
             e->type = to;
@@ -1758,6 +1850,19 @@ void Sema::checkExprKind(ExprPtr& e) {
         e->type = Type::rawptr();
         break;
 
+    case ExprKind::New: { // new T, new T { ... }: an object of any type a local can have, on the heap
+        auto& n = static_cast<NewExpr&>(*e);
+        if (n.target.isRef) {
+            diag_.error(n.loc, "new makes an object, not a reference: write new " + n.target.name);
+            break;
+        }
+        if (!resolveType(n.target, "the type of a new object", false, true)) break;
+        if (n.init && !checkInitList(n.init, n.target.type, "the new " + n.target.type->name)) break;
+        module_->usesNew = true;
+        n.type = n.target.type;
+        break;
+    }
+
     case ExprKind::StringLit: {
         auto& s = static_cast<StringLitExpr&>(*e);
         s.type = Type::string();
@@ -1840,6 +1945,7 @@ void Sema::checkExprKind(ExprPtr& e) {
             } else if (m.object->kind == ExprKind::MethodCall) {
                 isRef = static_cast<MethodCallExpr&>(*m.object).hashMethod == MethodCallExpr::HashMethod::Find;
             }
+            if (isRefCall(*m.object)) isRef = true; // find(x).valid: did it return an empty reference?
             if (m.object->type->isPointer() || m.object->type->isRawPtr()) isRef = true; // p.valid: non-null?
             if (m.object->kind == ExprKind::Member && static_cast<MemberExpr&>(*m.object).pointerType) isRef = true;
             if (!isRef) {
@@ -2494,6 +2600,11 @@ bool Sema::checkInitList(ExprPtr& e, const Type* to, const std::string& target) 
         for (size_t i = 0; i < l.items.size(); ++i) {
             const FieldDecl& f = sd->fields[i];
             std::string what = "field '" + f.name + "' of " + target;
+            if (f.type.isRef) { // { 1, other }: a reference field refers to the item (nullptr leaves it empty)
+                checkExpr(l.items[i]);
+                ok = bindReference(l.items[i], f.type.type, what) && ok;
+                continue;
+            }
             if (l.items[i]->kind == ExprKind::InitList) {
                 ok = checkInitList(l.items[i], f.type.type, what) && ok;
                 continue;
@@ -2584,10 +2695,10 @@ void Sema::checkLambda(LambdaExpr& l, const Type* fnType) {
 
     // The lambda must match its function type exactly.
     if (l.hasRet) {
-        if (resolveType(fn.ret, "a return type", true, false, true) && sig.ret.type && fn.ret.type != sig.ret.type)
-            diag_.error(fn.ret.loc, "lambda returns " + fn.ret.type->name + " but '" + sig.name + "' returns " +
-                                        sig.ret.type->name);
-        if (fn.ret.isRef) diag_.error(fn.ret.loc, "functions can't return references yet");
+        if (resolveType(fn.ret, "a return type", true, fn.ret.isRef, true) && sig.ret.type &&
+            (fn.ret.type != sig.ret.type || fn.ret.isRef != sig.ret.isRef))
+            diag_.error(fn.ret.loc, "lambda returns " + fn.ret.type->name + (fn.ret.isRef ? "&" : "") + " but '" +
+                                        sig.name + "' returns " + sig.ret.type->name + (sig.ret.isRef ? "&" : ""));
     } else {
         fn.ret = sig.ret;
     }

@@ -1,0 +1,23 @@
+// Reference fields and reference returns: in unions, through function values and in globals.
+struct N { i32 v; N &next; };
+N tail = { 2 };
+N head = { 1, nullptr };
+function N &Getter();
+N &getTail() { return tail; };
+union U { i32 i; N &n; };
+i32 main()
+{
+    head.next := tail;
+    Getter g = [] (){ return tail; };
+    print("{} {} {}\n", head.next.v, g().v, head.next.next.valid);
+    U u;
+    u.n := head;
+    print("{}\n", u.n.v);
+    N &x := new N { 5, head };
+    x.next.v = 9;
+    print("{}\n", head.v);
+    delete x;
+    return 0;
+};
+
+

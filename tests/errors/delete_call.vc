@@ -1,0 +1,8 @@
+// expect: delete takes a reference variable, a reference field or a po
+struct S { i32 v;
+};
+S &make() { return new S;
+};
+i32 main() { delete make();
+return 0;
+};

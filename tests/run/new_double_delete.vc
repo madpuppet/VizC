@@ -1,0 +1,12 @@
+// flags: --debug
+// exit: 3
+// Debug builds stop a second delete of one object.
+struct Item { i32 v; string s; };
+i32 main()
+{
+    Item &a := new Item { 1, "x" };
+    Item &b := a;
+    delete a;
+    delete b;
+    return 0;
+};

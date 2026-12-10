@@ -1,0 +1,4 @@
+// expect: new makes an object that only a reference or pointer can hol
+i32 main() { i32 x = new i32;
+return x;
+};

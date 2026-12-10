@@ -26,20 +26,26 @@ and `tests/run/*.vc` are working examples. Check them when this skill doesn't co
    - A struct or union parameter without `&` (`f32 len(Vec2 v)`) is a copy the function can change; the argument
      can be a `{ ... }` list. It follows the Windows x64 C convention (1/2/4/8 bytes in a register, else a pointer to
      a caller copy), so `extern`s can take C structs by value (`SDL_Color`), but only plain-data ones (no strings).
-   - Functions return numbers, bools, enums, rawptrs, structs and unions (`Vec2 f() { return { 1.0, 2.0 }; };`), not
-     strings, arrays, hashtables or function values. A returned struct that owns memory (a string field) can't be
+   - Functions return numbers, bools, enums, rawptrs, structs and unions (`Vec2 f() { return { 1.0, 2.0 }; };`), or a
+     reference to anything (`Node &find(i32 v)`, not to a local), but not strings, arrays, hashtables or function
+     values by value. A returned struct that owns memory (a string field) can't be
      used as a temporary (`make().name`): store it in a variable first. `return local;` moves it out.
    - Strings can be struct fields, array elements and hashtable items. Dynamic arrays, hashtables and
-     function values can't be struct fields.
+     function values can't be struct fields, but a reference to one can (`array<i32> &items;`).
+   - Reference fields (`Node &next;`) start empty, are bound with `:=` and own nothing.
+6. **Heap objects:** `Node &n := new Node { 1, "one" };` (or `new T`, zeroed with defaults) and `delete n;`,
+   which frees what it owns and empties `n`. `new` can only be bound (reference, reference field, `pointer`,
+   `T&` argument, returned reference). `delete` takes a reference variable, reference field or `pointer`.
+   `--debug` catches double deletes and deletes of non-new objects (exit 3) and lists leaks at exit.
    - Nothing that holds a string can be a global or a lambda capture, and neither can dynamic arrays,
      hashtables or function values.
-6. **The language is missing several C features.** There are no pointers, `for`, `break`, `continue`
+7. **The language is missing several C features.** There are no pointers, `for`, `break`, `continue`
    or `switch`. Use `countup`/`countdown`/`while`/`iterate`, plus a flag or an early `return`.
-7. **Declaration order doesn't matter, and there are no headers.** `import "other.vc";` (top level, path
+8. **Declaration order doesn't matter, and there are no headers.** `import "other.vc";` (top level, path
    relative to the importing file, then `-I<dir>` folders) brings in another file's structs, enums, function
    types, globals, functions and externs. Each file is read once even if imported repeatedly or in a circle.
    An imported file can't define `main`, and only program files go on the vizcomp command line.
-8. **Strings, arrays and hashtables have methods, not properties.** Write `a.size()`, `a.capacity()`,
+9. **Strings, arrays and hashtables have methods, not properties.** Write `a.size()`, `a.capacity()`,
    `s.size()`, `s.hash()`. `a.size` without `()` is an error. (Struct fields, such as `reflect_type`'s
    `size`, are still read without `()`.)
    Built-in method names put `_` between words: `set_size`, `set_capacity`, `remove_unordered`, `ends_with`.

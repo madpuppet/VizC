@@ -1,0 +1,157 @@
+// flags: --debug
+// The same program as new_delete.vc, with every reference use and delete checked.
+// new and delete: objects on the heap held by references, reference fields and pointers.
+struct Node
+{
+    i32 value;
+    string name;
+    Node &next;
+};
+
+struct List
+{
+    Node &head;
+    i32 count;
+
+    void push(i32 v, string &name)
+    {
+        Node &n := new Node { v, name, head };
+        head := n;
+        count += 1;
+    };
+
+    // The first node holding v, or an empty reference.
+    Node &find(i32 v)
+    {
+        Node &n := head;
+        while (n.valid)
+        {
+            if (n.value == v) { return n; };
+            n := n.next;
+        };
+        return nullptr;
+    };
+
+    void clear()
+    {
+        while (head.valid)
+        {
+            Node &n := head;
+            head := n.next;
+            delete n;
+        };
+        count = 0;
+    };
+};
+
+struct Tree
+{
+    i32 key;
+    Tree &left;
+    Tree &right;
+};
+
+Tree &insert(Tree &root, i32 key)
+{
+    if (!root.valid) { return new Tree { key }; };
+    if (key < root.key) { root.left := insert(root.left, key); }
+    else { root.right := insert(root.right, key); };
+    return root;
+};
+
+void walk(Tree &t, string &out)
+{
+    if (!t.valid) { return; };
+    walk(t.left, out);
+    out += string.format("{} ", t.key);
+    walk(t.right, out);
+};
+
+void free_tree(Tree &t)
+{
+    if (!t.valid) { return; };
+    free_tree(t.left);
+    free_tree(t.right);
+    delete t;
+};
+
+i32 gTotal = 0;
+i32 &total() { return gTotal; };
+
+void run()
+{
+    // A number on the heap.
+    i32 &n := new i32;
+    n = 41;
+    n += 1;
+    print("n = {}\n", n);
+    delete n;
+    print("n.valid after delete: {}\n", n.valid);
+    delete n; // deleting an empty reference does nothing
+
+    // A dynamic array on the heap.
+    array<i32> &arr := new array<i32> { 1, 2, 3 };
+    arr.append(4);
+    print("arr has {} items, last {}\n", arr.size(), arr[3]);
+    delete arr;
+
+    // A linked list.
+    List list;
+    string name = "one";
+    list.push(1, name);
+    name = "two";
+    list.push(2, name);
+    name = "three";
+    list.push(3, name);
+    Node &it := list.head;
+    while (it.valid)
+    {
+        print("{}:{} ", it.value, it.name);
+        it := it.next;
+    };
+    print("\n");
+    Node &two := list.find(2);
+    print("find(2): {} {}\n", two.valid, two.name);
+    print("find(9).valid: {}\n", list.find(9).valid);
+    list.find(3).value = 30;
+    print("find(30).name: {}\n", list.find(30).name);
+    list.clear();
+
+    // A tree.
+    Tree &root;
+    array<i32,7> keys = { 50, 30, 70, 20, 40, 60, 80 };
+    iterate<i, k> keys { root := insert(root, k); };
+    string out;
+    walk(root, out);
+    print("tree: {}\n", out);
+    free_tree(root);
+
+    // A pointer to a new object: delete frees what its type owns.
+    pointer p := new Node { 7, "pointed" };
+    print("p is a {}\n", p.type.name);
+    delete p;
+    print("p.valid after delete: {}\n", p.valid);
+
+    // A reference return to a global.
+    total() = 5;
+    total() += 2;
+    i32 &t := total();
+    t *= 3;
+    print("total {}\n", gTotal);
+
+    // A struct with a reference field copies the address.
+    Node a = { 1, "a" };
+    Node b = { 2, "b" };
+    a.next := b;
+    Node c = a;
+    c.next.value = 20;
+    print("b.value {} c.next.name {}\n", b.value, c.next.name);
+};
+
+i32 main()
+{
+    i32 base = heapAllocations();
+    run();
+    print("leaked blocks: {}\n", heapAllocations() - base);
+    return 0;
+};

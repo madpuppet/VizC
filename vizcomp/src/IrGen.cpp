@@ -41,7 +41,8 @@ static std::string defaultValue(const Type* t) {
     std::string s = "{ ";
     const StructDecl* sd = t->structDecl;
     for (size_t i = 0; i < sd->fields.size(); ++i)
-        s += (i ? ", " : "") + sd->fields[i].type.type->llvmName + " " + fieldDefault(sd->fields[i]);
+        s += (i ? ", " : "") + (sd->fields[i].type.isRef ? std::string("ptr null") // a reference field starts empty
+                                                         : sd->fields[i].type.type->llvmName + " " + fieldDefault(sd->fields[i]));
     return sd->fields.empty() ? "{}" : s + " }";
 }
 
@@ -100,6 +101,12 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
     out_ << "%vizc.ptr = type { ptr, ptr } ; object, its reflect_type\n";
     out_ << "declare void @vizc_loop_step_fail(i64, i32) noreturn\n";
     if (debug_) out_ << "declare void @vizc_ref_fail(ptr) noreturn\n";
+    usesNew_ = m.usesNew;
+    if (usesNew_ && debug_)
+        out_ << "declare ptr @vizc_new_dbg(i64, ptr)\ndeclare void @vizc_delete_check(ptr, ptr)\n"
+                "declare void @vizc_delete_dbg(ptr)\ndeclare void @vizc_new_report()\n";
+    else if (usesNew_)
+        out_ << "declare ptr @vizc_new(i64)\ndeclare void @vizc_delete(ptr)\n";
     out_ << "\n";
 
     // Dynamic arrays and the runtime functions arrays use.
@@ -234,8 +241,9 @@ void IrGen::emitEntryPoint() {
     out_ << "declare dllimport void @ExitProcess(i32) noreturn nounwind\n\n";
     out_ << "define dso_local void @mainCRTStartup() noreturn nounwind {\n"
             "entry:\n"
-            "  %code = call i32 @main()\n"
-            "  call void @ExitProcess(i32 %code)\n"
+            "  %code = call i32 @main()\n";
+    if (usesNew_ && debug_) out_ << "  call void @vizc_new_report()\n"; // lists new objects never deleted
+    out_ << "  call void @ExitProcess(i32 %code)\n"
             "  unreachable\n"
             "}\n";
 }
@@ -430,6 +438,7 @@ static bool isSret(const TypeRef& t) { return isStructValue(t) && structRegister
 
 // A return type's LLVM type: a struct comes back in a register (iN), or through sret (void).
 static std::string retIrType(const TypeRef& t) {
+    if (t.isRef) return "ptr"; // T& f(): the address of the object, or null for an empty reference
     if (isStructValue(t)) {
         std::string reg = structRegister(t.type);
         return reg.empty() ? "void" : reg;
@@ -439,7 +448,7 @@ static std::string retIrType(const TypeRef& t) {
 
 // A call of a VIZC function, method, function value or extern that returns a struct (not a built-in method).
 static bool isStructCall(const Expr& e) {
-    if (!e.type || !e.type->isStruct()) return false;
+    if (!e.type || !e.type->isStruct() || isRefCall(e)) return false;
     if (e.kind == ExprKind::Call) return true;
     if (e.kind != ExprKind::MethodCall) return false;
     auto& c = static_cast<const MethodCallExpr&>(e);
@@ -542,6 +551,13 @@ void IrGen::emitStmt(const Stmt& s) {
     case StmtKind::Assign: {
         auto& a = static_cast<const AssignStmt&>(s);
         bool refVar = a.target->kind == ExprKind::VarRef && static_cast<const VarRefExpr&>(*a.target).sym->isRef;
+        if (a.isBind && isRefField(*a.target)) { // node.next := object; stores its address in the field
+            auto& m = static_cast<const MemberExpr&>(*a.target);
+            std::string target = addrNoRefCheck(*a.value);
+            std::string slot = fieldAddr(m.object->type, emitAddr(*m.object), m.fieldIndex);
+            body_ << "  store ptr " << target << ", ptr " << slot << ", align 8\n";
+            break;
+        }
         if (a.isBind && !refVar) { // p := object; for a pointer variable, field or element
             std::string dst = emitAddr(*a.target);
             emitPointerBind(*a.value, dst, a.target->type->isRawPtr());
@@ -583,9 +599,14 @@ void IrGen::emitStmt(const Stmt& s) {
         body_ << "  store " << t->llvmName << " " << v << ", ptr " << addr << alignSuffix(t) << "\n";
         break;
     }
+    case StmtKind::Delete: emitDelete(static_cast<const DeleteStmt&>(s)); break;
     case StmtKind::Return: {
         auto& r = static_cast<const ReturnStmt&>(s);
-        if (r.value && isStructValue(*curRet_)) {
+        if (r.value && curRet_->isRef) { // return x; from a T& function: x's address (null for an empty one)
+            std::string v = addrNoRefCheck(*r.value);
+            releaseScopes(0);
+            body_ << "  ret ptr " << v << "\n";
+        } else if (r.value && isStructValue(*curRet_)) {
             // A struct: built in the caller's slot (sret), or in a slot here and returned in a register.
             const Type* t = curRet_->type;
             std::string reg = structRegister(t);
@@ -813,6 +834,10 @@ void IrGen::emitStmt(const Stmt& s) {
     }
     case StmtKind::Expr: {
         const Expr& e = *static_cast<const ExprStmt&>(s).expr;
+        if (isRefCall(e)) { // find(x); on its own: just the call
+            emitRefCall(e);
+            break;
+        }
         if (isStructCall(e)) { // make(); on its own: the result is freed at once
             std::string slot = emitStructCall(e, nullptr);
             if (needsDrop(e.type)) emitDrop(slot, e.type);
@@ -855,12 +880,117 @@ void IrGen::refCheck(const std::string& ptr, const Expr& e, const std::string& n
     startBlock(good);
 }
 
+// A constant C string for the runtime's messages.
+std::string IrGen::message(const std::string& text) {
+    refMessages_.push_back(text);
+    return "@.refmsg." + std::to_string(refMessages_.size() - 1);
+}
+
+std::string IrGen::where(const SourceLoc& loc) {
+    std::string file = loc.file ? diag_.fileName(loc.file) : sourceName_;
+    file = file.substr(file.find_last_of("/\\") + 1); // just its name, like the main file's
+    return file + "(" + std::to_string(loc.line) + "," + std::to_string(loc.col) + ")";
+}
+
+// new T: a zeroed block from the runtime (in a debug build, with a header naming it, for delete's checks and the
+// leak report), then T's default value or the { ... } list built in it.
+std::string IrGen::emitNew(const NewExpr& n) {
+    const Type* t = n.type;
+    unsigned size = std::max(typeSize(t), 1u);
+    std::string p = tmp();
+    if (debug_)
+        body_ << "  " << p << " = call ptr @vizc_new_dbg(i64 " << size << ", ptr "
+              << message(t->name + " made with new at " + where(n.loc)) << ")\n";
+    else
+        body_ << "  " << p << " = call ptr @vizc_new(i64 " << size << ")\n";
+    if (n.init) emitValueInto(*n.init, p);
+    else body_ << "  store " << t->llvmName << " " << defaultValue(t) << ", ptr " << p << alignSuffix(t) << "\n";
+    return p;
+}
+
+// delete r; frees what the object owns, then the object, then empties r. A pointer's object is freed by its
+// reflect_type, which names its type. Deleting an empty reference or pointer does nothing.
+void IrGen::emitDelete(const DeleteStmt& d) {
+    const Expr& e = *d.target;
+    std::string slot; // where the reference's address (or the pointer) is held, to empty it after
+    if (e.kind == ExprKind::VarRef) {
+        slot = static_cast<const VarRefExpr&>(e).sym->irName;
+    } else if (isRefField(e)) {
+        auto& m = static_cast<const MemberExpr&>(e);
+        slot = fieldAddr(m.object->type, emitAddr(*m.object), m.fieldIndex);
+    } else {
+        slot = emitAddr(e); // a pointer: { object, reflect_type }
+    }
+    bool isPointer = e.type->isPointer() && !(e.kind == ExprKind::VarRef && static_cast<const VarRefExpr&>(e).sym->isRef) &&
+                     !isRefField(e);
+    std::string obj = tmp();
+    body_ << "  " << obj << " = load ptr, ptr " << slot << ", align 8\n";
+    std::string msg = debug_ ? message("delete at " + where(d.loc)) : "";
+    if (debug_) body_ << "  call void @vizc_delete_check(ptr " << obj << ", ptr " << msg << ")\n"; // before dropping
+    // Free what it owns: for a reference, by its type; for a pointer, by the type its reflect_type names.
+    std::vector<const Type*> types;
+    if (!isPointer && needsDrop(e.type)) types.push_back(e.type);
+    if (isPointer)
+        for (auto& [type, id] : reflectIds_)
+            if (needsDrop(type) && !type->isFunction()) types.push_back(type);
+    if (!types.empty()) {
+        std::string end = newLabel("del.end");
+        std::string rt;
+        if (isPointer) {
+            std::string rtPtr = tmp();
+            rt = tmp();
+            body_ << "  " << rtPtr << " = getelementptr inbounds %vizc.ptr, ptr " << slot << ", i32 0, i32 1\n";
+            body_ << "  " << rt << " = load ptr, ptr " << rtPtr << ", align 8\n";
+        }
+        std::string nonNull = tmp(), dropLabel = newLabel("del.drop");
+        body_ << "  " << nonNull << " = icmp ne ptr " << obj << ", null\n";
+        body_ << "  br i1 " << nonNull << ", label %" << dropLabel << ", label %" << end << "\n";
+        startBlock(dropLabel);
+        for (const Type* type : types) {
+            if (!isPointer) {
+                emitDrop(obj, type);
+                continue;
+            }
+            std::string is = tmp(), yes = newLabel("del.type"), no = newLabel("del.next");
+            body_ << "  " << is << " = icmp eq ptr " << rt << ", " << reflectName(type) << "\n";
+            body_ << "  br i1 " << is << ", label %" << yes << ", label %" << no << "\n";
+            startBlock(yes);
+            emitDrop(obj, type);
+            body_ << "  br label %" << end << "\n";
+            startBlock(no);
+        }
+        body_ << "  br label %" << end << "\n";
+        startBlock(end);
+    }
+    body_ << "  call void " << (debug_ ? "@vizc_delete_dbg" : "@vizc_delete") << "(ptr " << obj << ")\n";
+    if (isPointer) body_ << "  store %vizc.ptr zeroinitializer, ptr " << slot << ", align 8\n";
+    else body_ << "  store ptr null, ptr " << slot << ", align 8\n";
+}
+
+// T& f(): the call, giving the address the function returned (null for an empty reference).
+std::string IrGen::emitRefCall(const Expr& e) {
+    if (e.kind == ExprKind::Call) {
+        auto& c = static_cast<const CallExpr&>(e);
+        return emitCall(*c.fn, nullptr, c.args);
+    }
+    auto& c = static_cast<const MethodCallExpr&>(e);
+    if (c.object->type->isFunction()) return emitFnCall(c);
+    std::string self = emitAddr(*c.object);
+    return emitCall(*c.fn, &self, c.args);
+}
+
 std::string IrGen::emitAddr(const Expr& e) {
     // A debug build checks a reference each time it's used. Binding one (:=, or passing it on to a
     // reference parameter) and testing .valid only copy or compare its address, so they don't check.
     bool check = debug_ && !skipRefCheck_;
     skipRefCheck_ = false;
     if (isStructCall(e)) return emitStructCall(e, nullptr); // make().x: the result, in a slot of its own
+    if (isRefCall(e)) { // find(x).y: the object the returned reference refers to
+        std::string p = emitRefCall(e);
+        if (check) refCheck(p, e, "the result of the call");
+        return p;
+    }
+    if (e.kind == ExprKind::New) return emitNew(static_cast<const NewExpr&>(e));
     switch (e.kind) {
     case ExprKind::VarRef: {
         const VarSymbol* sym = static_cast<const VarRefExpr&>(e).sym;
@@ -1068,6 +1198,11 @@ std::string IrGen::callArg(const Param& p, const Expr& arg, std::vector<std::str
 }
 
 std::string IrGen::emitExpr(const Expr& e) {
+    if (isRefCall(e)) { // the value of the object a returned reference refers to
+        std::string p = emitAddr(e), v = tmp();
+        body_ << "  " << v << " = load " << e.type->llvmName << ", ptr " << p << alignSuffix(e.type) << "\n";
+        return v;
+    }
     if (isStructCall(e)) { // a struct result: built in a slot, then loaded
         std::string slot = emitStructCall(e, nullptr), v = tmp();
         body_ << "  " << v << " = load " << e.type->llvmName << ", ptr " << slot << alignSuffix(e.type) << "\n";
@@ -1456,8 +1591,10 @@ std::string IrGen::constInit(const Expr& e, const Type* t) {
         if (fields.empty()) return "{}";
         std::string s = "{ ";
         for (size_t i = 0; i < fields.size(); ++i)
-            s += (i ? ", " : "") + fields[i].type.type->llvmName + " " +
-                 (i < l.items.size() ? constInit(*l.items[i], fields[i].type.type) : fieldDefault(fields[i]));
+            s += (i ? ", " : "") + (fields[i].type.isRef ? std::string("ptr null") // Sema allows only nullptr here
+                                                          : fields[i].type.type->llvmName + " " +
+                                                                (i < l.items.size() ? constInit(*l.items[i], fields[i].type.type)
+                                                                                    : fieldDefault(fields[i])));
         return s + " }";
     }
     if (e.kind == ExprKind::InitList) {
@@ -1642,6 +1779,12 @@ void IrGen::emitStructInto(const InitListExpr& l, const std::string& dst) {
     const Type* t = l.type;
     body_ << "  store " << t->llvmName << " " << defaultValue(t) << ", ptr " << dst << alignSuffix(t) << "\n";
     for (size_t i = 0; i < l.items.size(); ++i) {
+        if (t->structDecl->fields[i].type.isRef) { // a reference field: the item's address
+            std::string target = addrNoRefCheck(*l.items[i]);
+            std::string p = fieldAddr(t, dst, i);
+            body_ << "  store ptr " << target << ", ptr " << p << ", align 8\n";
+            continue;
+        }
         std::string p = fieldAddr(t, dst, i);
         emitValueInto(*l.items[i], p); // the default of a field that owns memory is empty, so nothing is lost
     }

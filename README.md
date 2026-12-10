@@ -394,7 +394,34 @@ i32 useIt()
     reference: bind with `:=`. A reference is tested with `r.valid`, not compared with `nullptr`.
 
   Parameters can be references (`void bump(Counter &c)`), and arguments bind to them automatically. A global
-  reference must refer to a global. Fields and return values can't be references yet.
+  reference must refer to a global.
+  * **Reference fields:** `struct Node { i32 value; Node &next; };`. A reference field is an address: it starts
+    empty, is bound with `:=` (`n.next := other;`, `n.next := nullptr;`) and is tested with `n.next.valid`. `=`
+    writes through it, as with any reference. In a `{ ... }` list its item is bound (`Node n = { 1, other };`).
+    Copying the struct copies the address, and nothing the field refers to is cloned or freed with the struct, so a
+    struct can refer to its own type. A union can have reference fields (they're plain data). A field can't have a
+    default; it starts empty.
+  * **Reference returns:** `Node &find(i32 v) { ... return n; };` returns a reference, which can be bound
+    (`Node &r := list.find(2);`), used directly (`list.find(3).value = 30;`, `total() += 2;`) or tested
+    (`list.find(9).valid`). `return nullptr;` returns an empty one. It can't refer to a local or a by-value
+    parameter (or part of one), which are freed on return: return a global, a field of `this`, a reference
+    parameter's object, something reached through a reference, or a new object. Function types can return
+    references too (`function Node &Getter();`).
+* **new and delete:** `new T` makes an object of any type on the heap, starting at T's default value (zeroed, with
+  field defaults); `new T { ... }` fills it from a list. It can only be bound: to a reference
+  (`Node &n := new Node { 1, "one" };`, `array<i32> &a := new array<i32>;`), a reference field, a `pointer`
+  (`pointer p := new Node;`), a `T&` parameter or a returned reference. `new T;` on its own, `i32 x = new i32;`
+  and `print("{}", new i32)` are errors.
+  * `delete r;` takes a reference variable, a reference field (`delete n.next;`) or a `pointer`. It frees
+    what the object owns (strings, arrays, ...), then the object, then empties `r`. Through a pointer it frees
+    by the type the pointer records. Deleting an empty one does nothing. Other references to the object are
+    not emptied, so don't use them afterwards.
+  * Release builds do only that. Debug builds (`--debug`) put a header before each new object: `delete`
+    of an object already deleted, or of one `new` didn't make (a local, a field), prints
+    `vizc: delete at file.vc(line,col): ...` and exits with code 3; deleted memory is filled with `0xDD`; and
+    when `main` returns, each object never deleted is listed as
+    `vizc: leaked Node made with new at file.vc(line,col)`. `heapAllocations()` counts new objects too.
+    `tests/run/new_delete.vc` builds a linked list and a tree.
 * **Structs by value:** structs and unions can be passed and returned by value. A parameter without `&`
   (`f32 length(Vec2 v)`) gets its own copy,
   which it can change without touching the caller's. The argument can be a variable, a reference, a field, a call's

@@ -1,0 +1,9 @@
+// expect: 'f' would return a reference to 'p', which is freed when the
+struct P { i32 x;
+};
+i32 &f(P p) { return p.x;
+};
+i32 main() { P p;
+i32 &r := f(p);
+return 0;
+};

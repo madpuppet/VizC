@@ -1,0 +1,10 @@
+// flags: --debug
+// exit: 3
+// Debug builds stop a delete of an object new didn't make.
+i32 main()
+{
+    i32 local = 5;
+    i32 &r := local;
+    delete r;
+    return 0;
+};

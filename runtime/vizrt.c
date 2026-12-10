@@ -30,6 +30,7 @@ __declspec(dllimport) __declspec(noreturn) void __stdcall ExitProcess(u32 code);
 __declspec(dllimport) HANDLE __stdcall GetProcessHeap(void);
 __declspec(dllimport) void* __stdcall HeapAlloc(HANDLE heap, u32 flags, usize bytes);
 __declspec(dllimport) int __stdcall HeapFree(HANDLE heap, u32 flags, void* mem);
+__declspec(dllimport) int __stdcall HeapValidate(HANDLE heap, u32 flags, const void* mem);
 
 static void rt_write(const char* buf, usize len) {
     static HANDLE out;
@@ -882,6 +883,99 @@ typedef struct vizc_fn {
 
 #define VIZC_FN_INLINE 0xff
 
+/* --------------------------------------------------------------- new and delete */
+/*
+ * Release builds: new T is a zeroed heap block and delete frees it.
+ * Debug builds put a 48-byte header in front of each block: a magic number (live or deleted), the size, what made
+ * it ("Item made with new at file.vc(12,5)") and links in a list of live blocks, for the leak report at exit.
+ * delete checks the header first, so deleting twice, or deleting something new didn't make, stops with a message.
+ * A deleted block is filled with 0xDD and kept for a while (the last 64), so a second delete still finds its header.
+ */
+void* vizc_new(u64 size) {
+    void* p = rt_alloc(size);
+    memset(p, 0, (usize)size);
+    return p;
+}
+
+void vizc_delete(void* p) { rt_free(p); }
+
+typedef struct vizc_new_hdr {
+    u64 magic;
+    u64 size;
+    const char* what;
+    struct vizc_new_hdr* prev;
+    struct vizc_new_hdr* next;
+    u64 pad;
+} vizc_new_hdr;
+
+#define NEW_LIVE 0x4c5649435a4956ull /* "VIZCIVL" */
+#define NEW_DEAD 0x44454c45544544ull /* "DETELED" */
+#define NEW_KEEP 64
+
+static vizc_new_hdr* rt_new_live;
+static vizc_new_hdr* rt_new_kept[NEW_KEEP];
+static u32 rt_new_next_kept;
+
+static void rt_say(const char* s) {
+    usize n = 0;
+    while (s[n]) ++n;
+    rt_write(s, n);
+}
+
+void* vizc_new_dbg(u64 size, const char* what) {
+    vizc_new_hdr* h = (vizc_new_hdr*)rt_alloc(sizeof(vizc_new_hdr) + size);
+    memset(h, 0, sizeof(vizc_new_hdr) + (usize)size);
+    h->magic = NEW_LIVE;
+    h->size = size;
+    h->what = what;
+    h->next = rt_new_live;
+    if (rt_new_live) rt_new_live->prev = h;
+    rt_new_live = h;
+    return h + 1;
+}
+
+/* Called before anything the object owns is freed: stops if p isn't a live block made with new. */
+void vizc_delete_check(void* p, const char* where) {
+    if (!p) return;
+    vizc_new_hdr* h = (vizc_new_hdr*)p - 1;
+    /* A block of the process heap first, so reading the header of a local or global can't fault. */
+    int onHeap = HeapValidate(GetProcessHeap(), 0, h);
+    if (onHeap && h->magic == NEW_LIVE) return;
+    rt_say("vizc: ");
+    rt_say(where);
+    if (onHeap && h->magic == NEW_DEAD) {
+        rt_say(": the object was deleted already (");
+        rt_say(h->what);
+        rt_say(")\n");
+    } else {
+        rt_say(": the object wasn't made with new\n");
+    }
+    ExitProcess(3);
+}
+
+void vizc_delete_dbg(void* p) {
+    if (!p) return;
+    vizc_new_hdr* h = (vizc_new_hdr*)p - 1;
+    if (h->prev) h->prev->next = h->next;
+    else rt_new_live = h->next;
+    if (h->next) h->next->prev = h->prev;
+    h->magic = NEW_DEAD;
+    memset(p, 0xDD, (usize)h->size);
+    --rt_live_blocks; /* deleted, as far as heapAllocations() is concerned */
+    vizc_new_hdr* old = rt_new_kept[rt_new_next_kept];
+    if (old) HeapFree(GetProcessHeap(), 0, old);
+    rt_new_kept[rt_new_next_kept] = h;
+    rt_new_next_kept = (rt_new_next_kept + 1) % NEW_KEEP;
+}
+
+/* At exit from main: the new objects never deleted. */
+void vizc_new_report(void) {
+    for (vizc_new_hdr* h = rt_new_live; h; h = h->next) {
+        rt_say("vizc: leaked ");
+        rt_say(h->what);
+        rt_say("\n");
+    }
+}
 /* Number of heap blocks (strings and lambda captures) currently allocated; 0 once all are released. */
 i32 heapAllocations(void) { return rt_live_blocks; }
 
