@@ -24,6 +24,8 @@ vizcomp a.vc b.vc -o build\app.exe        # several source files, one program
 vizcomp app.vc -luser32 -o app.exe        # link another system library
 vizcomp hello.vc --list                   # builds hello.exe and keeps hello.ll beside it
 vizcomp hello.vc --map                    # builds hello.exe and writes the linker map, hello.map
+vizcomp hello.vc --run                    # builds hello.exe and runs it if it built; exits with its exit code
+vizcomp game.vc --run -- level1 fast      # the same, passing the program everything after --
 vizcomp hello.vc -o hello.ll              # only write LLVM IR
 ```
 
@@ -34,6 +36,7 @@ with the VIZC runtime (`runtime\vizrt.c`) and link them against `kernel32.lib` o
 | --- | --- |
 | `-o <file>` | `.exe` to build (default: first source name), or `.ll` for IR only. |
 | `--list` | Keep the LLVM IR: writes `<source>.ll` next to the exe for each `.vc` file. |
+| `--run [-- args...]` | If the program compiled and linked, run it (by its full path, so DLLs beside it are found) in the current folder and console, with any arguments after `--`. vizcomp prints its timings first, then exits with the program's exit code. A failed build runs nothing. Not with `-o file.ll`. |
 | `--map` | Write the linker's map file, `<exe>.map`: every section in the exe with its size, and every function and data symbol with its address. The object column shows where each came from: `<source>.obj` for VIZC code, `vizc_runtime.obj` for the runtime, `kernel32` for imports. |
 | `--debug` | Debug build: checks every use of a reference and reports an empty one by name and line (exit code 3). Optimises with `-O0` unless an `-O` option is given. |
 | `--release` | Release build, the default: no checks, `-O2`. |

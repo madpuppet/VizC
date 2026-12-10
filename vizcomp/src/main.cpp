@@ -54,6 +54,8 @@ static void usage() {
         "  --clang <path>      clang to use (default: VIZC_CLANG, PATH, then Visual Studio's)\n"
         "  --runtime <file>    vizrt.c to use (default: VIZC_RUNTIME, else runtime\\vizrt.c\n"
         "                      next to vizcomp.exe or in a folder above it)\n"
+        "  --run [-- args...]  run the program if it built, with any arguments after --; vizcomp exits\n"
+        "                      with the program's exit code\n"
         "  -v                  print the clang command line\n"
         "  --tokens            print the token stream of the first source and stop\n");
 }
@@ -115,7 +117,13 @@ struct Timings {
         return f();
     }
 
+    bool reported = false;
     ~Timings() {
+        if (!reported) report();
+    }
+    // Prints the timings (once): when vizcomp ends, or before --run starts the program.
+    void report() {
+        reported = true;
         double total = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
         std::fflush(stdout);
         std::fprintf(stderr, "vizcomp timings:\n");
@@ -314,6 +322,50 @@ static std::string quote(const std::string& s) {
     return q + "\"";
 }
 
+// --run: starts the program just built (by its full path, so DLLs beside it are found) in the current folder,
+// sharing vizcomp's console, and returns its exit code once it ends.
+static int runProgram(const std::string& exe, const std::vector<std::string>& args, bool verbose) {
+    // Quoted for CommandLineToArgvW (which the program's startup follows): backslashes double only before a quote.
+    auto arg = [](const std::string& s) {
+        if (!s.empty() && s.find_first_of(" \t\"") == std::string::npos) return s;
+        std::string q = "\"";
+        size_t slashes = 0;
+        for (char c : s) {
+            if (c == '\\') { ++slashes; q += c; continue; }
+            if (c == '"') q.append(slashes + 1, '\\');
+            slashes = 0;
+            q += c;
+        }
+        q.append(slashes, '\\');
+        return q + "\"";
+    };
+    std::string cmd = arg(exe);
+    for (auto& a : args) cmd += " " + arg(a);
+    if (verbose) std::fprintf(stderr, "%s\n", cmd.c_str());
+    std::fflush(stdout);
+    std::fflush(stderr);
+#if defined(_WIN32)
+    STARTUPINFOA si = {};
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi = {};
+    std::vector<char> line(cmd.begin(), cmd.end());
+    line.push_back(0);
+    if (!CreateProcessA(exe.c_str(), line.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi)) {
+        std::fprintf(stderr, "vizcomp: can't run %s (error %lu)\n", exe.c_str(), GetLastError());
+        return 2;
+    }
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD code = 0;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return static_cast<int>(code);
+#else
+    int status = std::system(cmd.c_str()); // a Windows exe, so this needs something like Wine to work
+    return status > 255 ? status >> 8 : status;
+#endif
+}
+
 static int runCommand(const std::vector<std::string>& args, bool verbose) {
     std::string cmd;
     for (auto& a : args) cmd += (cmd.empty() ? "" : " ") + quote(a);
@@ -335,7 +387,8 @@ int main(int argc, char** argv) {
         Timings& t; std::string& level;
         ~ReportOpt() { t.optLevel = level; }
     } reportOpt{timings, optLevel};
-    bool dumpTokens = false, verbose = false, list = false, map = false;
+    bool dumpTokens = false, verbose = false, list = false, map = false, run = false;
+    std::vector<std::string> runArgs; // --run -- a b c: the program's arguments
 
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
@@ -353,6 +406,10 @@ int main(int argc, char** argv) {
         else if (a == "--list") list = true;
         else if (a == "--map") map = true;
         else if (a == "-v") verbose = true;
+        else if (a == "--run") run = true;
+        else if (a == "--") { // everything after -- is for the program --run starts
+            for (++i; i < argc; ++i) runArgs.push_back(argv[i]);
+        }
         else if (a == "--debug") gDebug = true;
         else if (a == "--release") gDebug = false;
         else if (a == "-O0" || a == "-O1" || a == "-O2" || a == "-O3" || a == "-Os" || a == "-Oz") optLevel = a;
@@ -386,7 +443,15 @@ int main(int argc, char** argv) {
     }
 
     // ---- IR only: one .vc file in, one .ll file out.
+    if (!runArgs.empty() && !run) {
+        std::fprintf(stderr, "vizcomp: arguments after -- are for the program, so they need --run\n");
+        return 2;
+    }
     if (endsWith(output, ".ll")) {
+        if (run) {
+            std::fprintf(stderr, "vizcomp: --run needs a program to run; -o <file>.ll only writes LLVM IR\n");
+            return 2;
+        }
         if (vcFiles.size() != 1 || !linkInputs.empty()) {
             std::fprintf(stderr, "vizcomp: -o <file>.ll takes exactly one .vc file\n");
             return 2;
@@ -487,5 +552,7 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "vizcomp: linking failed\n");
         return 1;
     }
-    return 0;
+    if (!run) return 0;
+    timings.report(); // before the program's own output
+    return runProgram(fs::absolute(output).string(), runArgs, verbose);
 }

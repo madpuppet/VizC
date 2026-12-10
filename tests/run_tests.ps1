@@ -60,6 +60,16 @@ elseif (-not (Select-String -Path "$out\list\hello.ll" -Pattern '^define dso_loc
 elseif (Test-Path "$out\hello.ll") { Write-Host "FAIL list: hello.ll was left next to hello.exe without --list"; $fail = $true }
 else { Write-Host "ok   list (hello.ll kept only with --list)" }
 
+# --run runs the program once it's built: its output comes through, and vizcomp exits with its exit code
+# (hello exits with 7). Arguments after -- go to the program. A failed compile runs nothing.
+$hello = (Get-Content "$PSScriptRoot\run\hello.expected" -Raw) -replace "`r`n", "`n"
+$runOpt = Invoke-Captured $VizComp @("$PSScriptRoot\run\hello.vc", "-o", "$out\runopt\hello.exe", "--run", "--", "a", "b c")
+$runBad = Invoke-Captured $VizComp @("$PSScriptRoot\errors\typedef_duplicate.vc", "-o", "$out\runopt\bad.exe", "--run")
+if (($runOpt.Out -replace "`r`n", "`n") -ne $hello) { Write-Host "FAIL run option: output differs, got:`n$($runOpt.Out)$($runOpt.Err)"; $fail = $true }
+elseif ($runOpt.ExitCode -ne 7) { Write-Host "FAIL run option: exit code $($runOpt.ExitCode), expected 7"; $fail = $true }
+elseif ($runBad.ExitCode -eq 0 -or (Test-Path "$out\runopt\bad.exe")) { Write-Host "FAIL run option: a failed compile still ran or built"; $fail = $true }
+else { Write-Host "ok   run option (output and exit code passed through)" }
+
 # --map writes the linker's map file next to the exe, listing VIZC and runtime symbols.
 $map = Invoke-Captured $VizComp @("$PSScriptRoot\run\hello.vc", "-o", "$out\map\hello.exe", "--map")
 $mapText = if (Test-Path "$out\map\hello.map") { Get-Content "$out\map\hello.map" -Raw } else { "" }

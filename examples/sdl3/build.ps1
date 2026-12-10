@@ -11,12 +11,11 @@ if (-not (Test-Path "$sdl\SDL3.lib")) { throw "SDL3.lib not found in $sdl; set S
 
 $out = "$repo\build\examples"
 New-Item -ItemType Directory -Force $out | Out-Null
-& "$repo\bin\x64\Debug\vizcomp.exe" "$PSScriptRoot\$Name.vc" -lSDL3 -lSDL3_ttf "-L$sdl" -o "$out\$Name.exe"
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-Copy-Item "$sdl\SDL3.dll", "$sdl\SDL3_ttf.dll" $out -Force
-
-if ($Run) {
-    & "$out\$Name.exe"
-    Write-Host "exit code $LASTEXITCODE"
-    exit $LASTEXITCODE
-}
+Copy-Item "$sdl\SDL3.dll", "$sdl\SDL3_ttf.dll" $out -Force   # first, so --run finds them beside the exe
+$vizcomp = "$repo\bin\x64\Debug\vizcomp.exe"
+$exe = "$out\$Name.exe"
+if ($Run) { & $vizcomp "$PSScriptRoot\$Name.vc" -lSDL3 -lSDL3_ttf "-L$sdl" -o $exe --run }   # runs it if it built
+else { & $vizcomp "$PSScriptRoot\$Name.vc" -lSDL3 -lSDL3_ttf "-L$sdl" -o $exe }
+$code = $LASTEXITCODE
+if ($Run) { Write-Host "exit code $code" }
+exit $code
