@@ -43,7 +43,7 @@ and `tests/run/*.vc` are working examples. Check them when this skill doesn't co
 | `i8 u8 i16 u16 i32 u32 i64 u64` | Wrap in their own width; `/ %` are signed or unsigned to match |
 | `f32 f64` | IEEE floats; float to integer truncates |
 | `bool` | `true`/`false`, 1 byte; `cast<i32>(b)`, `cast<bool>(n)` |
-| `string` | An `array<u8>` with extra methods. Owns a heap buffer, with no 0 terminator; `+` joins, `+=` appends, copies duplicate, freed at scope exit. Has every array method (`s.size()`, `s.capacity()`, `s.append(b)`, `s.insert(i, b)`, `s.set_size(n)`, ...) plus `s.hash()`, `s.lower()`, `s.ends_with(x)`. `s[i]` is a byte (u8) you can read and write |
+| `string` | An `array<u8>` with extra methods. Owns a heap buffer, with no 0 terminator; `+` joins, `+=` appends, copies duplicate, freed at scope exit. Has every array method (`s.size()`, `s.capacity()`, `s.append(b)`, `s.insert(i, b)`, `s.set_size(n)`, ...) plus `s.hash()`, `s.lower()`, `s.ends_with(x)`, and `s.cstr()` (a `rawptr` to the bytes followed by a 0, for C functions; never null; not on temporaries; stale once the string changes). `s[i]` is a byte (u8) you can read and write |
 | `array<T,N>` | Static array: N packed elements; `{ ... }` must have exactly N values; `a.size()` is N |
 | `array<T>` | Dynamic array: methods `a.size()`, `a.capacity()`, and more (see below) |
 | `hashtable<T>`, `hashtable<T&>` | Items (or references) keyed by an `i64` hash; see below |

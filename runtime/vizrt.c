@@ -804,6 +804,26 @@ void vizc_str_lower(vizc_str* s) {
         if (s->data[i] >= 'A' && s->data[i] <= 'Z') s->data[i] = (char)(s->data[i] + 32);
 }
 
+/* s.cstr(): the string's bytes followed by a 0, for C functions. An empty string with no buffer returns the
+   address of its own data field, which holds 0 (null), so it reads as "" and is never a null pointer. Otherwise
+   the buffer gets a 0 after the last byte; a full buffer first grows like append (double, at least 16 bytes).
+   The size doesn't change. The pointer is only good until the string changes or is freed. */
+void* vizc_str_cstr(vizc_str* s) {
+    if (!s->data) return &s->data;
+    if (s->size >= s->capacity) {
+        u64 cap = (u64)s->capacity * 2;
+        if (cap < (u64)s->size + 1) cap = (u64)s->size + 1;
+        if (cap < 16) cap = 16;
+        char* buf = (char*)rt_alloc(cap);
+        memcpy(buf, s->data, (usize)s->size);
+        rt_free(s->data);
+        s->data = buf;
+        s->capacity = (i32)cap;
+    }
+    s->data[s->size] = 0;
+    return s->data;
+}
+
 /* s.endswith(suffix): 1 if s's last len bytes are suffix's (an empty suffix always matches). */
 i32 vizc_str_endswith(const vizc_str* s, const char* suffix, u64 len) {
     u64 n = (u64)s->size;

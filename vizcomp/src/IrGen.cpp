@@ -149,6 +149,7 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
                 "declare void @vizc_str_lower(ptr)\n"
                 "declare i32 @vizc_str_endswith(ptr, ptr, i64)\n"
                 "declare i32 @vizc_str_endswith_str(ptr, ptr)\n"
+                "declare ptr @vizc_str_cstr(ptr)\n"
                 "%vizc.fmtspec = type { i32, i32, i8, i8, i8, i8, i8, i8 } ; width, precision, fill, align, sign, #, 0, type\n"
                 "declare void @vizc_fmt_int(ptr, i64, i32, ptr)\n"
                 "declare void @vizc_fmt_float(ptr, double, ptr)\n"
@@ -1699,6 +1700,11 @@ std::string IrGen::emitStringMethod(const MethodCallExpr& c) {
     std::string r = tmp();
     if (c.stringMethod == SM::Hash && lit) {
         body_ << "  " << r << " = call i64 @vizc_hash_bytes(ptr " << lit->irName << ", i64 " << lit->value.size() << ")\n";
+        return r;
+    }
+    if (c.stringMethod == SM::CStr) { // s.cstr(): a 0 after the bytes, and the buffer's address
+        std::string a = emitAddr(s);
+        body_ << "  " << r << " = call ptr @vizc_str_cstr(ptr " << a << ")\n";
         return r;
     }
     std::vector<std::string> temps;

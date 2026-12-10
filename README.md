@@ -576,6 +576,16 @@ i32 useIt()
     * `s.lower()` is a new string with the ASCII letters `A`-`Z` made lower case.
     * `s.ends_with(x)` is `true` if s ends with the string `x` (an empty `x` always matches). Case matters, so
       `name.lower().ends_with(".vc")` ignores it.
+  * `s.cstr()` gives a `rawptr` to the string's bytes followed by a 0, to pass to C functions that take a
+    `const char*` (`extern i32 lstrlenA(rawptr text);`, then `lstrlenA(name.cstr())`). It works on string
+    variables, fields, elements and references, not on literals or temporaries.
+    * It writes a 0 just after the last byte, which isn't part of the string: `s.size()` doesn't change. If
+      the buffer is full, it first grows like `append` does.
+    * It's never null. An empty string with no buffer (`string s;` or `s = "";`) gives the address of its own
+      data field, which holds 0, so C reads it as `""`; no memory is allocated for it.
+    * Like any `rawptr`, it isn't kept up to date: after the string changes or is freed, the pointer may point
+      at freed memory. Call `cstr()` again after changing the string. A 0 byte inside the string ends the C
+      string there.
   * `s[i]` is byte `i`, a `u8`, which can be read and assigned (`s[0] = 72;`). The index is checked like an
     array's. `iterate<i, b> s { };` visits every byte, and `iterate<i, b&> s { };` can change them.
   * Strings can be local variables, struct fields, array elements, hashtable items, references

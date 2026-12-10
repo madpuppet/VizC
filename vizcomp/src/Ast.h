@@ -218,8 +218,8 @@ struct MethodCallExpr : Expr {
     // A hashtable's built-in method. find(hash) is a reference to the item, empty if the hash isn't there.
     enum class HashMethod { None, Insert, Find, Contains, Remove, Clear, Free } hashMethod = HashMethod::None;
     // A string's built-in method: size() (bytes, i32), hash() (64-bit FNV-1a, i64), lower() (a new string,
-    // ASCII letters lowered), ends_with(suffix) (bool).
-    enum class StringMethod { None, Size, Hash, Lower, EndsWith } stringMethod = StringMethod::None;
+    // ASCII letters lowered), ends_with(suffix) (bool), cstr() (rawptr to the bytes followed by a 0).
+    enum class StringMethod { None, Size, Hash, Lower, EndsWith, CStr } stringMethod = StringMethod::None;
     MethodCallExpr(SourceLoc l, ExprPtr o, std::string m)
         : Expr(ExprKind::MethodCall, l), object(std::move(o)), method(std::move(m)) {}
 };
