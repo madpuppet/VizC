@@ -449,6 +449,15 @@ struct EnumDecl {
     }
 };
 
+// typedef Name : Base; at the top level: a new type that works like Base (an integer, float or rawptr type) but
+// doesn't mix with it, or with other typedefs, without a cast.
+struct TypedefDecl {
+    std::string name;
+    SourceLoc loc;
+    TypeRef base;
+    Type type; // set by Sema
+};
+
 struct GlobalVarDecl {
     TypeRef type;
     std::string name;
@@ -469,6 +478,7 @@ struct Module {
     std::vector<std::unique_ptr<StructDecl>> structs;
     std::vector<std::unique_ptr<FuncTypeDecl>> funcTypes;
     std::vector<std::unique_ptr<EnumDecl>> enums;
+    std::vector<std::unique_ptr<TypedefDecl>> typedefs;
     // Reflection: the built-in ReflectionType enum and reflect_type / reflect_member structs, made by Sema.
     std::vector<std::unique_ptr<StructDecl>> builtinStructs;
     std::vector<std::unique_ptr<EnumDecl>> builtinEnums;

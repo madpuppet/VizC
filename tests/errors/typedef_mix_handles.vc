@@ -1,0 +1,5 @@
+// expect: cannot convert Window to Renderer in argument 1 of 'destroy'; Renderer is a typedef
+typedef Window : rawptr;
+typedef Renderer : rawptr;
+extern void destroy(Renderer r);
+i32 main() { Window w; destroy(w); return 0; };

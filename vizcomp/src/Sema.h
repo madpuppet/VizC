@@ -41,7 +41,7 @@ private:
     ValueCat category(const Expr& e) const;
     bool coerce(ExprPtr& e, const Type* to, const std::string& context);
     bool bindReference(ExprPtr& e, const Type* to, const std::string& context);
-    bool bindPointer(ExprPtr& e, const std::string& context, bool raw = false);
+    bool bindPointer(ExprPtr& e, const std::string& context, bool raw = false, const Type* target = nullptr);
     bool requireValue(Expr& e, const char* what);
     bool isLValue(const Expr& e) const { return e.cat != ValueCat::Value; } // can be referred to (maybe read-only)
     void checkArgs(std::vector<ExprPtr>& args, FuncDecl& fn, SourceLoc loc);
@@ -53,6 +53,7 @@ private:
     std::unordered_map<std::string, StructDecl*> structs_;
     std::unordered_map<std::string, FuncTypeDecl*> funcTypes_;
     std::unordered_map<std::string, EnumDecl*> enums_;
+    std::unordered_map<std::string, TypedefDecl*> typedefs_;
     const Type* reflectType_ = nullptr;   // reflect_type
     const Type* reflectMember_ = nullptr; // reflect_member
     const Type* compoundTarget_ = nullptr; // while checking x op= v: x's type

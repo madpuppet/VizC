@@ -7,14 +7,14 @@ import "sdl3_ttf.vc";
 // Frees whatever was made, in reverse order; anything not made yet is null and skipped.
 struct Scene
 {
-    rawptr window;
-    rawptr renderer;
-    rawptr engine;
-    rawptr titleFont;
-    rawptr smallFont;
-    rawptr title;                        // SDL_Texture*
-    rawptr stats;
-    rawptr label;
+    SDL_Window window;                   // typed handles: passing one where another is expected won't compile
+    SDL_Renderer renderer;
+    TTF_TextEngine engine;
+    TTF_Font titleFont;
+    TTF_Font smallFont;
+    SDL_Texture title;
+    TTF_Text stats;
+    TTF_Text label;
     bool ttf;
 
     void destroy()
@@ -51,6 +51,7 @@ i32 main()
     if (!scene.window.valid) { return fail(scene, "SDL_CreateWindow"); };
     scene.renderer = SDL_CreateRenderer(scene.window, cast<rawptr>(0));
     if (!scene.renderer.valid) { return fail(scene, "SDL_CreateRenderer"); };
+    SDL_WindowID windowId = SDL_GetWindowID(scene.window);
 
     // Text: a font from Windows, so none is kept in the repo.
     if (!TTF_Init()) { return fail(scene, "TTF_Init"); };
@@ -66,7 +67,7 @@ i32 main()
 
     // The title never changes: render it once to a surface, and make a texture from that.
     SDL_Color titleColour = { 240, 240, 255, 255 };
-    rawptr surface = ttf_render_blended(scene.titleFont, "VIZC + SDL3_ttf", titleColour);
+    SDL_Surface surface = ttf_render_blended(scene.titleFont, "VIZC + SDL3_ttf", titleColour);
     if (!surface.valid) { return fail(scene, "TTF_RenderText_Blended"); };
     scene.title = SDL_CreateTextureFromSurface(scene.renderer, surface);
     SDL_DestroySurface(surface);
@@ -103,7 +104,8 @@ i32 main()
         while (SDL_PollEvent(event))
         {
             if (event.type == cast<u32>(SDL_EventType.quit)) { running = false; };
-            if (event.type == cast<u32>(SDL_EventType.key_down) && event.key.key == SDL_Keycode.escape) { running = false; };
+            bool ours = event.key.windowID == windowId;   // SDL_WindowIDs compare with each other, not with u32s
+            if (event.type == cast<u32>(SDL_EventType.key_down) && ours && event.key.key == SDL_Keycode.escape) { running = false; };
         };
 
         u64 now = SDL_GetTicks();

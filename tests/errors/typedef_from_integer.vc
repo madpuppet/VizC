@@ -1,0 +1,3 @@
+// expect: cannot convert u32 to WindowID in
+typedef WindowID : u32;
+i32 main() { u32 x = 5; WindowID id = x; return 0; };

@@ -1,0 +1,4 @@
+// expect: operator '==' needs both sides to be the same type, not Window and Renderer
+typedef Window : rawptr;
+typedef Renderer : rawptr;
+i32 main() { Window w; Renderer r; bool same = w == r; return 0; };

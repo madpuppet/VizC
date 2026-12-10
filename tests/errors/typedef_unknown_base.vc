@@ -1,0 +1,3 @@
+// expect: a typedef's base type is an integer, float or rawptr type
+typedef Window : Thing;
+i32 main() { return 0; };

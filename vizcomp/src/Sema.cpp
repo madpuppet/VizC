@@ -151,6 +151,8 @@ bool Sema::resolveType(TypeRef& t, const char* context, bool allowVoid, bool all
             t.type = &ft->second->type;
         } else if (auto en = enums_.find(t.name); en != enums_.end()) {
             t.type = &en->second->type;
+        } else if (auto td = typedefs_.find(t.name); td != typedefs_.end()) {
+            t.type = &td->second->type;
         } else if (t.name == "file" || t.name == "dir") {
             t.type = t.name == "file" ? Type::file() : Type::dir();
         } else if (t.name == "rawptr") {
@@ -476,6 +478,7 @@ void Sema::assignReflectIds(Module& m) {
     for (auto& s : m.builtinStructs) add(&s->type);
     for (auto& s : m.structs) add(&s->type);
     for (auto& e : m.enums) add(&e->type);
+    for (auto& td : m.typedefs) add(&td->type);
     for (auto& f : m.funcTypes) add(&f->type);
     // Arrays met while checking, plus the element types they lead to (which may be arrays too).
     for (size_t i = 0; i < seenTypes_.size(); ++i) {
@@ -710,10 +713,28 @@ void Sema::collect(Module& m) {
         s->type.structDecl = s.get();
     }
 
+    // typedef Name : Base; a distinct type laid out (and passed to C) exactly like Base, an integer, float or rawptr.
+    for (auto& td : m.typedefs) {
+        if (structs_.count(td->name) || !typedefs_.emplace(td->name, td.get()).second) {
+            diag_.error(td->loc, "type '" + td->name + "' is already declared");
+            continue;
+        }
+        const Type* base = td->base.type;
+        if (!base && !td->base.elem && td->base.name == "rawptr") base = Type::rawptr();
+        if (!base || td->base.isRef || !(base->isNumeric() || base->isRawPtr())) {
+            diag_.error(td->base.loc, "a typedef's base type is an integer, float or rawptr type, as in typedef SDL_Window "
+                                      ": rawptr; or typedef SDL_WindowID : u32;, not '" + td->base.name + "'");
+            base = Type::i32(); // carry on, so uses of the name don't add errors of their own
+        }
+        td->type = *base;
+        td->type.name = td->name;
+        td->type.typedefBase = base;
+    }
+
     // Enums: "enum Color { red, green };", stored as 4-byte integers. Their values are worked out here,
     // since they only use literals and earlier entries.
     for (auto& en : m.enums) {
-        if (structs_.count(en->name) || !enums_.emplace(en->name, en.get()).second) {
+        if (structs_.count(en->name) || typedefs_.count(en->name) || !enums_.emplace(en->name, en.get()).second) {
             diag_.error(en->loc, "type '" + en->name + "' is already declared");
             continue;
         }
@@ -1141,7 +1162,7 @@ void Sema::checkStmt(Stmt& s) {
             }
         } else if (d.init && d.initIsBind && typeOk && (d.type.type->isPointer() || d.type.type->isRawPtr())) {
             checkExpr(d.init); // pointer p := object; rawptr p := object;
-            bindPointer(d.init, d.type.type->name + " '" + d.name + "'", d.type.type->isRawPtr());
+            bindPointer(d.init, d.type.type->name + " '" + d.name + "'", d.type.type->isRawPtr(), d.type.type);
         } else if (d.init && d.initIsBind) {
             diag_.error(d.init->loc, "':=' binds references and pointers, and '" + d.name + "' is not one; use '='");
         } else if (d.init && d.init->kind == ExprKind::InitList) {
@@ -1191,7 +1212,7 @@ void Sema::checkStmt(Stmt& s) {
             !(a.target->kind == ExprKind::VarRef && static_cast<VarRefExpr&>(*a.target).sym &&
               static_cast<VarRefExpr&>(*a.target).sym->isRef)) {
             // p := object; points p at it (a pointer or rawptr field or element too)
-            bindPointer(a.value, "the " + a.target->type->name, a.target->type->isRawPtr());
+            bindPointer(a.value, "the " + a.target->type->name, a.target->type->isRawPtr(), a.target->type);
             break;
         }
         if (a.isBind) {
@@ -1514,6 +1535,14 @@ bool Sema::coerce(ExprPtr& e, const Type* to, const std::string& context) {
         diag_.error(e->loc, "a void call has no value to use in " + context);
         return false;
     }
+    // A typedef mixes with nothing else, not even its base type, except a literal adapting to a numeric one.
+    if ((e->type->typedefBase || to->typedefBase) &&
+        !(!e->type->typedefBase && to->isNumeric() && e->type->isNumeric() && isLiteral(*e))) {
+        const Type* td = to->typedefBase ? to : e->type;
+        diag_.error(e->loc, "cannot convert " + e->type->name + " to " + to->name + " in " + context + "; " + td->name +
+                                " is a typedef (a type of its own), so use cast<" + to->name + ">(value) to convert on purpose");
+        return false;
+    }
     if (to->isRawPtr() && e->type->isInteger()) {
         diag_.error(e->loc, "cannot convert " + e->type->name + " to rawptr in " + context +
                                 "; use cast<rawptr>(value), or test a rawptr with p.valid");
@@ -1590,6 +1619,11 @@ bool Sema::coerce(ExprPtr& e, const Type* to, const std::string& context) {
 // or another reference (which binds to the same object). No conversions happen.
 bool Sema::bindReference(ExprPtr& e, const Type* to, const std::string& context) {
     if (!e->type) return false;
+    if (e->type->isRawPtr() && e->type->typedefBase && to && !to->isRawPtr()) {
+        diag_.error(e->loc, e->type->name + " is an opaque handle (a typedef of rawptr), so it can't be read through as " +
+                                to->name + " data; cast<rawptr>(value) first if you really mean to");
+        return false;
+    }
     if (e->type->isRawPtr() && to && !to->isRawPtr()) {
         // T &r := p; with a rawptr isn't checked: r refers to whatever is at p's address (empty if p is null).
         SourceLoc loc = e->loc;
@@ -1630,8 +1664,14 @@ bool Sema::bindReference(ExprPtr& e, const Type* to, const std::string& context)
 // pointer p := object; points p at any object (a variable, field, element, 'this', or what a reference refers
 // to), remembering its type. p := q; with another pointer copies it.
 // rawptr p := object; (raw) stores just the object's address, with no type; p := q; copies another rawptr.
-bool Sema::bindPointer(ExprPtr& e, const std::string& context, bool raw) {
+bool Sema::bindPointer(ExprPtr& e, const std::string& context, bool raw, const Type* target) {
     if (!e->type) return false;
+    if (raw && target && (target->typedefBase || e->type->typedefBase)) { // handles come from C, never from := x
+        const Type* td = target->typedefBase ? target : e->type;
+        diag_.error(e->loc, "':=' can't be used with " + td->name + ", an opaque handle (a typedef of rawptr): copy one with "
+                            "'=', or make one from a rawptr with cast<" + td->name + ">(p)");
+        return false;
+    }
     if (raw ? e->type->isRawPtr() : e->type->isPointer()) return true;
     if (!isLValue(*e)) {
         diag_.error(e->loc, context + " must point at a variable, field or element, not a temporary value");

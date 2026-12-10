@@ -958,6 +958,8 @@ std::string IrGen::emitAddr(const Expr& e) {
 }
 
 std::string IrGen::emitCast(const std::string& v, const Type* from, const Type* to) {
+    if (from->typedefBase) from = from->typedefBase; // a typedef is held exactly as its base type
+    if (to->typedefBase) to = to->typedefBase;
     if (from->isEnum()) from = from->elem; // an enum is held as its integer type (i32 unless declared)
     if (to->isEnum()) to = to->elem;
     if (from == to) return v;

@@ -61,6 +61,7 @@ and `tests/run/*.vc` are working examples. Check them when this skill doesn't co
 | `function R Name(params);` | A function type; values are lambdas |
 | `pointer` | Points at an object of any type and remembers the type (see below) |
 | `rawptr` | A plain 8-byte C pointer (`void*`) for extern functions; `==`, `!=`, `.valid` only (see below) |
+| `typedef H : rawptr;` | A distinct type with the base's layout (base: integer, float or `rawptr`). Never mixes with its base or another typedef without `cast<T>()` (literals still adapt). `rawptr` typedefs are C handles (`SDL_Window`): no `:=`, no `T &r := h;` |
 
 On its own, an integer literal is `i32`, or `i64`/`u64` if it's too big for `i32`. A float literal is `f64`.
 Hex literals look like `0xFF`. String escapes are `\n \t \r \0 \\ \" \'` and `\xHH`.
@@ -263,7 +264,7 @@ file_erase("out.txt");
 - There's no `==` on strings and there are no character literals. Use `name.lower().ends_with(".txt")`,
   `name.hash() == "x.txt".hash()` for a whole name, or `s[i]` with a code (`46` is `.`).
   `examples/print_vc_files.vc` is a complete program that lists a folder and reads files.
-- `examples/sdl3/sdl3.vc` wraps part of SDL3 (externs, flag enums, `SDL_Event` as a union) and
+- `examples/sdl3/sdl3.vc` wraps part of SDL3 (externs, flag enums, `SDL_Event` as a union, typedef handles such as `SDL_Window`) and
   `examples/sdl3/sdl3_ttf.vc` wraps SDL3_ttf's text engine for drawing text, and
   `examples/sdl3/bouncing_quad.vc` uses both; build with `examples\sdl3\build.ps1 -Run` (needs the SDL3 and SDL3_ttf .lib/.dll
   in `third_party\SDL3\lib\x64` or `SDL3_DIR`). C structs go to externs as `T&` parameters, C strings as `s.cstr()`.

@@ -1,0 +1,3 @@
+// expect: cannot convert rawptr to Window in assignment
+typedef Window : rawptr;
+i32 main() { rawptr p; Window w; w = p; return 0; };

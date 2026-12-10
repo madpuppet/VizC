@@ -3,8 +3,20 @@
 // next to the exe (see build.ps1 here).
 //
 // SDL3 functions that can fail return a C bool (1 byte, as VIZC's bool); call sdl_report to print why.
-// Pointers to SDL objects (SDL_Window*, SDL_Renderer*, SDL_Texture*) are rawptrs; pointers to small structs are
-// passed as VIZC references, and structs C takes by value (SDL_Color) are passed by value.
+// Pointers to SDL objects are typedefs of rawptr (SDL_Window, SDL_Renderer, ...), so passing one where another is
+// expected doesn't compile; SDL's integer IDs are typedefs too. Pointers to small structs are passed as VIZC
+// references, and structs C takes by value (SDL_Color) are passed by value.
+
+// ------------------------------------------------------------------ handles and IDs
+
+typedef SDL_Window : rawptr;          // SDL_Window*
+typedef SDL_Renderer : rawptr;        // SDL_Renderer*
+typedef SDL_Texture : rawptr;         // SDL_Texture*
+typedef SDL_Surface : rawptr;         // SDL_Surface*
+typedef SDL_WindowID : u32;
+typedef SDL_KeyboardID : u32;
+typedef SDL_Scancode : u32;           // a C enum; only passed around here
+typedef SDL_Keymod : u16;
 
 // ------------------------------------------------------------------ flags
 
@@ -70,11 +82,11 @@ struct SDL_KeyboardEvent
     u32 type;             // key_down or key_up
     u32 reserved;
     u64 timestamp;
-    u32 windowID;
-    u32 which;
-    u32 scancode;
+    SDL_WindowID windowID;
+    SDL_KeyboardID which;
+    SDL_Scancode scancode;
     SDL_Keycode key;
-    u16 mod;
+    SDL_Keymod mod;
     u16 raw;
     bool down;
     bool repeat;
@@ -114,22 +126,23 @@ extern bool SDL_Init(SDL_InitFlags flags);
 extern void SDL_Quit();
 extern rawptr SDL_GetError();                 // const char*: the last error, as a C string
 
-extern rawptr SDL_CreateWindow(rawptr title, i32 w, i32 h, SDL_WindowFlags flags);   // SDL_Window*
-extern void SDL_DestroyWindow(rawptr window);
+extern SDL_Window SDL_CreateWindow(rawptr title, i32 w, i32 h, SDL_WindowFlags flags);   // title: a C string
+extern void SDL_DestroyWindow(SDL_Window window);
+extern SDL_WindowID SDL_GetWindowID(SDL_Window window);
 
-extern rawptr SDL_CreateRenderer(rawptr window, rawptr name);    // SDL_Renderer*; name null for the default
-extern void SDL_DestroyRenderer(rawptr renderer);
-extern bool SDL_SetRenderDrawColor(rawptr renderer, u8 r, u8 g, u8 b, u8 a);
-extern bool SDL_RenderClear(rawptr renderer);
-extern bool SDL_RenderFillRect(rawptr renderer, SDL_FRect &rect);
-extern bool SDL_RenderPresent(rawptr renderer);
+extern SDL_Renderer SDL_CreateRenderer(SDL_Window window, rawptr name);    // name null for the default
+extern void SDL_DestroyRenderer(SDL_Renderer renderer);
+extern bool SDL_SetRenderDrawColor(SDL_Renderer renderer, u8 r, u8 g, u8 b, u8 a);
+extern bool SDL_RenderClear(SDL_Renderer renderer);
+extern bool SDL_RenderFillRect(SDL_Renderer renderer, SDL_FRect &rect);
+extern bool SDL_RenderPresent(SDL_Renderer renderer);
 
-extern rawptr SDL_CreateTextureFromSurface(rawptr renderer, rawptr surface);   // SDL_Texture*
-extern void SDL_DestroyTexture(rawptr texture);
-extern bool SDL_GetTextureSize(rawptr texture, f32 &w, f32 &h);
+extern SDL_Texture SDL_CreateTextureFromSurface(SDL_Renderer renderer, SDL_Surface surface);
+extern void SDL_DestroyTexture(SDL_Texture texture);
+extern bool SDL_GetTextureSize(SDL_Texture texture, f32 &w, f32 &h);
 // srcrect may be null (the whole texture): a rawptr, made with `rawptr src := rect;` when there is one.
-extern bool SDL_RenderTexture(rawptr renderer, rawptr texture, rawptr srcrect, SDL_FRect &dstrect);
-extern void SDL_DestroySurface(rawptr surface);
+extern bool SDL_RenderTexture(SDL_Renderer renderer, SDL_Texture texture, rawptr srcrect, SDL_FRect &dstrect);
+extern void SDL_DestroySurface(SDL_Surface surface);
 
 extern bool SDL_PollEvent(SDL_Event &event);  // true if it filled event
 extern u64 SDL_GetTicks();                    // milliseconds since SDL_Init
@@ -158,7 +171,7 @@ void sdl_report(string &what)
 };
 
 // SDL_CreateWindow with a VIZC string title.
-rawptr sdl_create_window(string &title, i32 w, i32 h, SDL_WindowFlags flags)
+SDL_Window sdl_create_window(string &title, i32 w, i32 h, SDL_WindowFlags flags)
 {
     return SDL_CreateWindow(title.cstr(), w, h, flags);
 };

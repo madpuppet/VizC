@@ -1,0 +1,4 @@
+// expect: type 'Window' is already declared
+struct Window { i32 x; };
+typedef Window : rawptr;
+i32 main() { return 0; };

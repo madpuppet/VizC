@@ -25,6 +25,8 @@ struct Type {
     const Type* elem = nullptr;       // arrays: the element type; enums: the integer type they're stored as
     uint64_t count = 0;               // static arrays: the number of elements
     bool elemIsRef = false;           // hashtable<T&>: the items are references
+    // typedef Name : Base; a distinct type with Base's kind, size and C convention (this is Base).
+    const Type* typedefBase = nullptr;
 
     bool isVoid() const { return kind == TypeKind::Void; }
     bool isInteger() const { return kind >= TypeKind::I8 && kind <= TypeKind::U64; }

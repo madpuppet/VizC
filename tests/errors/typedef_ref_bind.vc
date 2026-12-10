@@ -1,0 +1,3 @@
+// expect: Window is an opaque handle (a typedef of rawptr), so it can't be read through as i32 data
+typedef Window : rawptr;
+i32 main() { Window w; i32 &n := w; return 0; };

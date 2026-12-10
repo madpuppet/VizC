@@ -1,0 +1,61 @@
+// typedef Name : Base; makes a distinct type laid out (and passed to C) like Base. Handles made from rawptr
+// can't be mixed up with each other; integer typedefs keep their arithmetic but don't mix with plain integers.
+
+typedef Heap : rawptr;              // an opaque handle, from C
+typedef Block : rawptr;
+typedef WindowID : u32;
+typedef Metres : f64;
+
+extern Heap GetProcessHeap();
+extern Block HeapAlloc(Heap heap, u32 flags, u64 bytes);
+extern bool HeapFree(Heap heap, u32 flags, Block mem);
+
+struct Window
+{
+    WindowID id;                    // typedefs can be fields, starting at zero (or null)
+    Heap heap;
+};
+
+WindowID nextId(WindowID id) { return id + 1; };     // a literal adapts to a typedef
+
+Metres total(array<Metres> &parts)
+{
+    Metres sum;
+    iterate<i, m> parts { sum += m; };
+    return sum;
+};
+
+i32 main()
+{
+    Heap heap = GetProcessHeap();
+    Block mem = HeapAlloc(heap, 8, 64);
+    print("{} {}\n", heap.valid, mem.valid);                  // true true
+    Block none;
+    print("{} {}\n", none.valid, none == cast<Block>(0));     // false true
+    Block copy = mem;
+    print("{}\n", copy == mem);                               // true
+    print("{}\n", HeapFree(heap, 0, mem));                    // true
+
+    rawptr plain = cast<rawptr>(heap);                        // to and from rawptr with a cast
+    Heap back = cast<Heap>(plain);
+    print("{}\n", back == heap);                              // true
+    print("{}\n", cast<u64>(heap) == cast<u64>(plain));       // true
+
+    Window w;
+    print("{} {}\n", w.id, w.heap.valid);                     // 0 false
+    w.id = nextId(nextId(w.id));
+    w.heap = heap;
+    print("{} {}\n", w.id, w.heap.valid);                     // 2 true
+    u32 raw = cast<u32>(w.id) * 10;
+    WindowID back2 = cast<WindowID>(raw + 1);
+    print("{} {:x} {}\n", back2, back2 * 16, back2 > w.id);   // 21 150 true
+
+    array<Metres> parts = { 1.5, 2.25 };
+    print("{}\n", total(parts));                              // 3.75
+
+    reflect_type &t := w.id.reflect;
+    print("{} {} {}\n", t.name, t.type, t.size);              // WindowID u32 4
+    reflect_type &h := heap.reflect;
+    print("{} {}\n", h.name, h.size);                         // Heap 8
+    return 0;
+};

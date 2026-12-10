@@ -159,6 +159,17 @@ void Parser::parseTopLevel(Module& m) {
         m.enums.push_back(parseEnum());
         return;
     }
+    if (match(Tok::KwTypedef)) { // typedef Name : Base;
+        auto td = std::make_unique<TypedefDecl>();
+        const Token& name = expect(Tok::Ident, "for the typedef's name");
+        td->name = name.text;
+        td->loc = name.loc;
+        expect(Tok::Colon, "after the typedef's name, as in typedef SDL_Window : rawptr;");
+        td->base = parseType();
+        expect(Tok::Semi, "after the typedef");
+        m.typedefs.push_back(std::move(td));
+        return;
+    }
 
     bool isExtern = match(Tok::KwExtern);
     if (!atTypeStart()) fail(peek().loc, "expected a declaration, found '" + peek().text + "'");

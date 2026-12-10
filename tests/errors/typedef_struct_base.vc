@@ -1,0 +1,4 @@
+// expect: a typedef's base type is an integer, float or rawptr type
+struct S { i32 x; };
+typedef T : S;
+i32 main() { return 0; };

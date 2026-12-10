@@ -106,7 +106,9 @@ i32 main() { string title = "Game"; rawptr window = SDL_CreateWindow(title.cstr(
 ### SDL3 example
 
 `examples\sdl3\sdl3.vc` is a small SDL3 wrapper: `extern` declarations, `enum : u32`/`u64` flags, `SDL_FRect`,
-and `SDL_Event` as a 128-byte union. `examples\sdl3\bouncing_quad.vc` imports it, opens a borderless
+`SDL_Event` as a 128-byte union, and a typedef for every SDL handle (`SDL_Window`, `SDL_Renderer`, `SDL_Texture`,
+`SDL_Surface`, `TTF_Font`, ...) and ID (`SDL_WindowID`), so passing a window where a renderer is expected won't
+compile. `examples\sdl3\bouncing_quad.vc` imports it, opens a borderless
 800x600 window, bounces a quad off its edges for 3.5 seconds (Escape quits early) and closes. It also draws text
 with `examples\sdl3\sdl3_ttf.vc`, an SDL3_ttf wrapper: a title, a live frames/fps/bounces line (rebuilt only when it
 changes) and a label riding on the quad, in Windows' Segoe UI font. The title is rendered once with
@@ -462,6 +464,26 @@ i32 useIt()
     like a `u64`.
   * It can be a local, global, struct field (laid out like a C pointer), array element, hashtable item,
     lambda capture, parameter (by value or `rawptr &p`) and return value.
+* **Typedefs:** `typedef Name : Base;` (at the top level, in any order, and through `import`) makes a new type that
+  works like `Base`, an integer, float or `rawptr` type, but is a type of its own. It has Base's size, alignment and
+  C calling convention, so `extern`s can use it exactly as C does.
+  ```c
+  typedef SDL_Window : rawptr;        // SDL_Window*: an opaque handle
+  typedef SDL_Renderer : rawptr;
+  typedef SDL_WindowID : u32;
+  extern void SDL_DestroyRenderer(SDL_Renderer renderer);
+  SDL_Window window = SDL_CreateWindow(title.cstr(), 800, 600, flags);
+  SDL_DestroyRenderer(window);        // error: cannot convert SDL_Window to SDL_Renderer in argument 1 ...
+  ```
+  * It never mixes with its base type or another typedef without a cast, in either direction:
+    `cast<rawptr>(window)`, `cast<SDL_Window>(p)`, `cast<u32>(id)`, `cast<SDL_WindowID>(n)`. A literal still
+    adapts to a numeric typedef (`id + 1`, `WindowID first = 1;`).
+  * A `rawptr` typedef is a handle: it starts null, and keeps `=`, `==` and `!=` with its own type, `.valid`,
+    printing and `cast<u64>`. It can't be read through (`T &r := handle;` is an error) or pointed at a VIZC object
+    with `:=`; handles come from C, and `cast<Handle>(p)` makes one from a `rawptr`.
+  * A numeric typedef keeps its base type's arithmetic and comparisons, between values of the same typedef.
+  * Reflection gives the typedef's own name with its base type's kind and size: `SDL_WindowID.reflect.type` is
+    `ReflectionType.u32`, and its `name` is `SDL_WindowID`.
 * **Arrays:** `array<T,N>` is a static array, `array<T>` a dynamic one.
   ```c
   array<i32,2> range = { 2, 5 };
