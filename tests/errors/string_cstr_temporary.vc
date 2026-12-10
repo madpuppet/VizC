@@ -1,0 +1,2 @@
+// expect: '.cstr()' needs a string variable, field or element
+i32 main() { rawptr p = "hello".cstr(); return 0; };

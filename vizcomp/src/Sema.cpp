@@ -340,6 +340,7 @@ const ContainerMethod kContainerMethods[] = {
     {"hash",                0, false, false, true,  false},
     {"lower",               0, false, false, true,  false},
     {"ends_with",            1, false, false, true,  false},
+    {"cstr",                0, false, false, true,  false},
 };
 bool hasMethod(const ContainerMethod& m, const Type* t) {
     return t->isArray()       ? m.staticArray
@@ -2152,7 +2153,8 @@ void Sema::checkExprKind(ExprPtr& e) {
             // s.size(), s.hash(), s.lower(), s.ends_with(x): on any string, a literal or temporary too
             using SM = MethodCallExpr::StringMethod;
             static const struct { const char* name; SM m; int args; } methods[] = {
-                {"size", SM::Size, 0}, {"hash", SM::Hash, 0}, {"lower", SM::Lower, 0}, {"ends_with", SM::EndsWith, 1}};
+                {"size", SM::Size, 0}, {"hash", SM::Hash, 0}, {"lower", SM::Lower, 0}, {"ends_with", SM::EndsWith, 1},
+                {"cstr", SM::CStr, 0}};
             int nargs = -1;
             for (auto& m : methods)
                 if (c.method == m.name) {
@@ -2172,7 +2174,16 @@ void Sema::checkExprKind(ExprPtr& e) {
                 break;
             }
             if (nargs == 1 && c.args[0]->type) coerce(c.args[0], Type::string(), "the argument of '.ends_with()'");
-            c.type = c.stringMethod == SM::Size ? Type::i32()
+            // s.cstr() writes a 0 after the bytes (growing the buffer if needed) and gives their address (an empty
+            // string with no buffer gives the address of its null data field, which reads as ""),
+            // so the string must outlive the pointer: a temporary would be freed straight away.
+            if (c.stringMethod == SM::CStr && !isLValue(*c.object)) {
+                diag_.error(c.loc, "'.cstr()' needs a string variable, field or element; a literal or temporary string "
+                                   "is freed straight away, so copy it into a variable first");
+                break;
+            }
+            c.type = c.stringMethod == SM::CStr ? Type::rawptr()
+                     : c.stringMethod == SM::Size ? Type::i32()
                      : c.stringMethod == SM::Hash ? Type::i64()
                      : c.stringMethod == SM::Lower ? Type::string()
                                                    : Type::boolean();

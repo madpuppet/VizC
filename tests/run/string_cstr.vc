@@ -1,0 +1,38 @@
+// s.cstr(): a rawptr to the string's bytes followed by a 0, for C functions. Never null.
+extern i32 lstrlenA(rawptr text);
+extern i32 lstrcmpA(rawptr a, rawptr b);
+
+struct Named { string name; };
+
+i32 main()
+{
+    string empty;
+    rawptr p = empty.cstr();
+    rawptr field := empty;                       // the string's own 16 bytes
+    print("{} {}\n", p.valid, lstrlenA(p));      // true 0
+    print("{}\n", cast<u64>(p) == cast<u64>(field) + 8);  // true: the address of its (null) data field
+    print("{}\n", heapAllocations());            // 0: no buffer was made for it
+
+    empty = "";
+    print("{} {}\n", empty.cstr().valid, lstrlenA(empty.cstr()));  // true 0
+
+    string hello = "hello";                      // capacity 5: full, so cstr() grows the buffer
+    print("{} {}\n", lstrlenA(hello.cstr()), hello.capacity());    // 5 16
+    print("{}\n", hello.size());                 // 5: the 0 isn't part of the string
+
+    string other = "hel";
+    other += "lo";
+    print("{}\n", lstrcmpA(hello.cstr(), other.cstr()));   // 0: same text
+
+    hello.set_size(2);
+    print("{}\n", lstrlenA(hello.cstr()));       // 2
+
+    Named n = { "abc" };
+    array<string> list = { "wxyz" };
+    string &r := list[0];
+    print("{} {} {}\n", lstrlenA(n.name.cstr()), lstrlenA(list[0].cstr()), lstrlenA(r.cstr()));  // 3 4 4
+
+    string text = "a\0b";                        // an embedded 0 ends the C string early
+    print("{} {}\n", text.size(), lstrlenA(text.cstr()));  // 3 1
+    return 0;
+};
