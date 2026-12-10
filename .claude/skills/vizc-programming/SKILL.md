@@ -201,9 +201,11 @@ rawptr mem = HeapAlloc(heap, 8, 64);
 if (mem.valid) { print("{}\n", mem); };     // prints the address in hex, e.g. 0x1a2b3c0
 ```
 
-- `rawptr` is any C pointer, 8 bytes, starting null. It exists to hold what C functions return and pass it
-  back; VIZC can't read or write through it.
-- Only `=`, `==`, `!=` and `.valid` (non-null) work on it. `cast<u64>(p)` / `cast<i64>(p)` give the address
+- `rawptr` is any C pointer, 8 bytes, starting null, for what C functions take and return.
+- `p := x;` stores x's address (a variable, field, element or a reference's object; not a temporary).
+  `T &r := p;` or passing `p` to a `T&` parameter refers to whatever is at that address, **unchecked**: the
+  type is the programmer's promise, as with a C cast. A null rawptr gives an empty reference.
+- Only `=`, `:=`, `==`, `!=` and `.valid` (non-null) work on it. `cast<u64>(p)` / `cast<i64>(p)` give the address
   and `cast<rawptr>(n)` makes one from an `i64`, `u64` or literal (`cast<rawptr>(0)` is null). A literal
   never converts to a rawptr on its own: `rawptr p = 0;` is an error.
 - It can be a local, global, field, element, hashtable item, capture, parameter and return value.

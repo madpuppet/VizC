@@ -439,7 +439,7 @@ void IrGen::emitStmt(const Stmt& s) {
         }
         allocas_ << "  " << d.sym.irName << " = alloca " << t->llvmName << alignSuffix(t) << "\n";
         // Locals without an initialiser start at their type's default: zero, empty, or a struct's field defaults.
-        if (d.init && d.initIsBind) emitPointerBind(*d.init, d.sym.irName); // pointer p := object;
+        if (d.init && d.initIsBind) emitPointerBind(*d.init, d.sym.irName, t->isRawPtr()); // pointer p := object;
         else if (d.init) emitValueInto(*d.init, d.sym.irName);
         else body_ << "  store " << t->llvmName << " " << defaultValue(t) << ", ptr " << d.sym.irName << alignSuffix(t) << "\n";
         if (needsDrop(t)) owned_.back().push_back({d.sym.irName, t}); // freed when its block ends
@@ -450,7 +450,7 @@ void IrGen::emitStmt(const Stmt& s) {
         bool refVar = a.target->kind == ExprKind::VarRef && static_cast<const VarRefExpr&>(*a.target).sym->isRef;
         if (a.isBind && !refVar) { // p := object; for a pointer variable, field or element
             std::string dst = emitAddr(*a.target);
-            emitPointerBind(*a.value, dst);
+            emitPointerBind(*a.value, dst, a.target->type->isRawPtr());
             break;
         }
         if (a.isBind) { // store the new target's address in the reference's own slot
@@ -804,6 +804,10 @@ std::string IrGen::emitAddr(const Expr& e) {
     case ExprKind::PtrDeref: { // T &r := p; p's object if its reflect_type is T's, otherwise empty
         auto& d = static_cast<const PtrDerefExpr&>(e);
         std::string v = emitExpr(*d.pointer);
+        if (d.pointer->type->isRawPtr()) { // T &r := p; with a rawptr: p's address, unchecked
+            if (check) refCheck(v, e, "rawptr");
+            return v;
+        }
         std::string obj = tmp(), rt = tmp(), same = tmp(), r = tmp();
         body_ << "  " << obj << " = extractvalue %vizc.ptr " << v << ", 0\n";
         body_ << "  " << rt << " = extractvalue %vizc.ptr " << v << ", 1\n";
@@ -1446,9 +1450,14 @@ void IrGen::emitValueInto(const Expr& e, const std::string& dst) {
 
 // pointer := object: its address and the reflect_type of its type. An empty reference gives an empty pointer
 // (no type either). pointer := pointer copies it.
-void IrGen::emitPointerBind(const Expr& e, const std::string& dst) {
-    if (e.type->isPointer()) {
+void IrGen::emitPointerBind(const Expr& e, const std::string& dst, bool raw) {
+    if (raw ? e.type->isRawPtr() : e.type->isPointer()) {
         emitValueInto(e, dst);
+        return;
+    }
+    if (raw) { // rawptr p := object; just its address (null for an empty reference)
+        std::string addr = addrNoRefCheck(e); // emits code, so before the store's text
+        body_ << "  store ptr " << addr << ", ptr " << dst << ", align 8\n";
         return;
     }
     std::string addr = addrNoRefCheck(e); // pointing at an empty reference isn't a use

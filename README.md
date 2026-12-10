@@ -355,7 +355,18 @@ i32 useIt()
   rawptr mem = HeapAlloc(heap, 8, 64);
   if (mem.valid) { print("{}\n", mem); };   // the address in hex, e.g. 0x1a2b3c0
   ```
-  * It starts null (0). `p.valid` is `true` when it isn't null. VIZC code can't read or write through it.
+  * It starts null (0). `p.valid` is `true` when it isn't null.
+  * `p := x;` stores the address of a variable, field, element or the object a reference refers to, with
+    no type attached (`p := q;` with another rawptr copies it). A temporary has no address, so `p := 5;` is an error.
+  * `T &r := p;` (or passing `p` to a `T&` parameter) makes a reference to whatever is at p's address.
+    **This isn't checked**: unlike `pointer`, a rawptr doesn't know what it points at, so a wrong type reads
+    or writes the wrong bytes, as a C cast would. A null rawptr gives an empty reference (`r.valid` is
+    `false`, and a debug build reports a use of it).
+    ```c
+    i64 some_value = 64;
+    rawptr ptr := some_value;
+    i64 &some_int := ptr;          // refers to some_value
+    ```
   * `=` copies one, and `==` and `!=` compare two. Nothing else works on it: no arithmetic, no `<`.
   * `cast<u64>(p)` and `cast<i64>(p)` give the address as a number, and `cast<rawptr>(n)` turns an `i64`,
     `u64` or integer literal back into one (`cast<rawptr>(0)` is null). A literal never converts on its

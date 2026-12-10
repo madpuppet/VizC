@@ -1074,9 +1074,9 @@ void Sema::checkStmt(Stmt& s) {
                 checkExpr(d.init);
                 if (typeOk) bindReference(d.init, d.type.type, "reference '" + d.name + "'");
             }
-        } else if (d.init && d.initIsBind && typeOk && d.type.type->isPointer()) {
-            checkExpr(d.init); // pointer p := object;
-            bindPointer(d.init, "pointer '" + d.name + "'");
+        } else if (d.init && d.initIsBind && typeOk && (d.type.type->isPointer() || d.type.type->isRawPtr())) {
+            checkExpr(d.init); // pointer p := object; rawptr p := object;
+            bindPointer(d.init, d.type.type->name + " '" + d.name + "'", d.type.type->isRawPtr());
         } else if (d.init && d.initIsBind) {
             diag_.error(d.init->loc, "':=' binds references and pointers, and '" + d.name + "' is not one; use '='");
         } else if (d.init && d.init->kind == ExprKind::InitList) {
@@ -1122,10 +1122,11 @@ void Sema::checkStmt(Stmt& s) {
         }
         if (a.compound.empty()) checkExpr(a.value); // a compound value is checked once the target is known good
         if (!a.target->type) break;
-        if (a.isBind && a.target->type->isPointer() && isLValue(*a.target) &&
+        if (a.isBind && (a.target->type->isPointer() || a.target->type->isRawPtr()) && isLValue(*a.target) &&
             !(a.target->kind == ExprKind::VarRef && static_cast<VarRefExpr&>(*a.target).sym &&
               static_cast<VarRefExpr&>(*a.target).sym->isRef)) {
-            bindPointer(a.value, "the pointer"); // p := object; points p at it (a pointer field or element too)
+            // p := object; points p at it (a pointer or rawptr field or element too)
+            bindPointer(a.value, "the " + a.target->type->name, a.target->type->isRawPtr());
             break;
         }
         if (a.isBind) {
@@ -1511,6 +1512,13 @@ bool Sema::coerce(ExprPtr& e, const Type* to, const std::string& context) {
 // or another reference (which binds to the same object). No conversions happen.
 bool Sema::bindReference(ExprPtr& e, const Type* to, const std::string& context) {
     if (!e->type) return false;
+    if (e->type->isRawPtr() && to && !to->isRawPtr()) {
+        // T &r := p; with a rawptr isn't checked: r refers to whatever is at p's address (empty if p is null).
+        SourceLoc loc = e->loc;
+        e = std::make_unique<PtrDerefExpr>(loc, std::move(e), to);
+        e->cat = ValueCat::Ref;
+        return true;
+    }
     if (e->type->isPointer() && to && !to->isPointer()) {
         // T &r := p; is checked when it runs: r refers to p's object if p points at a T, and is empty otherwise.
         seeType(to);
@@ -1543,9 +1551,10 @@ bool Sema::bindReference(ExprPtr& e, const Type* to, const std::string& context)
 
 // pointer p := object; points p at any object (a variable, field, element, 'this', or what a reference refers
 // to), remembering its type. p := q; with another pointer copies it.
-bool Sema::bindPointer(ExprPtr& e, const std::string& context) {
+// rawptr p := object; (raw) stores just the object's address, with no type; p := q; copies another rawptr.
+bool Sema::bindPointer(ExprPtr& e, const std::string& context, bool raw) {
     if (!e->type) return false;
-    if (e->type->isPointer()) return true;
+    if (raw ? e->type->isRawPtr() : e->type->isPointer()) return true;
     if (!isLValue(*e)) {
         diag_.error(e->loc, context + " must point at a variable, field or element, not a temporary value");
         return false;
@@ -1555,7 +1564,7 @@ bool Sema::bindPointer(ExprPtr& e, const std::string& context) {
                                       "reflect_type itself or copy the value first");
         return false;
     }
-    seeType(e->type);
+    if (!raw) seeType(e->type);
     return true;
 }
 

@@ -47,7 +47,7 @@ private:
     // Values that own heap memory (needsDrop): copying clones it, discarding drops it.
     void emitValueInto(const Expr& e, const std::string& dst); // builds e's value at dst, which holds nothing
     void emitStructInto(const InitListExpr& l, const std::string& dst);
-    void emitPointerBind(const Expr& e, const std::string& dst); // pointer := object (or another pointer)
+    void emitPointerBind(const Expr& e, const std::string& dst, bool raw); // pointer (or rawptr) := object
     void emitDrop(const std::string& p, const Type* t);
     void emitClone(const std::string& dst, const std::string& src, const Type* t);
     void emitMove(const std::string& dst, const std::string& src, const Type* t);
