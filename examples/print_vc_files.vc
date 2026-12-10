@@ -1,16 +1,6 @@
 // Lists the current folder and prints every .vc file in it.
 // Build:  vizcomp examples\print_vc_files.vc -o print_vc_files.exe   then run it in any folder.
 
-// True if name ends in ".vc" (in any case, as Windows ignores case).
-bool isVcFile(string &name)
-{
-    i32 n = name.size;
-    if (n < 4) { return false; };                  // the shortest is "x.vc"
-    return name[n - 3] == 46                         // '.'
-        && (name[n - 2] | 32) == 118                 // 'v' or 'V'
-        && (name[n - 1] | 32) == 99;                 // 'c' or 'C'
-};
-
 // Prints a file's bytes as text, a line at a time. Returns false if it can't be read.
 bool printFile(string &path)
 {
@@ -40,7 +30,7 @@ bool printFile(string &path)
             line = "";
         };
     };
-    if (line.size > 0) { print("{}\n", line); };     // a last line with no line end
+    if (line.size() > 0) { print("{}\n", line); };     // a last line with no line end
     return true;
 };
 
@@ -58,7 +48,7 @@ i32 main()
     i32 found = 0;
     while (dir_getnext(dir, name, type) == file_error_code.Success)
     {
-        if (type == dir_entry_type.File && isVcFile(name)) {
+        if (type == dir_entry_type.File && name.lower().endswith(".vc")) {   // any case, as Windows ignores it
             bool exists;
             i64 size;
             file_exists(name, exists, size, type);

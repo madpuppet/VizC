@@ -1,4 +1,4 @@
-// hashtable<T> and hashtable<T&>, string .hash, and { ... } for structs (James's example first).
+// hashtable<T> and hashtable<T&>, string .hash(), and { ... } for structs (James's example first).
 struct Item
 {
     string name;
@@ -10,24 +10,24 @@ void run()
     hashtable<Item> itemset;
 
     Item item1 = { "Dog", 5 };
-    itemset.insert(item1.name.hash, item1);
-    itemset.insert("Cat".hash, { "Cat", 9 });
+    itemset.insert(item1.name.hash(), item1);
+    itemset.insert("Cat".hash(), { "Cat", 9 });
     Item item3 = { "Emu" };
     item3.value = 2;
-    itemset.insert(item3.name.hash, item3);
+    itemset.insert(item3.name.hash(), item3);
     print("size {} capacity {}\n", itemset.size, itemset.capacity);
 
-    Item &dog := itemset.find("Dog".hash);
+    Item &dog := itemset.find("Dog".hash());
     if (dog.valid) { print("found {} {}\n", dog.name, dog.value); };
-    Item &none := itemset.find("Yak".hash);
-    print("Yak valid {} contains {}\n", none.valid, itemset.contains("Yak".hash));
-    itemset.find("Cat".hash).value = itemset.find("Cat".hash).value + 1;
-    print("Cat {}\n", itemset.find("Cat".hash).value);
+    Item &none := itemset.find("Yak".hash());
+    print("Yak valid {} contains {}\n", none.valid, itemset.contains("Yak".hash()));
+    itemset.find("Cat".hash()).value = itemset.find("Cat".hash()).value + 1;
+    print("Cat {}\n", itemset.find("Cat".hash()).value);
 
     // replace, remove
-    itemset.insert("Dog".hash, { "Dog2", 6 });
-    print("Dog now {} {}\n", itemset.find("Dog".hash).name, itemset.find("Dog".hash).value);
-    print("remove Emu {} again {}\n", itemset.remove("Emu".hash), itemset.remove("Emu".hash));
+    itemset.insert("Dog".hash(), { "Dog2", 6 });
+    print("Dog now {} {}\n", itemset.find("Dog".hash()).name, itemset.find("Dog".hash()).value);
+    print("remove Emu {} again {}\n", itemset.remove("Emu".hash()), itemset.remove("Emu".hash()));
     i32 total = 0;
     iterate<i, it&> itemset { total += it.value; };
     print("total {} size {}\n", total, itemset.size);
@@ -59,7 +59,7 @@ void run()
     iterate<i, r&> refs { print("ref {} {}\n", i, r.name); };
 
     string s = "hello";
-    print("{:x} {:x}\n", s.hash, "".hash);
+    print("{:x} {:x}\n", s.hash(), "".hash());
     itemset.free();
     print("freed {} {}\n", itemset.size, itemset.capacity);
 };

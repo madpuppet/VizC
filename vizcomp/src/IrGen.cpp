@@ -138,6 +138,9 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
                 "declare void @vizc_str_release(ptr)\n"
                 "declare i64 @vizc_str_hash(ptr)\n"
                 "declare i64 @vizc_hash_bytes(ptr, i64)\n"
+                "declare void @vizc_str_lower(ptr)\n"
+                "declare i32 @vizc_str_endswith(ptr, ptr, i64)\n"
+                "declare i32 @vizc_str_endswith_str(ptr, ptr)\n"
                 "%vizc.fmtspec = type { i32, i32, i8, i8, i8, i8, i8, i8 } ; width, precision, fill, align, sign, #, 0, type\n"
                 "declare void @vizc_fmt_int(ptr, i64, i32, ptr)\n"
                 "declare void @vizc_fmt_float(ptr, double, ptr)\n"
@@ -666,7 +669,7 @@ void IrGen::emitStmt(const Stmt& s) {
     }
     case StmtKind::Expr: {
         const Expr& e = *static_cast<const ExprStmt&>(s).expr;
-        if (e.type && e.type->isString() && e.kind != ExprKind::MethodCall && e.kind != ExprKind::Call) {
+        if (e.type && e.type->isString() && e.kind != ExprKind::Call) {
             std::string t = tempString(); // e.g. "a" + s; on its own: build it and free it
             emitStringInto(e, t);
             body_ << "  call void @vizc_str_release(ptr " << t << ")\n";
@@ -886,24 +889,6 @@ std::string IrGen::emitExpr(const Expr& e) {
     case ExprKind::Reflect:
     case ExprKind::PtrDeref:
     case ExprKind::Member: {
-        if (e.kind == ExprKind::Member && static_cast<const MemberExpr&>(e).stringSize) {
-            auto& m = static_cast<const MemberExpr&>(e);
-            std::string p, t;
-            if (m.object->kind == ExprKind::StringLit) return std::to_string(static_cast<const StringLitExpr&>(*m.object).value.size());
-            if (addressable(*m.object)) p = emitAddr(*m.object);
-            else {
-                t = tempString();
-                emitStringInto(*m.object, t);
-                p = t;
-            }
-            std::string v = stringBytes(p);
-            if (!t.empty()) body_ << "  call void @vizc_str_release(ptr " << t << ")\n";
-            std::string r = tmp();
-            body_ << "  " << r << " = trunc i64 " << v << " to i32\n";
-            return r;
-        }
-        if (e.kind == ExprKind::Member && static_cast<const MemberExpr&>(e).stringHash)
-            return emitStringHash(static_cast<const MemberExpr&>(e));
         if (e.kind == ExprKind::Member && static_cast<const MemberExpr&>(e).arrayProp >= 0) {
             auto& m = static_cast<const MemberExpr&>(e);
             const Type* at = m.object->type;
@@ -1015,6 +1000,7 @@ std::string IrGen::emitExpr(const Expr& e) {
             return t;
         }
         if (c.hashMethod != MethodCallExpr::HashMethod::None) return emitHashMethod(c);
+        if (c.stringMethod != MethodCallExpr::StringMethod::None) return emitStringMethod(c);
         std::string self = emitAddr(*c.object);
         return emitCall(*c.fn, &self, c.args);
     }
@@ -1279,6 +1265,17 @@ void IrGen::emitStringInto(const Expr& e, const std::string& dst) {
         return;
     }
     case ExprKind::Format: emitFormatInto(static_cast<const FormatExpr&>(e), dst); return;
+    case ExprKind::MethodCall: {
+        auto& c = static_cast<const MethodCallExpr&>(e);
+        if (c.stringMethod == MethodCallExpr::StringMethod::Lower) { // a copy, then lowered in place
+            emitStringInto(*c.object, dst);
+            body_ << "  call void @vizc_str_lower(ptr " << dst << ")\n";
+            return;
+        }
+        std::string src = emitAddr(e); // table.find(hash)
+        body_ << "  call void @vizc_str_copy(ptr " << dst << ", ptr " << src << ")\n";
+        return;
+    }
     default: { // a variable, field or reference: copy it
         std::string src = emitAddr(e);
         body_ << "  call void @vizc_str_copy(ptr " << dst << ", ptr " << src << ")\n";
@@ -1340,7 +1337,7 @@ void IrGen::appendString(const std::string& dst, const Expr& e) {
         auto& s = static_cast<const StringLitExpr&>(e);
         body_ << "  call void @vizc_str_append(ptr " << dst << ", ptr " << s.irName << ", i64 " << s.value.size() + 1
               << ")\n";
-    } else if (e.kind == ExprKind::Binary || e.kind == ExprKind::Format) { // s + ("b" + t): build it aside, append, free
+    } else if (!addressable(e)) { // s + ("b" + t), s + t.lower(): build it aside, append, free
         std::string t = tempString();
         emitStringInto(e, t);
         body_ << "  call void @vizc_str_append_str(ptr " << dst << ", ptr " << t << ")\n";
@@ -1362,7 +1359,7 @@ bool IrGen::addressable(const Expr& e) const {
     case ExprKind::Reflect: return true;
     case ExprKind::Member: {
         auto& m = static_cast<const MemberExpr&>(e);
-        return m.arrayProp < 0 && !m.stringHash && !m.stringSize;
+        return m.arrayProp < 0;
     }
     case ExprKind::MethodCall:
         return static_cast<const MethodCallExpr&>(e).hashMethod == MethodCallExpr::HashMethod::Find;
@@ -1625,26 +1622,61 @@ std::string IrGen::stringBytes(const std::string& p) {
     return n;
 }
 
-// s.hash: 64-bit FNV-1a of the string's bytes. A literal is hashed where it is; a temporary is built,
-// hashed and freed.
-std::string IrGen::emitStringHash(const MemberExpr& m) {
-    const Expr& s = *m.object;
-    std::string h = tmp();
-    if (s.kind == ExprKind::StringLit) {
-        auto& lit = static_cast<const StringLitExpr&>(s);
-        body_ << "  " << h << " = call i64 @vizc_hash_bytes(ptr " << lit.irName << ", i64 " << lit.value.size() << ")\n";
-        return h;
-    }
-    if (addressable(s)) {
-        std::string p = emitAddr(s);
-        body_ << "  " << h << " = call i64 @vizc_str_hash(ptr " << p << ")\n";
-        return h;
-    }
+// A pointer to the string value of e: e itself when it can be addressed, otherwise a temporary built here
+// (added to temps, for the caller to release).
+std::string IrGen::stringPtr(const Expr& e, std::vector<std::string>& temps) {
+    if (addressable(e)) return emitAddr(e);
     std::string t = tempString();
-    emitStringInto(s, t);
-    body_ << "  " << h << " = call i64 @vizc_str_hash(ptr " << t << ")\n";
-    body_ << "  call void @vizc_str_release(ptr " << t << ")\n";
-    return h;
+    emitStringInto(e, t);
+    temps.push_back(t);
+    return t;
+}
+
+// s.size(), s.hash(), s.endswith(x), and s.lower() where a value is wanted (it's built and freed).
+// A literal's size and hash work on its constant directly.
+std::string IrGen::emitStringMethod(const MethodCallExpr& c) {
+    using SM = MethodCallExpr::StringMethod;
+    const Expr& s = *c.object;
+    const StringLitExpr* lit = s.kind == ExprKind::StringLit ? static_cast<const StringLitExpr*>(&s) : nullptr;
+    if (c.stringMethod == SM::Size && lit) return std::to_string(lit->value.size());
+    std::string r = tmp();
+    if (c.stringMethod == SM::Hash && lit) {
+        body_ << "  " << r << " = call i64 @vizc_hash_bytes(ptr " << lit->irName << ", i64 " << lit->value.size() << ")\n";
+        return r;
+    }
+    std::vector<std::string> temps;
+    if (c.stringMethod == SM::Lower) { // on its own: build it and free it
+        std::string t = tempString();
+        emitStringInto(c, t);
+        body_ << "  call void @vizc_str_release(ptr " << t << ")\n";
+        return "";
+    }
+    std::string p = stringPtr(s, temps);
+    switch (c.stringMethod) {
+    case SM::Size: {
+        std::string n = stringBytes(p);
+        body_ << "  " << r << " = trunc i64 " << n << " to i32\n";
+        break;
+    }
+    case SM::Hash: body_ << "  " << r << " = call i64 @vizc_str_hash(ptr " << p << ")\n"; break;
+    case SM::EndsWith: {
+        const Expr& x = *c.args[0];
+        std::string n = tmp();
+        if (x.kind == ExprKind::StringLit) {
+            auto& xl = static_cast<const StringLitExpr&>(x);
+            body_ << "  " << n << " = call i32 @vizc_str_endswith(ptr " << p << ", ptr " << xl.irName << ", i64 "
+                  << xl.value.size() << ")\n";
+        } else {
+            std::string q = stringPtr(x, temps);
+            body_ << "  " << n << " = call i32 @vizc_str_endswith_str(ptr " << p << ", ptr " << q << ")\n";
+        }
+        body_ << "  " << r << " = icmp ne i32 " << n << ", 0\n";
+        break;
+    }
+    default: break;
+    }
+    for (auto& t : temps) body_ << "  call void @vizc_str_release(ptr " << t << ")\n";
+    return r;
 }
 
 } // namespace viz

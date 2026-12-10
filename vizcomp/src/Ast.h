@@ -154,8 +154,6 @@ struct MemberExpr : Expr {
     std::string member;
     unsigned fieldIndex = 0; // set by Sema
     int arrayProp = -1;      // set by Sema for arrays and hashtables: 0 = .size, 1 = .capacity (read-only)
-    bool stringHash = false; // set by Sema: s.hash, the string's 64-bit FNV-1a hash (an i64)
-    bool stringSize = false; // set by Sema: s.size, the number of bytes in the string (an i32)
     bool pointerType = false; // set by Sema: p.type, the reflect_type& of what pointer p points at
     MemberExpr(SourceLoc l, ExprPtr o, std::string m)
         : Expr(ExprKind::Member, l), object(std::move(o)), member(std::move(m)) {}
@@ -207,6 +205,9 @@ struct MethodCallExpr : Expr {
     enum class ArrayMethod { None, SetSize, SetCapacity, Insert, Append, Clear, Free } arrayMethod = ArrayMethod::None;
     // A hashtable's built-in method. find(hash) is a reference to the item, empty if the hash isn't there.
     enum class HashMethod { None, Insert, Find, Contains, Remove, Clear, Free } hashMethod = HashMethod::None;
+    // A string's built-in method: size() (bytes, i32), hash() (64-bit FNV-1a, i64), lower() (a new string,
+    // ASCII letters lowered), endswith(suffix) (bool).
+    enum class StringMethod { None, Size, Hash, Lower, EndsWith } stringMethod = StringMethod::None;
     MethodCallExpr(SourceLoc l, ExprPtr o, std::string m)
         : Expr(ExprKind::MethodCall, l), object(std::move(o)), method(std::move(m)) {}
 };

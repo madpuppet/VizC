@@ -1,2 +1,2 @@
-// expect: '.hash' used on a value of type i32
-i32 main() { i32 x; return cast<i32>(x.hash); };
+// expect: '.hash()' called on a value of type i32
+i32 main() { i32 x; return cast<i32>(x.hash()); };

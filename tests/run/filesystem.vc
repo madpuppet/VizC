@@ -54,8 +54,8 @@ void run()
     i32 dots = 0;
     while (dir_getnext(dir, name, kind) == file_error_code.Success)
     {
-        if (name.hash == "vizc_fs_test.tmp".hash) { found = true; print("listed {} as a {}\n", name, kind); };
-        if (name.hash == ".".hash || name.hash == "..".hash) { dots += 1; };
+        if (name.hash() == "vizc_fs_test.tmp".hash()) { found = true; print("listed {} as a {}\n", name, kind); };
+        if (name.hash() == ".".hash() || name.hash() == "..".hash()) { dots += 1; };
     };
     print("found {} dots {} last name '{}'\n", found, dots, name);
     check(dir_close(dir), "dir_close");

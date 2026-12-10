@@ -845,6 +845,23 @@ i64 vizc_hash_bytes(const char* bytes, u64 len) {
 
 i64 vizc_str_hash(const vizc_str* s) { return vizc_hash_bytes(s->data, s->size ? s->size - 1 : 0); }
 
+/* s.lower(): ASCII A-Z become a-z, in place (on a new copy). */
+void vizc_str_lower(vizc_str* s) {
+    for (u64 i = 0; i + 1 < s->size; ++i)
+        if (s->data[i] >= 'A' && s->data[i] <= 'Z') s->data[i] = (char)(s->data[i] + 32);
+}
+
+/* s.endswith(suffix): 1 if s's last len bytes are suffix's (an empty suffix always matches). */
+i32 vizc_str_endswith(const vizc_str* s, const char* suffix, u64 len) {
+    u64 n = s->size ? s->size - 1 : 0;
+    if (len > n) return 0;
+    return memcmp(s->data + (n - len), suffix, (usize)len) == 0;
+}
+
+i32 vizc_str_endswith_str(const vizc_str* s, const vizc_str* suffix) {
+    return vizc_str_endswith(s, suffix->data, suffix->size ? suffix->size - 1 : 0);
+}
+
 /* An index outside 0..size-1: report it and exit with code 3. */
 void vizc_bounds_fail(i64 index, i64 size) {
     rt_write("vizc: array index ", 18);

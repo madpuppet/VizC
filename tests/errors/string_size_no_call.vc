@@ -1,0 +1,2 @@
+// expect: 'size' is a string method; call it with (): s.size()
+i32 main() { string s; return s.size; };

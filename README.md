@@ -394,9 +394,9 @@ i32 useIt()
   ```c
   hashtable<Item> itemset;
   Item item1 = { "Dog", 5 };
-  itemset.insert(item1.name.hash, item1);       // a copy of item1
-  itemset.insert("Cat".hash, { "Cat", 9 });
-  Item &dog := itemset.find("Dog".hash);        // empty if the hash isn't there
+  itemset.insert(item1.name.hash(), item1);       // a copy of item1
+  itemset.insert("Cat".hash(), { "Cat", 9 });
+  Item &dog := itemset.find("Dog".hash());        // empty if the hash isn't there
   if (dog.valid) { print("{} {}\n", dog.name, dog.value); };
   iterate<i, it&> itemset { it.value += 1; };   // every item; i counts 0..size-1
   ```
@@ -511,10 +511,14 @@ i32 useIt()
   * Every string owns its buffer. `string b = a;` and `b = a;` copy it, and a string's buffer is freed when its
     block ends or its function returns. Temporaries, like the middle of `"a" + s + "b"` or a string built for a
     `string&` argument, are freed straight away.
-  * `s.size` is the number of bytes in the string (an `i32`, not counting the terminator), and `s[i]` reads
-    byte `i` as a `u8`. The index is checked like an array's, and `s[i]` can't be assigned to.
-  * `s.hash` is the string's 64-bit FNV-1a hash, as an `i64`: the same text always gives the same hash, and
-    `"".hash` is the FNV offset basis (`0xcbf29ce484222325`). It works on literals too (`"Dog".hash`).
+  * String methods work on variables, literals and temporaries alike:
+    * `s.size()` is the number of bytes in the string (an `i32`, not counting the terminator).
+    * `s.hash()` is its 64-bit FNV-1a hash, as an `i64`: the same text always gives the same hash, and
+      `"".hash()` is the FNV offset basis (`0xcbf29ce484222325`).
+    * `s.lower()` is a new string with the ASCII letters `A`-`Z` made lower case.
+    * `s.endswith(x)` is `true` if s ends with the string `x` (an empty `x` always matches). Case matters, so
+      `name.lower().endswith(".vc")` ignores it.
+  * `s[i]` reads byte `i` as a `u8`. The index is checked like an array's, and `s[i]` can't be assigned to.
   * Strings can be local variables, struct fields, array elements, hashtable items, references
     (`string &r := s;`) and reference parameters (`string &name`), and a `string&` parameter also accepts a
     temporary. They can't be globals, by-value parameters, return values or lambda captures yet. Use

@@ -1,0 +1,26 @@
+// String methods: size(), hash(), lower() and endswith(x), on variables, literals and temporaries.
+void run()
+{
+    string name = "Print_VC_Files.VC";
+    string low = name.lower();
+    print("{} {}\n", low, name);
+    print("{} {} {}\n", name.endswith(".VC"), name.endswith(".vc"), name.lower().endswith(".vc"));
+    string ext = ".vc";
+    print("{} {} {}\n", low.endswith(ext), low.endswith(""), "vc".endswith(".vc"));
+    print("{} {}\n", (name + "x").endswith("Cx"), name.endswith(ext + ""));
+    string both = "A" + name.lower() + "B";
+    both = both.lower();
+    print("{} {} {}\n", both, both.size(), "".lower().size());
+    print("{}\n", name.lower().hash() == "print_vc_files.vc".hash());
+    name.lower();
+    array<string> words = { "Alpha", "BETA" };
+    iterate<i, w&> words { w = w.lower(); };
+    print("{} {}\n", words[0], words[1]);
+};
+
+i32 main()
+{
+    run();
+    print("heap {}\n", heapAllocations());
+    return 0;
+};

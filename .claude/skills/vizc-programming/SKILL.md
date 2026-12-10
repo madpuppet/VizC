@@ -41,7 +41,7 @@ and `tests/run/*.vc` are working examples. Check them when this skill doesn't co
 | `i8 u8 i16 u16 i32 u32 i64 u64` | Wrap in their own width; `/ %` are signed or unsigned to match |
 | `f32 f64` | IEEE floats; float to integer truncates |
 | `bool` | `true`/`false`, 1 byte; `cast<i32>(b)`, `cast<bool>(n)` |
-| `string` | Owns a heap buffer; `+` joins, `+=` appends, copies duplicate, freed at scope exit; `s.size` (bytes, i32), `s[i]` reads a byte (u8) |
+| `string` | Owns a heap buffer; `+` joins, `+=` appends, copies duplicate, freed at scope exit; methods `s.size()` (bytes, i32), `s.hash()`, `s.lower()`, `s.endswith(x)`; `s[i]` reads a byte (u8) |
 | `array<T,N>` | Static array: N packed elements; `{ ... }` must have exactly N values |
 | `array<T>` | Dynamic array: `.size`, `.capacity`, and methods (see below) |
 | `hashtable<T>`, `hashtable<T&>` | Items (or references) keyed by an `i64` hash; see below |
@@ -87,7 +87,8 @@ i32 main()
 
     string name = "James";
     string msg = "hello " + name + "\n";
-    i64 h = name.hash;                        // 64-bit FNV-1a; "Dog".hash works too
+    i64 h = name.hash();                      // 64-bit FNV-1a; "Dog".hash() works too
+    bool vc = name.lower().endswith(".vc");   // string methods work on temporaries too
     print("{} has {} items, ratio {:.2f}, hex {:#06x}\n", name, r.get(), ratio, v);
     string s = string.format("{:>8}|{:<5}|", name, Colour.blue);   // enums print by name
 
@@ -139,12 +140,12 @@ i32 main()
 struct Item { string name; i32 value; };
 hashtable<Item> items;                        // hashtable<Item&> holds references instead
 Item dog = { "Dog", 5 };
-items.insert(dog.name.hash, dog);             // copies dog; the same hash again replaces the item
-items.insert("Cat".hash, { "Cat", 9 });
-Item &found := items.find("Dog".hash);        // empty reference if the hash isn't there
+items.insert(dog.name.hash(), dog);             // copies dog; the same hash again replaces the item
+items.insert("Cat".hash(), { "Cat", 9 });
+Item &found := items.find("Dog".hash());        // empty reference if the hash isn't there
 if (found.valid) { found.value += 1; };
-bool has = items.contains("Yak".hash);
-bool gone = items.remove("Cat".hash);         // true if it was there
+bool has = items.contains("Yak".hash());
+bool gone = items.remove("Cat".hash());         // true if it was there
 iterate<i, it&> items { print("{} {}\n", it.name, it.value); };   // in no particular order
 ```
 
@@ -212,8 +213,8 @@ file_erase("out.txt");
 
 - Paths are UTF-8 strings, and literals work. Handles are `i64`, and 0 means the open failed.
 - A result can be ignored, as in `file_close(h);`.
-- There's no string comparison and there are no character literals. Compare whole names with
-  `name.hash == "x.txt".hash`, and check bytes with `s[i]` and their codes (`name[n - 3] == 46` for `.`).
+- There's no `==` on strings and there are no character literals. Use `name.lower().endswith(".txt")`,
+  `name.hash() == "x.txt".hash()` for a whole name, or `s[i]` with a code (`46` is `.`).
   `examples/print_vc_files.vc` is a complete program that lists a folder and reads files.
 
 ## Output and formatting

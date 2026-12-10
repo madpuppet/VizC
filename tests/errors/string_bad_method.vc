@@ -1,0 +1,2 @@
+// expect: strings have no method 'upper'
+i32 main() { string s; s.upper(); return 0; };

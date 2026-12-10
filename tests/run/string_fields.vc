@@ -78,8 +78,8 @@ void run()
     iterate<i, x> nums { total += x; };
     print("total {}\n", total);
     hashtable<Person> ps;
-    ps.insert(a.name.first.hash, a);
-    ps.insert(b.name.first.hash, b);
+    ps.insert(a.name.first.hash(), a);
+    ps.insert(b.name.first.hash(), b);
     hashtable<Person> ps2 = ps;
     ps.free();
     iterate ps2 v;

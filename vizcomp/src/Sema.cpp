@@ -1273,7 +1273,7 @@ bool Sema::isLValue(const Expr& e) const {
     case ExprKind::Member: {
         auto& m = static_cast<const MemberExpr&>(e);
         if (m.pointerType) return true; // p.type refers to reflection data
-        return m.arrayProp < 0 && !m.stringHash && !m.stringSize && isLValue(*m.object); // .size, .capacity, .hash: read-only
+        return m.arrayProp < 0 && isLValue(*m.object); // .size and .capacity are read-only
     }
     case ExprKind::PtrDeref: return true; // a pointer bound to a reference
     case ExprKind::MethodCall: // table.find(hash) is a reference to an item (or an empty one)
@@ -1582,14 +1582,11 @@ void Sema::checkExpr(ExprPtr& e) {
             m.type = reflectType_;
             break;
         }
-        if (m.object->type->isString() && m.member == "hash") { // s.hash: 64-bit FNV-1a of its bytes
-            m.stringHash = true;
-            m.type = Type::i64();
-            break;
-        }
-        if (m.object->type->isString() && m.member == "size") { // s.size: its bytes, without the terminator
-            m.stringSize = true;
-            m.type = Type::i32();
+        if (m.object->type->isString()) {
+            diag_.error(m.loc, (m.member == "size" || m.member == "hash" || m.member == "lower" || m.member == "endswith")
+                                   ? "'" + m.member + "' is a string method; call it with (): s." + m.member +
+                                         (m.member == "endswith" ? "(\".txt\")" : "()")
+                                   : "strings have no '." + m.member + "'; they have size(), hash(), lower() and endswith(x)");
             break;
         }
         if (m.object->type->isHashTable()) { // .size and .capacity, like a dynamic array's
@@ -1939,6 +1936,36 @@ void Sema::checkExpr(ExprPtr& e) {
             c.type = c.hashMethod == HM::Find                                 ? ht->elem
                      : c.hashMethod == HM::Contains || c.hashMethod == HM::Remove ? Type::boolean()
                                                                               : Type::voidTy();
+            break;
+        }
+        if (c.object->type->isString()) {
+            // s.size(), s.hash(), s.lower(), s.endswith(x): on any string, a literal or temporary too
+            using SM = MethodCallExpr::StringMethod;
+            static const struct { const char* name; SM m; int args; } methods[] = {
+                {"size", SM::Size, 0}, {"hash", SM::Hash, 0}, {"lower", SM::Lower, 0}, {"endswith", SM::EndsWith, 1}};
+            int nargs = -1;
+            for (auto& m : methods)
+                if (c.method == m.name) {
+                    c.stringMethod = m.m;
+                    nargs = m.args;
+                }
+            for (auto& a : c.args) checkExpr(a);
+            if (c.stringMethod == SM::None) {
+                diag_.error(c.loc, c.method.empty() ? "a string can't be called like a function"
+                                                    : "strings have no method '" + c.method +
+                                                          "'; they have size(), hash(), lower() and endswith(x)");
+                break;
+            }
+            if (static_cast<int>(c.args.size()) != nargs) {
+                diag_.error(c.loc, "'." + c.method + "()' expects " + std::to_string(nargs) + " argument(s), got " +
+                                       std::to_string(c.args.size()));
+                break;
+            }
+            if (nargs == 1 && c.args[0]->type) coerce(c.args[0], Type::string(), "the argument of '.endswith()'");
+            c.type = c.stringMethod == SM::Size ? Type::i32()
+                     : c.stringMethod == SM::Hash ? Type::i64()
+                     : c.stringMethod == SM::Lower ? Type::string()
+                                                   : Type::boolean();
             break;
         }
         if (c.object->type->isFunction()) {
