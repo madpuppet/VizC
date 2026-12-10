@@ -121,8 +121,8 @@ i32 main()
   - Neither wraps past the type's min or max.
 - `iterate<index, item> arr { };` gives copies, and `iterate<index, item&> arr { };` gives references.
   It works on static arrays, dynamic arrays and hashtables.
-  `iterate arr fn;` calls `fn(item, index)`, so note that the order is reversed. The function type must
-  take `(T &item, i32 index)` or `(T item, i32 index)`.
+  `iterate arr fn;` calls `fn(index, item)`, in the same order as the block form. The function type must
+  take `(i32 index, T &item)` or `(i32 index, T item)`.
 - `x += v; -= *= /=` work on variables, fields, elements and references.
 
 ## Arrays

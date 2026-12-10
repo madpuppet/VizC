@@ -1155,8 +1155,9 @@ void Sema::checkStmt(Stmt& s) {
                 diag_.error(it.array->loc, "array is too big to iterate: its index is an i32");
         }
         if (it.callback) {
-            // iterate arr fn;  becomes  iterate<.index, .item&> arr { fn(.item, .index); };
-            // fn must take (T item or T &item, i32 index), where T is the element type.
+            // iterate arr fn;  becomes  iterate<.index, .item&> arr { fn(.index, .item); };
+            // fn must take (i32 index, T item or T &item), where T is the element type: the same order as
+            // the block form, iterate<index, item>.
             it.indexName = ".index";
             it.itemName = ".item";
             it.itemIsRef = true;
@@ -1165,27 +1166,27 @@ void Sema::checkStmt(Stmt& s) {
             bool ok = false;
             if (ft && !ft->isFunction())
                 diag_.error(it.callback->loc, "iterate calls a function value, and this is " + ft->name +
-                                                  "; declare one with 'function void Visit(T &item, i32 index);'");
+                                                  "; declare one with 'function void Visit(i32 index, T &item);'");
             else if (ft && !isLValue(*it.callback))
                 diag_.error(it.callback->loc, "iterate needs a function value stored in a variable or field");
             else if (ft && at && (at->isArray() || at->isGrowable() || at->isHashTable())) {
                 const FuncDecl& sig = ft->funcDecl->sig;
-                ok = sig.params.size() == 2 && sig.params[0].type.type == elem && sig.params[1].type.type == Type::i32() &&
-                     !sig.params[1].type.isRef;
+                ok = sig.params.size() == 2 && sig.params[0].type.type == Type::i32() && !sig.params[0].type.isRef &&
+                     sig.params[1].type.type == elem;
                 if (!ok) {
                     std::string got;
                     for (size_t i = 0; i < sig.params.size(); ++i)
                         got += (i ? ", " : "") + (sig.params[i].type.type ? sig.params[i].type.type->name : sig.params[i].type.name) +
                                (sig.params[i].type.isRef ? " &" : "");
-                    diag_.error(it.callback->loc, "iterate calls '" + ft->name + "' with (" + elem->name + " &item, i32 index) "
-                                "or (" + elem->name + " item, i32 index), but it takes (" + got + ")");
+                    diag_.error(it.callback->loc, "iterate calls '" + ft->name + "' with (i32 index, " + elem->name + " &item) "
+                                "or (i32 index, " + elem->name + " item), the same order as iterate<index, item>, but it takes (" + got + ")");
                 }
             }
             if (ok) {
                 auto call = std::make_unique<MethodCallExpr>(it.callback->loc, std::move(it.callback), "");
                 SourceLoc l = call->loc;
-                call->args.push_back(std::make_unique<VarRefExpr>(l, it.itemName));
                 call->args.push_back(std::make_unique<VarRefExpr>(l, it.indexName));
+                call->args.push_back(std::make_unique<VarRefExpr>(l, it.itemName));
                 it.body->stmts.push_back(std::make_unique<ExprStmt>(l, std::move(call)));
             }
         }

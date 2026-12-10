@@ -15,7 +15,7 @@ struct Item
     };
 };
 
-function void ItemVisitor(Item &, i32);
+function void ItemVisitor(i32, Item &);
 
 // Structs, strings and dynamic arrays are passed by reference.
 f64 totalArea(array<Item> &items)
@@ -38,7 +38,7 @@ i32 main()
     };
 
     i32 shown = 0;
-    ItemVisitor show = [shown] (Item &it, i32 index)
+    ItemVisitor show = [shown] (i32 index, Item &it)
     {
         shown += 1;   // a capture is the lambda's own copy
         print("{:>2}: {:<8} size {:4.1f} area {:7.2f}\n", index, it.shape, it.size, it.area());

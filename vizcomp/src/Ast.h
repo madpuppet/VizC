@@ -303,14 +303,14 @@ struct IfStmt : Stmt {
 // iterate<index, item> arr { ... };    item is a copy of each element
 // iterate<index, item&> arr { ... };   item refers to each element
 // The names are the user's own: the first is always the index (i32, 0..size-1), the second the item.
-// iterate arr fn;                      calls fn(item, index) for each element
+// iterate arr fn;                      calls fn(index, item) for each element
 struct IterateStmt : Stmt {
     std::string indexName, itemName;
     SourceLoc indexLoc, itemLoc;
     bool itemIsRef = false;
     ExprPtr array; // a static or dynamic array that can be addressed (a variable, field, element or reference)
     std::unique_ptr<BlockStmt> body;
-    // "iterate arr fn;" calls the function value fn(item, index) for each element. Sema checks fn's
+    // "iterate arr fn;" calls the function value fn(index, item) for each element. Sema checks fn's
     // signature, then turns it into the block form, with a body that makes that call.
     ExprPtr callback;
     VarSymbol indexSym, itemSym; // set by Sema

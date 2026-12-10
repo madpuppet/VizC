@@ -13,7 +13,7 @@ struct Point { i32 x; i32 y = 7; };
 Point gOrigin = { 1 };
 array<Point, 2> gPts = { { 1, 2 }, { 3 } };
 
-function void Visit(Person &, i32);
+function void Visit(i32, Person &);
 
 void rename(Person &p, string &first) { p.name.first = first; };
 
@@ -42,7 +42,7 @@ void run()
     people.append(people[1]);     // reads the array before it grows
     iterate<i, p> people { p.name.first += "!"; print("{}: {}\n", i, p.name.first); };
     iterate<i, p&> people { p.age += 100; };
-    Visit v = [] (Person &p, i32 i) { print("visit {} {} {}\n", i, p.name.first, p.age); };
+    Visit v = [] (i32 i, Person &p) { print("visit {} {} {}\n", i, p.name.first, p.age); };
     iterate people v;
     array<Person> more = people;
     people.setsize(2);

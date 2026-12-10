@@ -1,10 +1,10 @@
-// iterate myArray fn; calls fn(item, index) for each element. Must print exactly iterate_fn.expected.
+// iterate myArray fn; calls fn(index, item) for each element. Must print exactly iterate_fn.expected.
 
-function void Visitor(i32 &, i32);
+function void Visitor(i32, i32 &);
 function void Reader(i32, i32);
-function i32 Counter(f64 &, i32);
+function i32 Counter(i32, f64 &);
 struct Point { i32 x; i32 y; };
-function void PointVisit(Point &p, i32 index);
+function void PointVisit(i32 index, Point &p);
 
 // a function value passed by reference
 void visitAll(array<i32> &values, Visitor &visit)
@@ -16,7 +16,7 @@ void demo()
 {
     i32 a = 100;
     array<i32> myArray = { 4, 5, 6 };
-    Visitor visitLambda = [a] (i32 &item, i32 index)
+    Visitor visitLambda = [a] (i32 index, i32 &item)
     {
         print("Visit:{}:{}\n", item, index);
         item = item + a;   // item is a reference, so this changes the array
@@ -25,7 +25,7 @@ void demo()
     print("{}\n", myArray[0] + myArray[1] + myArray[2]);   // 315
 
     // by value: the item is a copy
-    Reader reader = [] (i32 item, i32 index) { print("{} ", item * index); };
+    Reader reader = [] (i32 index, i32 item) { print("{} ", item * index); };
     array<i32,3> fixed = { 1, 2, 3 };
     iterate fixed reader;
     print("\n");                                                   // 0 2 6
@@ -33,7 +33,7 @@ void demo()
     // a return value is ignored; a heap-held lambda with several captures
     f64 sum = 0.0;
     i32 big1 = 1; i32 big2 = 2; i32 big3 = 3; i32 big4 = 4;
-    Counter halve = [big1, big2, big3, big4] (f64 &x, i32 i) { x = x / 2.0; return i + big1 + big2 + big3 + big4; };
+    Counter halve = [big1, big2, big3, big4] (i32 i, f64 &x) { x = x / 2.0; return i + big1 + big2 + big3 + big4; };
     array<f64> floats = { 3.0, 5.0 };
     iterate floats halve;
     print("{}\n", floats[0] + floats[1]);                  // 4.0
@@ -41,7 +41,7 @@ void demo()
     // structs, and a reference to an array
     array<Point> pts = { };
     pts.setsize(2);
-    PointVisit fill = [] (Point &p, i32 index) { p.x = index + 1; p.y = 10 * (index + 1); };
+    PointVisit fill = [] (i32 index, Point &p) { p.x = index + 1; p.y = 10 * (index + 1); };
     array<Point> &ref := pts;
     iterate ref fill;
     print("{}\n", pts[1].x + pts[1].y);                    // 22
@@ -51,9 +51,18 @@ void demo()
     iterate empty visitLambda;
 
     i32 f = 3;
-    Visitor scale = [f] (i32 &item, i32 index) { item = item * f; };
+    Visitor scale = [f] (i32 index, i32 &item) { item = item * f; };
     visitAll(myArray, scale);
     print("{}\n", myArray[0]);                             // 312
+
+    // a hashtable's items, in the same (index, item) order
+    hashtable<i32> table;
+    table.insert(cast<i64>(5), 50);
+    i32 tableSum = 0;
+    Visitor add = [] (i32 index, i32 &item) { item += 1; };
+    iterate table add;
+    iterate<i, v> table { tableSum += v; };
+    print("{}\n", tableSum);                                    // 51
 };
 
 i32 main()
