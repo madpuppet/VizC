@@ -1,0 +1,86 @@
+// The job system (lib/jobs.vc): a sum over 64 chunks, nested jobs, and a clean stop.
+import "../../lib/jobs.vc";
+
+struct Shared
+{
+    array<i64, 64> sums;
+    atomic<i32> leaves;
+};
+
+// A job that splits [first, last] in two jobs until a range is 16 numbers, then adds it up.
+void split(pointer js, pointer shared, job_group &g, i32 first, i32 last)
+{
+    job_system &jobs := js;
+    Shared &s := shared;
+    if (last - first < 16)
+    {
+        i64 sum = 0;
+        countup<i> first..last { sum += cast<i64>(i); };
+        s.sums[first / 16] += sum;   // each leaf has its own slot
+        s.leaves.add(1);
+        return;
+    };
+    i32 mid = (first + last) / 2;
+    pointer pg := g;
+    jobs.run(g, [js, shared, pg, first, mid] () { job_group &gg := pg; split(js, shared, gg, first, mid); });
+    jobs.run(g, [js, shared, pg, mid, last] () { job_group &gg := pg; split(js, shared, gg, mid + 1, last); });
+};
+
+void run()
+{
+    job_system jobs;
+    jobs.start(4);
+
+    // 64 chunks of 1000 numbers each.
+    array<i64, 64> chunk;
+    pointer pc := chunk;
+    job_group g;
+    countup<c> 0..63
+    {
+        jobs.run(g, [pc, c] () {
+            array<i64, 64> &out := pc;
+            i64 sum = 0;
+            countup<i> c * 1000..c * 1000 + 999 { sum += cast<i64>(i); };
+            out[c] = sum;
+        });
+    };
+    g.wait();
+    i64 total = 0;
+    iterate<i, s> chunk { total += s; };
+    print("64 chunks: {} (expected {})\n", total, cast<i64>(63999) * 64000 / 2);
+
+    // Jobs that start jobs, waited for through one group.
+    Shared shared;
+    pointer js := jobs;
+    pointer ps := shared;
+    job_group tree;
+    split(js, ps, tree, 0, 1023);
+    tree.wait();
+    i64 sum = 0;
+    iterate<i, s> shared.sums { sum += s; };
+    print("nested: {} leaves, sum {} (expected {})\n", shared.leaves.load(), sum, 1023 * 1024 / 2);
+
+    // A job waiting for jobs it started (the worker helps instead of blocking).
+    atomic<i32> inner;
+    pointer pi := inner;
+    job_group outer;
+    jobs.run(outer, [js, pi] () {
+        job_system &j := js;
+        job_group sub;
+        countup<k> 1..10 { j.run(sub, [pi] () { atomic<i32> &n := pi; n.add(1); }); };
+        sub.wait();
+    });
+    outer.wait();
+    print("inner jobs done: {}\n", inner.load());
+
+    jobs.stop();
+    print("stopped\n");
+};
+
+i32 main()
+{
+    i32 base = heapAllocations();
+    run();
+    print("leaked blocks: {}\n", heapAllocations() - base);
+    return 0;
+};

@@ -770,9 +770,55 @@ i32 useIt()
     Assigning a new lambda releases the old captures first. Function values are released, and their heap
     blocks freed, when their block ends or the function returns.
   * A function value declared without a lambda is empty; calling it prints an error and exits with code 3.
-  * Function values can be local variables, references (`Callback &r := myCall;`) and reference parameters
-    (`i32 callTwice(Callback &cb, i32 v)`). They can't be globals, fields, by-value parameters, return values
-    or captures yet.
+  * Function values can be local variables, struct fields, array elements, references (`Callback &r := myCall;`)
+    and reference parameters (`i32 callTwice(Callback &cb, i32 v)`), and a lambda can be passed straight to one
+    (`callTwice([k] (i32 x) { return x + k; }, 1)`) or put in a `{ ... }` list. A field is called like a method:
+    `struct Job { string name; Op op; };` then `job.op(5)`. They can't be globals, by-value parameters,
+    return values or captures yet.
+* **Threads:** `thread t; t.start(w.run, "name");` runs method `run` of `w` on a new thread (the name is
+  optional). The method takes nothing and returns `void` or `i32`. `t.start(lambda)` runs a `thread_function`
+  (`function void thread_function();`, made by the compiler) and `t.start(f)` any function value that takes nothing
+  and returns `void` or `i32`. The thread keeps its own copy of a lambda's captures, but `w` must stay alive.
+  * `t.join()` waits and returns the `i32` result (0 for `void`); `t.join(ms)` gives up after `ms` and returns
+    whether it finished; `t.running()`. A thread variable that goes out of scope (or is deleted, or started again)
+    joins its thread first, so a forgotten join is safe. When `main` returns, threads still running (in objects
+    never deleted) are waited for before the process exits.
+  * `thread_context &ctx := thread_context.current();` works anywhere. It has `index` (0 for the main thread,
+    then 1, 2, ... in start order), `os_id`, `name` (`"main"`, the name given to start, or `"thread N"`) and
+    `pointer user`, for each thread's own data: `ctx.user := myData;` then `MyData &d := ctx.user;`.
+  * `mutex m;`: `m.lock()`, `m.unlock()`, `m.try_lock()` (bool), and `lock (m) { ... };`, which unlocks however
+    the block ends, `return` included. It's a Windows SRW lock: 8 bytes, starts unlocked, needs no freeing, and
+    can't be locked twice by one thread.
+  * `semaphore s = { count, max };` (`max` 0, the default, means no limit): `s.signal()`, `s.signal(n)` (stops at
+    `max`), `s.wait()`, and `s.wait(ms)`, which returns false if nothing came in `ms` (`s.wait(0)` polls).
+  * `atomic<T>` for integers, `bool` and `rawptr`: `load()`, `store(v)`, `exchange(v)` (the old value),
+    `compare_exchange(expected, desired)` (true if it held `expected` and now holds `desired`), and for integers
+    `add`, `sub`, `and`, `or`, `xor`, which return the old value. `atomic_flag`: `test_and_set()` (the old
+    value), `clear()`, `test()`. Every operation is sequentially consistent; they compile to LLVM atomics.
+  * `cpu_count()` (logical processors), `cpu_pause()` (a spin-wait hint), `thread_yield()` and `sleep_ms(ms)`.
+  * thread, mutex, semaphore, `atomic<T>` and `atomic_flag` are shared by address, so **they can't be copied**,
+    and neither can a struct or static array holding one. They live in place (locals, fields, static arrays, `new`
+    objects, and globals except threads) and are passed by reference. Copies, by-value parameters and returns,
+    captures, iterating by copy, and dynamic arrays or hashtables of them are compile errors. A lambda reaches shared
+    data through a captured `pointer`: `pointer p := results;` then `array<i64,64> &r := p;` inside it.
+  * Nothing checks for data races: two threads changing one string, array or struct without a lock corrupt it, as
+    in C. The runtime itself is thread-safe (the heap counter, `new`/`delete` tracking, and each `print` is
+    written in one piece).
+* **Jobs:** `lib/jobs.vc` is a job system written in VIZC. `import` it, then:
+
+  ```c
+  job_system jobs;
+  jobs.start(0);                                  // one worker per processor (or a count, at most 64)
+  job_group g;
+  pointer p := results;
+  countup<i> 0..63 { jobs.run(g, [p, i] () { array<i64,64> &r := p; r[i] = work(i); }); };
+  g.wait();                                       // runs queued jobs itself until all of g's are done
+  jobs.stop();                                    // runs what's queued, then ends the workers: always call it
+  ```
+
+  Jobs can run more jobs and wait for them (capture a `pointer` to the `job_system`); a waiting job helps run
+  the queue instead of blocking its worker. `tests/run/jobs.vc` sums 64 chunks, splits a range recursively and
+  nests groups.
 * **Linking:** globals and functions keep their names. A method `S.m(args)` is the C-callable function
   `S_m(S* this, args)`, and struct layout matches the
   equivalent C struct.
@@ -807,4 +853,5 @@ to compile with the message on its first `// expect:` line.
 | `src/main.cpp` | Command line, and running clang to build the exe |
 | `runtime/vizrt.c` | The VIZC runtime: output, exit, and the helpers LLVM code needs |
 | `runtime/vizrt_fs_win32.c` | The filesystem functions for Windows, included by `vizrt.c` |
+| `lib/jobs.vc` | A job system (worker threads running queued lambdas), to `import` |
 | `examples/` | Example programs, such as `print_vc_files.vc` (prints every .vc file in the current folder) |

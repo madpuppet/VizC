@@ -1301,7 +1301,9 @@ std::string IrGen::emitCallTo(const TypeRef& ret, const std::string& callee, std
         body_ << "  " << t << " = " << call << "\n";
     }
     if (isStruct && !isSret(ret)) body_ << "  store " << rt << " " << t << ", ptr " << slot << alignSuffix(ret.type) << "\n";
-    for (auto& tmpStr : temps) body_ << "  call void @vizc_str_release(ptr " << tmpStr << ")\n";
+    for (auto& tmpStr : temps)
+        body_ << "  call void " << (fnTemps_.count(tmpStr) ? "@vizc_fn_release" : "@vizc_str_release") << "(ptr " << tmpStr
+              << ")\n";
     return isStruct ? slot : t;
 }
 
@@ -1339,6 +1341,13 @@ std::string IrGen::callArg(const Param& p, const Expr& arg, std::vector<std::str
     }
     if (!p.type.isRef) return emitExpr(arg);
     if (arg.addressable()) return addrNoRefCheck(arg); // passing a reference on (even an empty one) isn't a use
+    if (arg.kind == ExprKind::Lambda) { // a lambda argument: a function value made for the call
+        std::string f = tempSlot(arg.type);
+        emitValueInto(arg, f);
+        fnTemps_.insert(f);
+        temps.push_back(f);
+        return f;
+    }
     std::string t = tempString();
     emitStringInto(arg, t);
     temps.push_back(t);

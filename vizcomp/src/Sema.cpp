@@ -845,8 +845,6 @@ void Sema::collect(Module& m) {
             if (f.type.isRef && f.init)
                 diag_.error(f.init->loc, "reference field '" + f.name + "' starts empty and can't have a default; "
                                          "bind it with :=");
-            if (f.type.type && !f.type.isRef && f.type.type->isFunction())
-                diag_.error(f.loc, "struct fields can't hold function values yet; use a local variable");
             if (f.type.type && !f.type.isRef && f.type.type->isDynArray())
                 diag_.error(f.loc, "struct fields can't hold dynamic arrays yet; use a static array, array<T,N>");
             if (f.type.type && !f.type.isRef && f.type.type->isHashTable())
@@ -2053,6 +2051,12 @@ void Sema::checkArgs(std::vector<ExprPtr>& args, FuncDecl& fn, SourceLoc loc) {
             checkInitList(args[i], fn.params[i].type.type, what);
             continue;
         }
+        // f([x] () { ... }) to a function-type parameter: a temporary function value, released after the call
+        if (args[i]->kind == ExprKind::Lambda && i < fn.params.size() && fn.params[i].type.type &&
+            fn.params[i].type.type->isFunction()) {
+            storeLambda(args[i], fn.params[i].type.type, what);
+            continue;
+        }
         checkExpr(args[i]);
         if (i >= fn.params.size() || !fn.params[i].type.type) continue;
         // A string temporary ("a" + s) can be passed to a string& parameter; it's freed after the call.
@@ -2778,6 +2782,17 @@ void Sema::checkExprKind(ExprPtr& e) {
             break;
         }
         c.fn = sd->findMethod(c.method);
+        if (int fi = sd->findField(c.method); !c.fn && fi >= 0 && sd->fields[fi].type.type &&
+                                               sd->fields[fi].type.type->isFunction()) {
+            // job.work(): call the function value in field work
+            SourceLoc loc = c.loc;
+            auto mem = std::make_unique<MemberExpr>(loc, std::move(c.object), c.method);
+            auto call = std::make_unique<MethodCallExpr>(loc, std::move(mem), "");
+            call->args = std::move(c.args);
+            e = std::move(call);
+            checkExpr(e);
+            break;
+        }
         if (!c.fn) {
             if (sd->findField(c.method) >= 0)
                 diag_.error(c.loc, "'" + c.method + "' is a field of '" + sd->name + "', not a method");
@@ -2896,6 +2911,10 @@ bool Sema::checkInitList(ExprPtr& e, const Type* to, const std::string& target) 
             }
             if (l.items[i]->kind == ExprKind::InitList) {
                 ok = checkInitList(l.items[i], f.type.type, what) && ok;
+                continue;
+            }
+            if (l.items[i]->kind == ExprKind::Lambda) { // { "add", [k] (i32 x) { ... } }: a function-value field
+                ok = storeLambda(l.items[i], f.type.type, what) && ok;
                 continue;
             }
             checkExpr(l.items[i]);

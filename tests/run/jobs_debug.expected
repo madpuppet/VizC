@@ -1,0 +1,5 @@
+64 chunks: 2047968000 (expected 2047968000)
+nested: 64 leaves, sum 523776 (expected 523776)
+inner jobs done: 10
+stopped
+leaked blocks: 0

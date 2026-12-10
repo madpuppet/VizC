@@ -1,0 +1,21 @@
+// Function values in struct fields and dynamic arrays, made from { ... } lists, and called as obj.field(args).
+function i32 Op(i32);
+struct Job { string name; Op op; };
+i32 main()
+{
+    i32 base = heapAllocations();
+    {
+        i32 k = 10;
+        array<Job> jobs;
+        jobs.append({ "add", [k] (i32 x) { return x + k; } });
+        jobs.append({ "dbl", [] (i32 x) { return x * 2; } });
+        Job copy = jobs[0];
+        iterate<i, j&> jobs { print("{} {}\n", j.name, j.op(5)); };
+        print("copy {}\n", copy.op(1));
+        Op f = jobs[1].op;
+        print("f {}\n", f(21));
+        jobs.remove(0);
+        print("left {}\n", jobs[0].name);
+    };
+    return heapAllocations() - base;
+};

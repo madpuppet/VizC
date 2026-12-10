@@ -1,5 +1,6 @@
 #pragma once
 #include "Ast.h"
+#include <set>
 #include <sstream>
 #include <string>
 #include <unordered_map>
@@ -92,6 +93,7 @@ private:
     void emitDelete(const DeleteStmt& d);
     std::string emitSyncMethod(const MethodCallExpr& c); // atomics, mutex, semaphore and thread methods
     bool usesSync_ = false;
+    std::set<std::string> fnTemps_; // call temporaries that are function values (a lambda argument), not strings
     std::string emitRefCall(const Expr& e);        // T& f(): the address it returns, unchecked
     std::vector<FormatSpec> fmtSpecs_;     // each {...} spec, emitted as a constant // debug: the message of each reference check
     std::string addrNoRefCheck(const Expr& e);

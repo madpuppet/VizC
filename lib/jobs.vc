@@ -1,0 +1,130 @@
+// jobs.vc: a job system. Import it with   import "jobs.vc";   (the path from your file, or -I<VizC>\lib).
+//
+//   job_system jobs;
+//   jobs.start(0);                     // one worker thread per processor (or give a count, at most 64)
+//   job_group g;
+//   countup<i> 0..63 { jobs.run(g, [i] () { work(i); }); };
+//   g.wait();                          // runs queued jobs itself until every job in g has finished
+//   jobs.stop();                       // finishes the queued jobs, then ends the workers (always call it)
+//
+// A job is a thread_function: a lambda taking nothing and returning void. Captures are copies, so a job
+// reaches shared data through a captured pointer:  pointer p := results;  then  array<i64,64> &r := p;
+// inside the job. Jobs can run more jobs (capture a pointer to the job_system and the group), and wait for them.
+
+struct job_group
+{
+    atomic<i32> pending; // jobs run with this group and not yet finished
+    job_system &owner;   // the system its jobs run on, set by run()
+
+    // Waits until every job run with this group has finished, running queued jobs (of any group) meanwhile,
+    // so a job can wait for jobs it started without blocking a worker.
+    void wait()
+    {
+        while (pending.load() > 0)
+        {
+            if (!owner.help()) { thread_yield(); };
+        };
+    };
+};
+
+struct job_item
+{
+    thread_function work;
+    job_group &group;
+};
+
+struct job_system
+{
+    mutex m;
+    semaphore ready;            // one count per queued job, and one per worker when stopping
+    array<job_item> &queue;     // made by start, freed by stop
+    i32 head;                   // queue[head] is the next job to run
+    atomic<bool> stopping;
+    array<thread, 64> workers;
+    i32 count;
+
+    // Starts n worker threads (0: one per processor).
+    void start(i32 n)
+    {
+        if (count > 0) { return; };
+        if (n <= 0) { n = cpu_count(); };
+        if (n > 64) { n = 64; };
+        queue := new array<job_item>;
+        stopping.store(false);
+        count = n;
+        countup<i> 0..n - 1 { workers[i].start(this.work, string.format("job worker {}", i)); };
+    };
+
+    // Queues a job in group g.
+    void run(job_group &g, thread_function &work)
+    {
+        g.owner := this;
+        g.pending.add(1);
+        lock (m) { queue.append({ work, g }); };
+        ready.signal();
+    };
+
+    // Finishes every queued job, then ends the workers and frees the queue.
+    void stop()
+    {
+        if (count == 0) { return; };
+        stopping.store(true);
+        ready.signal(count);
+        countup<i> 0..count - 1 { workers[i].join(); };
+        count = 0;
+        delete queue;
+        head = 0;
+    };
+
+    // Runs one queued job if there is one; false if the queue was empty.
+    bool help()
+    {
+        if (!ready.wait(0)) { return false; };
+        if (!run_one())
+        {
+            ready.signal(); // a stop count, not a job: leave it for a worker
+            return false;
+        };
+        return true;
+    };
+
+    // Takes the next job and runs it; false if there was none.
+    bool run_one()
+    {
+        thread_function work;
+        job_group &g;
+        bool got = false;
+        lock (m)
+        {
+            if (head < queue.size())
+            {
+                work = queue[head].work;
+                g := queue[head].group;
+                head += 1;
+                if (head == queue.size()) // all taken: reuse the buffer from the start
+                {
+                    queue.clear();
+                    head = 0;
+                };
+                got = true;
+            };
+        };
+        if (!got) { return false; };
+        work();
+        g.pending.sub(1);
+        return true;
+    };
+
+    // Each worker: wait for a count, run a job; a count with no job means stop.
+    void work()
+    {
+        while (true)
+        {
+            ready.wait();
+            if (!run_one())
+            {
+                if (stopping.load()) { return; };
+            };
+        };
+    };
+};

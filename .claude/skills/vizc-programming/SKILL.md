@@ -30,15 +30,16 @@ and `tests/run/*.vc` are working examples. Check them when this skill doesn't co
      reference to anything (`Node &find(i32 v)`, not to a local), but not strings, arrays, hashtables or function
      values by value. A returned struct that owns memory (a string field) can't be
      used as a temporary (`make().name`): store it in a variable first. `return local;` moves it out.
-   - Strings can be struct fields, array elements and hashtable items. Dynamic arrays, hashtables and
-     function values can't be struct fields, but a reference to one can (`array<i32> &items;`).
+   - Strings and function values can be struct fields (call one with `job.work()`), array elements and
+     hashtable items. Dynamic arrays and hashtables can't be struct fields, but a reference to one can
+     (`array<i32> &items;`).
    - Reference fields (`Node &next;`) start empty, are bound with `:=` and own nothing.
+   - Nothing that holds a string can be a global or a lambda capture, and neither can dynamic arrays,
+     hashtables or function values.
 6. **Heap objects:** `Node &n := new Node { 1, "one" };` (or `new T`, zeroed with defaults) and `delete n;`,
    which frees what it owns and empties `n`. `new` can only be bound (reference, reference field, `pointer`,
    `T&` argument, returned reference). `delete` takes a reference variable, reference field or `pointer`.
    `--debug` catches double deletes and deletes of non-new objects (exit 3) and lists leaks at exit.
-   - Nothing that holds a string can be a global or a lambda capture, and neither can dynamic arrays,
-     hashtables or function values.
 7. **The language is missing several C features.** There are no pointers, `for`, `break`, `continue`
    or `switch`. Use `countup`/`countdown`/`while`/`iterate`, plus a flag or an early `return`.
 8. **Declaration order doesn't matter, and there are no headers.** `import "other.vc";` (top level, path
@@ -287,6 +288,36 @@ file_erase("out.txt");
   - `print(str)` with a single string variable prints it as it is.
 - `print` and `string.format` are the only output. There are no `printI32`, `printString`, `printNewline`
   and so on: write `print("{}\n", n);`. `exitProcess(code)` exits at once.
+
+## Threads
+
+```c
+struct Worker { atomic<i64> &total; void run() { countup<i> 1..1000 { total.add(cast<i64>(i)); }; }; };
+atomic<i64> total;
+Worker w;
+w.total := total;
+thread t;
+t.start(w.run, "worker");                // a method taking nothing, returning void or i32; the name is optional
+thread t2;
+t2.start([] () { sleep_ms(10); });        // or a lambda (a thread_function) or a function value
+i32 r = t.join();                         // the method's i32 result (0 for void); t.join(100) -> bool; t.running()
+mutex m;
+lock (m) { ... };                         // unlocks on every exit, return included; also m.lock(), m.unlock(), m.try_lock()
+semaphore s = { 0, 10 };                  // count, max (0: no limit); s.signal(), s.signal(n), s.wait(), s.wait(ms) -> bool
+atomic_flag busy;                         // while (busy.test_and_set()) { cpu_pause(); }; ... busy.clear();
+thread_context &ctx := thread_context.current();   // index (0 = main), os_id, name, pointer user
+```
+
+- `atomic<T>` (integers, bool, rawptr): `load`, `store`, `exchange`, `compare_exchange(expected, desired)`
+  (bool), and for integers `add`, `sub`, `and`, `or`, `xor` (they return the old value). All seq_cst.
+- **thread, mutex, semaphore, atomic<T>, atomic_flag can't be copied**, nor can structs holding them: use them in
+  place (locals, fields, static arrays, globals except thread, `new`) or by reference. They can't be captured,
+  passed or returned by value, or be dynamic-array or hashtable items. Lambdas reach shared data through a
+  captured `pointer` (`pointer p := total;` then `atomic<i64> &t := p;` inside).
+- A thread going out of scope is joined; `main` waits for any still running. Data races aren't detected.
+- `cpu_count()`, `cpu_pause()`, `thread_yield()`, `sleep_ms(ms)`.
+- `lib/jobs.vc` is a job system: `import` it, then `job_system jobs; jobs.start(0);`,
+  `job_group g; jobs.run(g, [i] () { ... });`, `g.wait();` (helps run jobs), `jobs.stop();` (always call it).
 
 ## Reflection
 
