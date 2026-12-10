@@ -1,0 +1,3 @@
+// expect: enum entry 'b' would be one past 255
+enum E : u8 { a = 255, b };
+i32 main() { return 0; };

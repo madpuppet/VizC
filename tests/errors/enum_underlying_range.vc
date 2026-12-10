@@ -1,0 +1,3 @@
+// expect: enum value 256 is out of range for E's type u8
+enum E : u8 { a = 256 };
+i32 main() { return 0; };

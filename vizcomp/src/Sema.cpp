@@ -62,6 +62,7 @@ static const char* opSpelling(Tok op) {
     case Tok::Shr: return ">>";
     case Tok::Amp: return "&";
     case Tok::Caret: return "^";
+    case Tok::Tilde: return "~";
     case Tok::EqEq: return "==";
     case Tok::NotEq: return "!=";
     case Tok::Less: return "<";
@@ -206,8 +207,9 @@ void Sema::checkEnum(EnumDecl& en) {
         diag_.error(en.loc, "enum '" + en.name + "' needs at least one entry");
         return;
     }
+    const Type* base = en.type.elem ? en.type.elem : Type::i32();
     int64_t next = 0;
-    bool first = true;
+    bool first = true, nextOverflows = false;
     for (size_t i = 0; i < en.entries.size(); ++i) {
         auto& entry = en.entries[i];
         if (entry.name == "count" || entry.name == "max" || entry.name == "reflect")
@@ -256,18 +258,28 @@ void Sema::checkEnum(EnumDecl& en) {
                 diag_.error(entry.init->loc, "an enum value must be an integer made of literals and earlier entries");
                 continue;
             }
-            if (cv.i < INT32_MIN || cv.i > INT32_MAX || (entry.init->type->kind == TypeKind::U64 && cv.i < 0)) {
-                diag_.error(entry.init->loc, "enum value is out of range: enums are stored as 4-byte integers (i32)");
+            // The value must fit the enum's integer type. A u64 literal above i64's range is held as its bit pattern.
+            bool bigU64 = entry.init->type->kind == TypeKind::U64 && cv.i < 0;
+            bool fits = base->isSigned ? !bigU64 && cv.i >= intMin(base) && cv.i <= static_cast<int64_t>(intMax(base))
+                                       : (bigU64 ? base->kind == TypeKind::U64
+                                                 : cv.i >= 0 && static_cast<uint64_t>(cv.i) <= intMax(base));
+            if (!fits) {
+                diag_.error(entry.init->loc, "enum value " + (bigU64 ? std::to_string(static_cast<uint64_t>(cv.i))
+                                                                     : std::to_string(cv.i)) +
+                                                 " is out of range for " + en.name + "'s type " + base->name + " (" +
+                                                 std::to_string(intMin(base)) + " to " + std::to_string(intMax(base)) + ")");
                 continue;
             }
             value = cv.i;
-        } else if (!first && next > INT32_MAX) {
-            diag_.error(entry.loc, "enum entry '" + entry.name + "' would be " + std::to_string(next) +
-                                       ", which is out of range for a 4-byte integer (i32)");
+        } else if (!first && nextOverflows) {
+            diag_.error(entry.loc, "enum entry '" + entry.name + "' would be one past " + std::to_string(intMax(base)) +
+                                       ", which is out of range for " + en.name + "'s type " + base->name);
         }
         entry.value = value;
-        next = value + 1;
-        if (first || value > en.maxValue) en.maxValue = value;
+        next = static_cast<int64_t>(static_cast<uint64_t>(value) + 1);
+        nextOverflows = base->isSigned ? value == static_cast<int64_t>(intMax(base)) : static_cast<uint64_t>(value) == intMax(base);
+        bool larger = base->isSigned ? value > en.maxValue : static_cast<uint64_t>(value) > static_cast<uint64_t>(en.maxValue);
+        if (first || larger) en.maxValue = value;
         first = false;
     }
 }
@@ -301,7 +313,7 @@ bool Sema::typeMember(ExprPtr& e) {
         return true;
     }
     if (m.member == "max") {
-        e = std::make_unique<EnumValueExpr>(loc, en.maxValue, Type::i32());
+        e = std::make_unique<EnumValueExpr>(loc, en.maxValue, en.type.elem ? en.type.elem : Type::i32()); // the enum's integer type
         return true;
     }
     const EnumEntry* entry = en.find(m.member);
@@ -370,7 +382,7 @@ std::string containerMethodList(const Type* t) {
 // enum ReflectionType { i8, i16, i32, f32, f64, struct, enum, string, array, function,
 //                       u8, u16, u32, i64, u64, bool, dynarray, void, hashtable, pointer };
 // struct reflect_member     { string name; reflect_type &type; i32 offset; };
-// struct reflect_enum_entry { string name; i32 value; };
+// struct reflect_enum_entry { string name; i64 value; };
 // struct reflect_param      { string name; reflect_type &type; bool isRef; };
 // struct reflect_type       { i32 id; string name; ReflectionType type; i32 size; i32 count;
 //                             reflect_type &itemType; array<reflect_member> members;
@@ -394,6 +406,7 @@ void Sema::makeReflectionTypes(Module& m) {
     en->type.bits = 32;
     en->type.align = 4;
     en->type.isSigned = true;
+    en->type.elem = Type::i32();
     en->type.enumDecl = en.get();
     enums_[en->name] = en.get();
     const Type* kindType = &en->type;
@@ -428,7 +441,7 @@ void Sema::makeReflectionTypes(Module& m) {
     field(rm, "type", reflectType_, true);
     field(rm, "offset", Type::i32());
     field(re, "name", Type::string());
-    field(re, "value", Type::i32());
+    field(re, "value", Type::i64());
     field(rp, "name", Type::string());
     field(rp, "type", reflectType_, true);
     field(rp, "isRef", Type::boolean());
@@ -705,10 +718,20 @@ void Sema::collect(Module& m) {
         }
         en->type.kind = TypeKind::Enum;
         en->type.name = en->name;
-        en->type.llvmName = "i32";
-        en->type.bits = 32;
-        en->type.align = 4;
-        en->type.isSigned = true;
+        // enum Name : T { ... } is stored as T (any integer type); without ': T' it's an i32.
+        const Type* base = Type::i32();
+        if (!en->underlying.empty()) {
+            const Type* t = Type::numeric(en->underlying);
+            if (!t || !t->isInteger())
+                diag_.error(en->underlyingLoc, "an enum is stored as an integer type (i8 to u64), not " + en->underlying);
+            else
+                base = t;
+        }
+        en->type.llvmName = base->llvmName;
+        en->type.bits = base->bits;
+        en->type.align = base->align;
+        en->type.isSigned = base->isSigned;
+        en->type.elem = base;
         en->type.enumDecl = en.get();
         checkEnum(*en);
     }
@@ -731,6 +754,7 @@ void Sema::collect(Module& m) {
         en->type.bits = 32;
         en->type.align = 4;
         en->type.isSigned = true;
+        en->type.elem = Type::i32();
         en->type.enumDecl = en.get();
         if (!structs_.count(name) && !funcTypes_.count(name)) enums_.emplace(name, en.get());
         const Type* t = &en->type;
@@ -1764,6 +1788,15 @@ void Sema::checkExprKind(ExprPtr& e) {
             u.type = Type::boolean();
             break;
         }
+        if (u.op == Tok::Tilde) { // ~x: flips every bit of an integer or an enum's value, keeping its type
+            if (!requireValue(*u.operand, "the operand of '~'")) break;
+            if (!u.operand->type->isInteger() && !u.operand->type->isEnum()) {
+                diag_.error(u.loc, "'~' needs an integer or an enum, not " + u.operand->type->name);
+                break;
+            }
+            u.type = u.operand->type;
+            break;
+        }
         if (!requireValue(*u.operand, "an operand of unary '-'")) break;
         if (u.operand->type->isBool()) {
             diag_.error(u.loc, "unary '-' needs a number, not a bool; use '!' for logical not");
@@ -1870,8 +1903,14 @@ void Sema::checkExprKind(ExprPtr& e) {
             break;
         }
         if (common->isEnum()) {
+            // | & ^ combine an enum's values as bit flags and give the same enum; arithmetic needs a cast.
+            if (b.op == Tok::Pipe || b.op == Tok::Amp || b.op == Tok::Caret) {
+                b.type = common;
+                break;
+            }
             diag_.error(b.loc, std::string("operator '") + opSpelling(b.op) + "' needs numbers, not enum " + common->name +
-                                   "; enums can only be compared, so use cast<i32>(value) for arithmetic");
+                                   "; enums can be compared and combined with | & ^ and ~, so use cast<" +
+                                   common->elem->name + ">(value) for arithmetic");
             break;
         }
         if (common->isBool()) {
@@ -1896,7 +1935,8 @@ void Sema::checkExprKind(ExprPtr& e) {
         // bool converts to and from integers: true is 1, and a non-zero integer is true.
         if (c.target.type->isBool() || c.operand->type->isBool()) {
             const Type* other = c.target.type->isBool() ? c.operand->type : c.target.type;
-            if (!other->isInteger() && !other->isBool()) {
+            // An enum converts to bool too (is any bit set?), for testing flags: cast<bool>(f & Flags.a).
+            if (!other->isInteger() && !other->isBool() && !(other->isEnum() && c.target.type->isBool())) {
                 diag_.error(c.loc, "cannot cast between bool and " + other->name + "; bools convert to and from integers");
                 break;
             }
@@ -2449,8 +2489,8 @@ static void wrapTo(ConstValue& v, const Type* t) {
     case TypeKind::U8: v.i = static_cast<uint8_t>(v.i); break;
     case TypeKind::I16: v.i = static_cast<int16_t>(static_cast<uint16_t>(v.i)); break;
     case TypeKind::U16: v.i = static_cast<uint16_t>(v.i); break;
-    case TypeKind::I32:
-    case TypeKind::Enum: v.i = static_cast<int32_t>(static_cast<uint32_t>(v.i)); break;
+    case TypeKind::Enum: wrapTo(v, t->elem ? t->elem : Type::i32()); break; // its integer type
+    case TypeKind::I32: v.i = static_cast<int32_t>(static_cast<uint32_t>(v.i)); break;
     case TypeKind::U32: v.i = static_cast<uint32_t>(v.i); break;
     case TypeKind::F32: v.f = static_cast<double>(static_cast<float>(v.f)); break;
     default: break; // i64 and u64 are held as their 64-bit pattern
@@ -2474,7 +2514,10 @@ bool evalConstant(const Expr& e, ConstValue& out, Diagnostics* diag) {
     case ExprKind::Unary: {
         if (!evalConstant(*static_cast<const UnaryExpr&>(e).operand, out, diag)) return false;
         if (static_cast<const UnaryExpr&>(e).op == Tok::Bang) out.i = !out.i;
-        else if (out.isFloat) out.f = -out.f;
+        else if (static_cast<const UnaryExpr&>(e).op == Tok::Tilde) {
+            out.i = ~out.i;
+            if (e.type) wrapTo(out, e.type);
+        } else if (out.isFloat) out.f = -out.f;
         else {
             out.i = static_cast<int64_t>(0ull - static_cast<uint64_t>(out.i));
             wrapTo(out, e.type);

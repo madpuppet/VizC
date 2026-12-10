@@ -433,6 +433,9 @@ struct EnumEntry {
 struct EnumDecl {
     std::string name;
     SourceLoc loc;
+    // enum Name : u8 { ... }: the integer type its values are stored as; empty means i32.
+    std::string underlying;
+    SourceLoc underlyingLoc;
     std::vector<EnumEntry> entries;
     int64_t maxValue = 0; // set by Sema
     Type type;

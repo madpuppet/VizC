@@ -50,7 +50,7 @@ and `tests/run/*.vc` are working examples. Check them when this skill doesn't co
 | `array<T,N>` | Static array: N packed elements; `{ ... }` must have exactly N values; `a.size()` is N |
 | `array<T>` | Dynamic array: methods `a.size()`, `a.capacity()`, and more (see below) |
 | `hashtable<T>`, `hashtable<T&>` | Items (or references) keyed by an `i64` hash; see below |
-| `enum E { a, b = 5, c };` | 4-byte values written `E.a`; `E.count`, `E.max`; only comparisons |
+| `enum E { a, b = 5, c };` | Values written `E.a`, stored as `i32`; `enum F : u32 { ... }` picks the integer type. `E.count`, `E.max`. Comparisons, and `\| & ^ ~` (and `\|= &= ^=`) between values of one enum for flags; `cast<bool>(f & F.x)` tests a flag; no arithmetic |
 | `struct S { ... };` | Fields with constant defaults (not strings), and methods; `S s = { a, b };` |
 | `function R Name(params);` | A function type; values are lambdas |
 | `pointer` | Points at an object of any type and remembers the type (see below) |

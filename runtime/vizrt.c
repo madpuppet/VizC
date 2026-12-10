@@ -435,7 +435,7 @@ void vizc_fmt_bool(vizc_str* dst, i32 b, const vizc_fmtspec* s) {
 
 /* The parts of the compiler's reflection data an enum's name needs (see the README's reflect_type). */
 typedef struct vizc_arr_view { i32 size, capacity; void* data; } vizc_arr_view;
-typedef struct vizc_reflect_entry { vizc_str name; i32 value; } vizc_reflect_entry;
+typedef struct vizc_reflect_entry { vizc_str name; i64 value; } vizc_reflect_entry;
 typedef struct vizc_reflect_type {
     i32 id;
     vizc_str name;
@@ -448,7 +448,8 @@ typedef struct vizc_reflect_type {
 
 /* An enum: the name of the first entry with this value (from its reflect_type), or the number if none
    has it. An integer type such as {:d} or {:x} prints the value. */
-void vizc_fmt_enum(vizc_str* dst, i32 value, const vizc_reflect_type* t, const vizc_fmtspec* s) {
+/* An enum's value, widened to 64 bits (sign-extended if its integer type is signed), with its reflect_type. */
+void vizc_fmt_enum(vizc_str* dst, i64 value, i32 isSigned, const vizc_reflect_type* t, const vizc_fmtspec* s) {
     if (s->type == 0 || s->type == 's') {
         const vizc_reflect_entry* e = (const vizc_reflect_entry*)t->entries.data;
         for (i32 i = 0; i < t->entries.size; ++i)
@@ -459,10 +460,10 @@ void vizc_fmt_enum(vizc_str* dst, i32 value, const vizc_reflect_type* t, const v
         vizc_fmtspec number = *s;
         number.type = 'd';
         number.precision = -1;
-        vizc_fmt_int(dst, (u64)(i64)value, 1, &number);
+        vizc_fmt_int(dst, (u64)value, isSigned, &number);
         return;
     }
-    vizc_fmt_int(dst, (u64)(i64)value, 1, s);
+    vizc_fmt_int(dst, (u64)value, isSigned, s);
 }
 
 /* print(...): writes the built text and frees it. */

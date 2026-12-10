@@ -1,0 +1,60 @@
+// enum Name : T { ... } stores an enum as any integer type T (i32 without ': T'), and | & ^ ~ combine
+// enum values as bit flags.
+enum Flags : u32 { none = 0, read = 1, write = 2, exec = 4, all = read | write | exec };
+enum Small : u8 { a = 200, b, c };                  // 200 201 202
+enum Signed : i8 { lo = -128, hi = 127 };
+enum Big : u64 { top = 0x8000000000000000 };
+enum Wide : i64 { far = -5000000000 };
+enum Plain { one, two };                             // an i32, as before
+
+struct Perm
+{
+    Flags f = Flags.read;
+    Small s;
+};
+
+void show(Flags f) { print("{} {:d} {:#x}\n", f, f, f); };
+
+i32 main()
+{
+    Flags f = Flags.read | Flags.write;
+    print("{:d} {}\n", f, f);                        // 3 3: no entry is 3, so it prints the number
+    f |= Flags.exec;
+    print("{}\n", f);                                // all
+    f &= ~Flags.write;
+    print("{:d}\n", f);                              // 5
+    f ^= Flags.read;
+    print("{}\n", f);                                // exec
+    print("{} {}\n", cast<bool>(f & Flags.exec), cast<bool>(f & Flags.read));  // true false
+    print("{}\n", (f & Flags.exec) == Flags.exec);   // true
+    print("{} {} {} {}\n", Flags.reflect.size, Small.reflect.size, Big.reflect.size, Plain.reflect.size);  // 4 1 8 4
+
+    Small s = Small.c;
+    print("{} {:d} {}\n", s, s, cast<u8>(s));        // c 202 202
+    u8 m = Small.max;                                // .max has the enum's integer type
+    print("{} {}\n", m, Small.count);                // 202 3
+    Signed g = Signed.lo;
+    print("{} {:d} {}\n", g, g, cast<i32>(Signed.hi) + 1);  // lo -128 128
+    Big big = Big.top;
+    print("{} {:d}\n", big, big);                    // top 9223372036854775808
+    Wide w = Wide.far;
+    print("{} {:d}\n", w, w);                        // far -5000000000
+
+    Perm p;
+    print("{} {}\n", p.f, p.s);                      // read 0
+    iterate<i, e&> Small.reflect.entries { print("{}={} ", e.name, e.value); };
+    print("\n");                                     // a=200 b=201 c=202
+    print("{}\n", ~cast<u8>(1));                     // 254: ~ works on integers too
+    u32 bits = 0xF0;
+    bits |= 0x0F;
+    bits &= 0x3C;
+    bits ^= 0x01;
+    print("{:#x}\n", bits);                          // 0x3d
+
+    array<Flags, 2> pair = { Flags.read, Flags.write };
+    show(pair[0] | pair[1]);                         // 3 3 0x3
+    u32 raw = cast<u32>(Flags.all);
+    Flags back = cast<Flags>(raw & 5);
+    print("{} {}\n", raw, back);                     // 7 5
+    return 0;
+};

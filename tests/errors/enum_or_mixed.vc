@@ -1,0 +1,3 @@
+// expect: operator '|' needs both sides to be the same type
+enum A { x }; enum B { y };
+i32 main() { A v = A.x | B.y; return 0; };

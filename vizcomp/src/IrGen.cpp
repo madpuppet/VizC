@@ -61,6 +61,7 @@ static std::string constText(const ConstValue& cv, const Type* t) {
 // i8/i16 values are extended to 32 bits at calls, as the C ABI expects (needed on non-Windows targets).
 static std::string ext(const Type* t) {
     if (t->isBool()) return " zeroext";
+    if (t->isEnum()) t = t->elem; // an enum : u8 is passed like a u8
     if (!t->isInteger() || t->bits >= 32) return "";
     return t->isSigned ? " signext" : " zeroext";
 }
@@ -155,7 +156,7 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
                 "declare void @vizc_fmt_float(ptr, double, ptr)\n"
                 "declare void @vizc_fmt_str(ptr, ptr, ptr)\n"
                 "declare void @vizc_fmt_bool(ptr, i32, ptr)\n"
-                "declare void @vizc_fmt_enum(ptr, i32, ptr, ptr)\n"
+                "declare void @vizc_fmt_enum(ptr, i64, i32, ptr, ptr)\n"
                 "declare void @vizc_fmt_print(ptr)\n"
                 "declare i32 @vizc_fmt_fprint(ptr, ptr)\n\n";
     }
@@ -310,7 +311,7 @@ void IrGen::emitReflection(const Module& m) {
             std::string items;
             for (size_t i = 0; i < list.size(); ++i)
                 items += (i ? ", " : "") + std::string("%reflect_enum_entry { ") +
-                         cstr("@vizc.rten." + sid + "." + std::to_string(i), list[i].name) + ", i32 " +
+                         cstr("@vizc.rten." + sid + "." + std::to_string(i), list[i].name) + ", i64 " +
                          std::to_string(list[i].value) + " }";
             std::string n = std::to_string(list.size());
             out_ << "@vizc.rte." << sid << " = private constant [" << n << " x %reflect_enum_entry] [" << items
@@ -851,8 +852,8 @@ std::string IrGen::emitAddr(const Expr& e) {
 }
 
 std::string IrGen::emitCast(const std::string& v, const Type* from, const Type* to) {
-    if (from->isEnum()) from = Type::i32(); // an enum is held as an i32
-    if (to->isEnum()) to = Type::i32();
+    if (from->isEnum()) from = from->elem; // an enum is held as its integer type (i32 unless declared)
+    if (to->isEnum()) to = to->elem;
     if (from == to) return v;
     if (from->isRawPtr() || to->isRawPtr()) { // rawptr <-> i64/u64: the address as a number
         std::string t = tmp();
@@ -955,6 +956,7 @@ std::string IrGen::emitExpr(const Expr& e) {
         std::string v = emitExpr(*u.operand);
         std::string t = tmp();
         if (u.op == Tok::Bang) body_ << "  " << t << " = xor i1 " << v << ", true\n";
+        else if (u.op == Tok::Tilde) body_ << "  " << t << " = xor " << e.type->llvmName << " " << v << ", -1\n";
         else if (e.type->isFloat()) body_ << "  " << t << " = fneg " << e.type->llvmName << " " << v << "\n";
         else body_ << "  " << t << " = sub " << e.type->llvmName << " 0, " << v << "\n";
         return t;
@@ -1392,7 +1394,10 @@ void IrGen::emitFormatInto(const FormatExpr& f, const std::string& dst) {
             std::string w = tmp();
             body_ << "  " << w << " = zext i1 " << v << " to i32\n";
             vals.push_back(w);
-        } else if (t->isEnum()) vals.push_back(v); // an i32, passed with its reflect_type
+        } else if (t->isEnum()) { // its value as an i64, passed with its reflect_type
+            const Type* base = t->elem;
+            vals.push_back(base->bits < 64 ? emitCast(v, base, base->isSigned ? Type::i64() : Type::u64()) : v);
+        }
         else vals.push_back(t->bits < 64 ? emitCast(v, t, t->isSigned ? Type::i64() : Type::u64()) : v);
     }
     body_ << "  store %vizc.arr zeroinitializer, ptr " << dst << ", align 8\n";
@@ -1410,8 +1415,8 @@ void IrGen::emitFormatInto(const FormatExpr& f, const std::string& dst) {
         else if (t->isFloat()) body_ << "  call void @vizc_fmt_float(ptr " << dst << ", double " << v << ", ptr " << spec << ")\n";
         else if (t->isBool()) body_ << "  call void @vizc_fmt_bool(ptr " << dst << ", i32 " << v << ", ptr " << spec << ")\n";
         else if (t->isEnum())
-            body_ << "  call void @vizc_fmt_enum(ptr " << dst << ", i32 " << v << ", ptr " << reflectName(t) << ", ptr "
-                  << spec << ")\n";
+            body_ << "  call void @vizc_fmt_enum(ptr " << dst << ", i64 " << v << ", i32 " << (t->isSigned ? 1 : 0)
+                  << ", ptr " << reflectName(t) << ", ptr " << spec << ")\n";
         else
             body_ << "  call void @vizc_fmt_int(ptr " << dst << ", i64 " << v << ", i32 " << (t->isSigned ? 1 : 0)
                   << ", ptr " << spec << ")\n";

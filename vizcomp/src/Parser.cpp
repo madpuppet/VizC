@@ -304,6 +304,13 @@ std::unique_ptr<EnumDecl> Parser::parseEnum() {
     auto e = std::make_unique<EnumDecl>();
     e->name = name.text;
     e->loc = name.loc;
+    if (match(Tok::Colon)) { // enum Name : u32 { ... }
+        const Token& ut = peek();
+        if (ut.kind != Tok::KwNumeric) fail(ut.loc, "expected an integer type after ':' in an enum, as in enum Flags : u32 { ... }");
+        advance();
+        e->underlying = ut.text;
+        e->underlyingLoc = ut.loc;
+    }
     expect(Tok::LBrace, "to open the enum's entries");
     while (!check(Tok::RBrace) && !check(Tok::Eof)) {
         const Token& en = expect(Tok::Ident, "for an enum entry name");
@@ -377,10 +384,12 @@ StmtPtr Parser::parseStmt() {
             shiftAssign = check(Tok::Less) ? Tok::Shl : Tok::Shr;
     // "x += v" works like "x = x + v", but x is only worked out once (see CompoundTargetExpr).
     if (check(Tok::PlusAssign) || check(Tok::MinusAssign) || check(Tok::StarAssign) || check(Tok::SlashAssign) ||
-        shiftAssign != Tok::Eof) {
+        check(Tok::PipeAssign) || check(Tok::AmpAssign) || check(Tok::CaretAssign) || shiftAssign != Tok::Eof) {
         const Token& op = advance();
         static const std::pair<Tok, Tok> ops[] = {{Tok::PlusAssign, Tok::Plus}, {Tok::MinusAssign, Tok::Minus},
-                                                  {Tok::StarAssign, Tok::Star}, {Tok::SlashAssign, Tok::Slash}};
+                                                  {Tok::StarAssign, Tok::Star}, {Tok::SlashAssign, Tok::Slash},
+                                                  {Tok::PipeAssign, Tok::Pipe}, {Tok::AmpAssign, Tok::Amp},
+                                                  {Tok::CaretAssign, Tok::Caret}};
         Tok binOp = shiftAssign != Tok::Eof ? shiftAssign : Tok::Plus;
         for (auto& [compound, plain] : ops)
             if (op.kind == compound) binOp = plain;
@@ -611,6 +620,10 @@ ExprPtr Parser::parseMultiplicative() {
 
 ExprPtr Parser::parseUnary() {
     const Token& t = peek();
+    if (t.kind == Tok::Tilde) { // ~x: every bit flipped
+        advance();
+        return std::make_unique<UnaryExpr>(t.loc, Tok::Tilde, parseUnary());
+    }
     if (t.kind == Tok::Minus) {
         advance();
         // Fold "-literal" so that e.g. -2147483648 is a valid i32 literal.

@@ -1,0 +1,3 @@
+// expect: expected an integer type after ':' in an enum
+enum E : { a };
+i32 main() { return 0; };

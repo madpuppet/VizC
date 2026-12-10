@@ -22,7 +22,7 @@ struct Type {
     StructDecl* structDecl = nullptr;
     EnumDecl* enumDecl = nullptr;     // for enums: stored as a 4-byte integer (llvm i32)
     FuncTypeDecl* funcDecl = nullptr; // for function types: "function i32 Callback(i32);"
-    const Type* elem = nullptr;       // arrays: the element type
+    const Type* elem = nullptr;       // arrays: the element type; enums: the integer type they're stored as
     uint64_t count = 0;               // static arrays: the number of elements
     bool elemIsRef = false;           // hashtable<T&>: the items are references
 

@@ -72,6 +72,11 @@ const char* tokName(Tok t) {
     case Tok::Pipe: return "'|'";
     case Tok::Amp: return "'&'";
     case Tok::Caret: return "'^'";
+    case Tok::Tilde: return "'~'";
+    case Tok::Colon: return "':'";
+    case Tok::PipeAssign: return "'|='";
+    case Tok::AmpAssign: return "'&='";
+    case Tok::CaretAssign: return "'^='";
     }
     return "?";
 }
@@ -145,7 +150,7 @@ Token Lexer::next() {
     static const struct { char a, b; Tok kind; } twoChar[] = {
         {'=', '=', Tok::EqEq}, {'!', '=', Tok::NotEq}, {'<', '=', Tok::LessEq},
         {'>', '=', Tok::GreaterEq}, {'&', '&', Tok::AndAnd}, {'|', '|', Tok::OrOr},
-        {'.', '.', Tok::DotDot},
+        {'.', '.', Tok::DotDot}, {'|', '=', Tok::PipeAssign}, {'&', '=', Tok::AmpAssign}, {'^', '=', Tok::CaretAssign},
     };
     for (auto& op : twoChar) {
         if (c == op.a && peek() == op.b) {
@@ -175,8 +180,7 @@ Token Lexer::next() {
             t.kind = Tok::Bind; // ":=" binds a reference
             t.text = ":=";
         } else {
-            diag_.error(t.loc, "unexpected ':' (did you mean ':=' to bind a reference?)");
-            t.kind = Tok::Error;
+            t.kind = Tok::Colon; // enum Name : u32 { ... }
         }
         break;
     case '+':
@@ -199,6 +203,7 @@ Token Lexer::next() {
     case '|': t.kind = Tok::Pipe; break;
     case '&': t.kind = Tok::Amp; break;
     case '^': t.kind = Tok::Caret; break;
+    case '~': t.kind = Tok::Tilde; break;
     default:
         diag_.error(t.loc, std::string("unexpected character '") + c + "'");
         t.kind = Tok::Error;

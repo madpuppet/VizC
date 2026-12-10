@@ -20,6 +20,7 @@ enum class Tok {
     Shl, Shr, // << and >>: the parser joins two touching < or > (the lexer keeps them apart for array<array<T,N>>)
    
     Plus, Minus, Star, Slash, Percent, Pipe, Amp, Caret,
+    Tilde, Colon, PipeAssign, AmpAssign, CaretAssign, // ~ : |= &= ^=
 };
 
 struct Token {

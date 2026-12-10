@@ -294,14 +294,16 @@ i32 useIt()
   both sides must have the same type, and `<` etc. are signed, unsigned or floating to match it (bools only
   compare with `==` and `!=`). `&&` `||` and `!` work on bools, and `&&` `||` only evaluate their right side
   when it decides the result. Precedence follows C: `||` lowest, then `&&`, `|`, `^`, `&`, `== !=`,
-  `< > <= >=`, `<< >>`, `+ -`, `* / %`, then unary `-` and `!`.
+  `< > <= >=`, `<< >>`, `+ -`, `* / %`, then unary `-`, `!` and `~`.
   * `value << shift` and `value >> shift` work on every integer type, and the result has `value`'s type.
     `shift` is a `u8` (a literal adapts; cast anything else, as in `x >> cast<u8>(n)`). `>>` copies the sign
     bit for signed types and shifts in zeros for unsigned ones. Shifting by the type's width or more gives
     0, or -1 for a negative signed value shifted right. Literals alone are worked out as `i64`, so
     `u64 big = 1 << 40;` is right.
   * `>>` is two touching `>`, so `array<array<i32,2>>` still closes both types.
-  * Compound assignment `+= -= *= /= <<= >>=` works on variables, fields, array elements and references.
+  * `~x` flips every bit of an integer (`~cast<u8>(1)` is 254). On a literal alone, write it in the type
+    you want: `u32 mask = ~cast<u32>(0);`.
+  * Compound assignment `+= -= *= /= <<= >>= |= &= ^=` works on variables, fields, array elements and references.
     `x += v` works like `x = x + v`, so `v` must have `x`'s type (`u8 b; b += cast<u8>(myInt);`), but `x` is
     worked out once: calls and index checks in it run once, so `t.find(h).value += 1;` and `a[next()] += 2;`
     work. `s += x` on a string appends in place, and `s += s` is safe.
@@ -496,7 +498,7 @@ i32 useIt()
   * A hashtable is 16 bytes like a dynamic array: the size, the capacity and a pointer to `capacity` slots,
     each holding the hash, a used flag and the item. Slots are found by linear probing, and removing an item
     moves the ones after it back, so there are no tombstones.
-* **Enums:** a named set of values, stored as 4-byte integers (an `i32`).
+* **Enums:** a named set of values, stored as an integer type: `i32` unless the enum names another one.
   ```
   enum MyEnum
   {
@@ -505,16 +507,29 @@ i32 useIt()
       entry3 = entry2  // 1
   };
   MyEnum e = MyEnum.entry2;
+
+  enum WindowFlags : u64 { none = 0, fullscreen = 0x1, hidden = 0x8, resizable = 0x20 };
+  WindowFlags f = WindowFlags.resizable | WindowFlags.hidden;
+  f &= ~WindowFlags.hidden;
+  if (cast<bool>(f & WindowFlags.resizable)) { ... };
   ```
+  * `enum Name : T { ... }` stores the enum as `T`, any of `i8 u8 i16 u16 i32 u32 i64 u64`: its size,
+    alignment and C layout are `T`'s, so it can match a C enum or flags type in a struct or an `extern`
+    function. Without `: T` an enum is an `i32`.
   * Entries count up from 0, and after an `= value` they count up from that value. A value can use
-    integer literals, earlier entries by their bare name, and arithmetic (`blue = green * 4`). It must
-    fit in an `i32`. A trailing `,` after the last entry is allowed.
-  * Write an entry as `MyEnum.entry2`. `MyEnum.count` is the number of entries and `MyEnum.max` the
-    largest entry value, both `i32` constants. They can also size a static array:
+    integer literals, earlier entries by their bare name, and arithmetic (`blue = green * 4`,
+    `all = read | write`). It must fit in the enum's type. A trailing `,` after the last entry is allowed.
+  * Write an entry as `MyEnum.entry2`. `MyEnum.count` is the number of entries (an `i32`) and `MyEnum.max`
+    the largest entry value (the enum's type, e.g. a `u8` for `enum E : u8`), both constants. They can also size a static array:
     `array<i32, MyEnum.count> perEntry;`. Entries can't be called `count` or `max`.
   * An enum is its own type: there are no implicit conversions, not even from literals. Use
     `cast<i32>(e)` and `cast<MyEnum>(n)`. A cast from an integer isn't checked against the entries.
-  * Enums can be compared with `== != < > <= >=` against the same enum, but not used in arithmetic.
+    `cast<bool>(e)` is `true` when any bit is set, which tests flags: `cast<bool>(f & Flags.read)`.
+  * Enums can be compared with `== != < > <= >=` against the same enum, and combined as bit flags:
+    `a | b`, `a & b`, `a ^ b` (both sides the same enum) and `~a` give the same enum, and `|= &= ^=` work
+    too. They can't be used in arithmetic (`+ - * /`) without a cast.
+  * `print` shows an enum by its entry's name, or as a number when no entry has that value (as with
+    combined flags); `{:d}` or `{:x}` always shows the number.
     They work as variables, parameters, return values, struct fields (with defaults), globals and
     array elements. One that isn't initialised starts at 0, even if no entry is 0.
 * **Reflection:** `x.reflect` gives the `reflect_type` of x's type, and so does `MyStruct.reflect` (for
@@ -526,7 +541,7 @@ i32 useIt()
                           rawptr };
 
   struct reflect_member     { string name; reflect_type &type; i32 offset; };   // offset in bytes
-  struct reflect_enum_entry { string name; i32 value; };
+  struct reflect_enum_entry { string name; i64 value; };   // value: any enum type's value fits
   struct reflect_param      { string name; reflect_type &type; bool isRef; };   // name is "" if unnamed
 
   struct reflect_type

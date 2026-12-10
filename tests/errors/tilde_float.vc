@@ -1,0 +1,2 @@
+// expect: '~' needs an integer or an enum, not f64
+i32 main() { f64 d = 1.5; f64 e = ~d; return 0; };
