@@ -1,0 +1,5 @@
+// expect: case "go" is already used at line 3
+i32 main() { string s = "go"; switch (s) {
+    case "go": return 1;
+    case "stop", "go": return 2;
+}; return 0; };

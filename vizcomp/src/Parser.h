@@ -43,6 +43,7 @@ private:
     StmtPtr parseIterate();
     StmtPtr parseLoop();
     StmtPtr parseWhile();
+    StmtPtr parseSwitch();
     ExprPtr parseOr();
     ExprPtr parseXor();
     ExprPtr parseAnd();

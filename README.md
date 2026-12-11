@@ -1015,7 +1015,7 @@ i32 useIt()
     can't be called `reflect`.
 * **While loops:** `while (condition) { ... };` tests the condition before every pass, so the body may run
   zero times. Like `if`, the condition must be a `bool` (`while (n != 0)`, not `while (n)`), and the loop
-  ends with `};`. `return` works inside the body.
+  ends with `};`. `return` and `break` work inside the body.
 * **Counting loops:** `countup<index> first..last step n { ... };` runs the body with `index` set to
   `first`, `first + n`, `first + 2n`, ... for as long as it is `<= last`. `countdown<index> first..last step n`
   counts the other way, for as long as `index >= last`. `step` is optional: countup's default is 1 and
@@ -1036,7 +1036,42 @@ i32 useIt()
     error; a variable step is checked when the loop starts, and a bad one reports it and exits with code 3.
     With an unsigned index, countdown's step has to be a constant (`step -2`), since the index type can't
     hold a negative number.
-  * `index` belongs to the loop. `return` works inside the body.
+  * `index` belongs to the loop. `return` and `break` work inside the body.
+* **Switch:** `switch (value) { case a: ... case b, c: ... default: ... };` runs the case whose value
+  matches, or `default` (optional, anywhere in the list) if none does. `value` is an integer, an enum or a
+  string.
+  ```c
+  switch (colour)
+  {
+      case Colour.red: print("stop\n");
+      case Colour.amber, Colour.flashing:   // several values share a case
+          print("slow\n");
+      case Colour.green:
+      case Colour.blue:                     // labels with nothing between them share the next body
+          print("go\n");
+      default: print("?\n");
+  };
+  switch (command)                          // a string: each case is a string literal
+  {
+      case "quit", "exit": return 0;
+      case "help": showHelp();
+  };
+  ```
+  * There's no fall-through: a case ends where the next label starts, then the program goes on after the
+    switch. `break;` leaves the switch early, and writing it at the end of a case (as in C) does no harm.
+    A case that should do nothing is `case x: break;`.
+  * Case values are constants of the switch's type: literals for an integer (they must fit), enum values
+    for an enum, and string literals for a string. A value can't appear twice. Strings match only when
+    they hold exactly the same bytes (case matters).
+  * Each case is its own scope, so two cases can declare the same name.
+  * A switch counts as returning on every path (for a function's missing-return check) only if it has a
+    `default` and every case ends with `return`.
+  * Integer and enum switches become an LLVM `switch` (a jump table or a binary search); a string switch
+    compares the string with each case's literal first.
+* **Break:** `break;` leaves the innermost `while`, `countup`, `countdown`, `iterate` or `switch`. Inside a
+  switch in a loop, it leaves the switch, not the loop. Strings and other values owned by the blocks it
+  leaves are freed, and a `lock` it leaves is unlocked. It can't leave a lambda's body; outside a loop or
+  switch it's an error. There's no `continue` yet.
 * **Strings:** `string msg = "hello\n";` A string is an `array<u8>` with extra methods. It has the same
   16 bytes as a dynamic array: bytes 0..3 the size (in bytes), 4..7 the capacity, and 8..15 a pointer to a
   heap buffer. There's no 0 terminator. The empty string, `""` or a `string s;` with no initialiser, is
@@ -1153,7 +1188,7 @@ i32 useIt()
   `S_m(S* this, args)`, and struct layout matches the
   equivalent C struct.
 
-Not there yet: pointers, `break`/`continue`, string and array parameters by value, returning strings and arrays,
+Not there yet: pointers, `continue`, string and array parameters by value, returning strings and arrays,
 real destroy functions for captured values, and the visualisation features.
 
 ## Writing VIZC with Claude

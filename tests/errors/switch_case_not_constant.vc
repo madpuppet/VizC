@@ -1,0 +1,2 @@
+// expect: a case value must be a constant: a literal, as in case 3:
+i32 main() { i32 x = 1; i32 y = 2; switch (x) { case y: return 1; }; return 0; };

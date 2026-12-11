@@ -1,0 +1,6 @@
+// expect: case Colour.green is already used at line 4
+enum Colour { red, green };
+i32 main() { Colour c; switch (c) {
+    case Colour.green: return 1;
+    case Colour.red, Colour.green: return 2;
+}; return 0; };

@@ -1,0 +1,3 @@
+// expect: break outside a loop or switch
+function void Fn();
+i32 main() { while (true) { Fn f = [] () { break; }; f(); }; return 0; };

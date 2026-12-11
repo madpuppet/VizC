@@ -1,0 +1,2 @@
+// expect: switch needs an integer, an enum or a string, not f32
+i32 main() { f32 x = 1.0; switch (x) { default: return 1; }; return 0; };

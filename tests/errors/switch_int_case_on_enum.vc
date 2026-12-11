@@ -1,0 +1,3 @@
+// expect: cannot implicitly convert i32 to Colour in case value
+enum Colour { red, green };
+i32 main() { Colour c; switch (c) { case 0: return 1; }; return 0; };

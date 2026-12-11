@@ -287,7 +287,7 @@ struct LambdaExpr : Expr {
 
 // ----------------------------------------------------------------- statements
 
-enum class StmtKind { VarDecl, Assign, Return, Expr, Block, If, Iterate, Loop, While, Delete, Lock };
+enum class StmtKind { VarDecl, Assign, Return, Expr, Block, If, Iterate, Loop, While, Delete, Lock, Switch, Break };
 
 struct Stmt {
     StmtKind kind;
@@ -399,6 +399,29 @@ struct WhileStmt : Stmt {
     ExprPtr cond;
     std::unique_ptr<BlockStmt> body;
     explicit WhileStmt(SourceLoc l) : Stmt(StmtKind::While, l) {}
+};
+
+// switch (value) { case a: ... case b, c: ... default: ... };
+// value is an integer, an enum or a string; each case value is a constant of its type (a literal or an enum
+// value; a string literal for a string). A case ends where the next one starts: there's no fall-through.
+// Labels with nothing between them share the body that follows (case a: case b: ...), as in C.
+// break; leaves the switch, or the innermost loop when outside a switch.
+struct SwitchStmt : Stmt {
+    struct Case {
+        SourceLoc loc;
+        std::vector<ExprPtr> values;      // empty for default (unless "case a: default:")
+        bool isDefault = false;
+        std::unique_ptr<BlockStmt> body;
+        std::vector<int64_t> consts;      // set by Sema: each value, for an integer or enum switch
+    };
+    ExprPtr value;
+    std::vector<Case> cases;
+    explicit SwitchStmt(SourceLoc l) : Stmt(StmtKind::Switch, l) {}
+};
+
+// break; leaves the innermost switch, while, countup, countdown or iterate.
+struct BreakStmt : Stmt {
+    explicit BreakStmt(SourceLoc l) : Stmt(StmtKind::Break, l) {}
 };
 
 // --------------------------------------------------------------- declarations

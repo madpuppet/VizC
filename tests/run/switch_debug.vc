@@ -1,0 +1,24 @@
+// flags: --debug
+// The switch test in a debug build, which also reports any leak at exit. Must print exactly switch_debug.expected.
+import "imports/switch_cases.vc";
+
+void run()
+{
+    string out;
+    array<i32> ns = { 0, 1, 3, -1, 100, 200, 7 };
+    iterate<i, n> ns { describe(n, out); print("{} ", out); };
+    print("\n");
+    print("{} {} {} {}\n", colourCode(Colour.red), colourCode(Colour.green), colourCode(Colour.blue), colourCode(Colour.black));
+    print("{} {} {}\n", sizeCode(0), sizeCode(255), sizeCode(7));
+    strings();
+    small();
+    loops();
+};
+
+i32 main()
+{
+    run();
+    // 1: the runtime's own block, made the first time a mutex is locked
+    print("leaks {}\n", heapAllocations());
+    return 0;
+};

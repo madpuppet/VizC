@@ -40,8 +40,9 @@ and `tests/run/*.vc` are working examples. Check them when this skill doesn't co
    which frees what it owns and empties `n`. `new` can only be bound (reference, reference field, `pointer`,
    `T&` argument, returned reference). `delete` takes a reference variable, reference field or `pointer`.
    `--debug` catches double deletes and deletes of non-new objects (exit 3) and lists leaks at exit.
-7. **The language is missing several C features.** There are no pointers, `for`, `break`, `continue`
-   or `switch`. Use `countup`/`countdown`/`while`/`iterate`, plus a flag or an early `return`.
+7. **The language is missing several C features.** There are no pointers, `for` or `continue`.
+   Use `countup`/`countdown`/`while`/`iterate`, with `break;` to leave early.
+   `switch` has no fall-through: each case ends at the next label (see Statements).
 8. **Declaration order doesn't matter, and there are no headers.** `import "other.vc";` (top level, path
    relative to the importing file, then `-I<dir>` folders) brings in another file's structs, enums, function
    types, globals, functions and externs. Each file is read once even if imported repeatedly or in a circle.
@@ -132,6 +133,11 @@ i32 main()
 
 - `if (c) { } elif (c) { } else { };`: `elif` and `else` are optional.
 - `while (c) { };`
+- `switch (v) { case 1: ... case 2, 3: ... default: ... };` on an integer, enum (`case Colour.red:`) or
+  string (`case "quit":`). Case values are constants, each used once. There's no fall-through, so `break;` is
+  optional. Stacked labels (`case a: case b: ...`) share a body, and `case x: break;` does nothing. Ends with `};`.
+- `break;` leaves the innermost `switch`, `while`, `countup`, `countdown` or `iterate`. Inside a switch it leaves
+  the switch, not the loop around it.
 - `countup<i> first..last step n { };` counts up while `i <= last`; `n > 0`, default 1.
   `countdown<i> first..last step n { };` counts down while `i >= last`; `n < 0`, default -1.
   - The index takes the bounds' integer type, and the bounds and step are read once.

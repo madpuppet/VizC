@@ -1,0 +1,2 @@
+// expect: integer literal 256 does not fit in u8
+i32 main() { u8 x = 1; switch (x) { case 256: return 1; }; return 0; };

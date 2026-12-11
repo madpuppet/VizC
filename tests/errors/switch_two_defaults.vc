@@ -1,0 +1,5 @@
+// expect: switch has two defaults (the other is at line 3)
+i32 main() { i32 x = 1; switch (x) {
+    default: return 1;
+    case 2: default: return 2;
+}; return 0; };

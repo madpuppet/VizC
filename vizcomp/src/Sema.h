@@ -47,6 +47,7 @@ private:
 
     void checkBlock(BlockStmt& b, bool newScope);
     void checkStmt(Stmt& s);
+    void checkSwitch(SwitchStmt& sw);
     void checkExpr(ExprPtr& e); // checks e, then sets its value category
     void checkExprKind(ExprPtr& e);
     ValueCat category(const Expr& e) const;
@@ -81,8 +82,12 @@ private:
     std::vector<std::unordered_map<std::string, VarSymbol*>> scopes_;
     std::unordered_map<std::string, int> localNameCounts_;
     FuncDecl* curFn_ = nullptr;
-    bool afterReturn_ = false;
+    bool afterReturn_ = false; // control can't reach here (after return or break)
+    const char* stopWord_ = "return"; // what made it so, for the unreachable-code warning
     bool warnedUnreachable_ = false;
+    // The open switches and loops that break; can leave, innermost last; broken: a break left this one.
+    struct BreakTarget { bool broken = false; };
+    std::vector<BreakTarget> breakTargets_;
 
     // While a lambda body is checked, the enclosing functions' state waits here.
     struct FnState {
@@ -90,6 +95,7 @@ private:
         std::unordered_map<std::string, int> localNameCounts;
         FuncDecl* fn;
         bool afterReturn, warnedUnreachable;
+        std::vector<BreakTarget> breakTargets;
     };
     std::vector<FnState> outer_;
     Module* module_ = nullptr;

@@ -1,0 +1,157 @@
+// switch on integers, enums and strings, and break out of switches and loops: shared by switch.vc (release)
+// and switch_debug.vc (--debug).
+
+enum Colour { red, green, blue, black = 10 };
+enum Small : u8 { lo, mid = 128, hi = 255 };
+
+void describe(i32 n, string &out)
+{
+    switch (n)
+    {
+        case 0:
+            out = "zero";
+        case 1, 2, 3:
+            out = "small";
+        case -1:
+            out = "minus one";
+        case 100:
+        case 200:
+            out = "round";             // stacked labels share this body
+        default:
+            out = "other";
+    };
+};
+
+i32 colourCode(Colour c)
+{
+    switch (c)
+    {
+        case Colour.red: return 1;
+        case Colour.green: return 2;
+        case Colour.blue:
+            break;                     // leaves the switch, so the function goes on
+        default: return 99;
+    };
+    return 3;
+};
+
+// Every case returns and there's a default, so nothing is needed after the switch.
+i32 sizeCode(u8 b)
+{
+    switch (b)
+    {
+        case 0: return 0;
+        case 255: return 2;
+        default: return 1;
+    };
+};
+
+i32 command(string &cmd)
+{
+    switch (cmd)
+    {
+        case "stop", "halt": return 0;
+        case "go": return 1;
+        case "": return -1;
+        default: return 2;
+    };
+};
+
+void strings()
+{
+    array<string> words = { "go", "stop", "halt", "", "Go", "goo", "g" };
+    iterate<i, w&> words { print("'{}'={} ", w, command(w)); };
+    print("\n");
+    string prefix = "st";
+    switch (prefix + "op")                // a temporary string is built, compared and freed
+    {
+        case "stop": print("built stop\n");
+        default: print("built other\n");
+    };
+};
+
+void small()
+{
+    Small s = Small.hi;
+    switch (s)
+    {
+        case Small.lo: print("lo\n");
+        case Small.mid: print("mid\n");
+        case Small.hi: print("hi\n");
+    };
+    u64 big = 0xFFFFFFFFFFFFFFFF;
+    switch (big)
+    {
+        case 0xFFFFFFFFFFFFFFFF: print("u64 max\n");
+        default: print("not max\n");
+    };
+    i8 neg = -128;
+    switch (neg)
+    {
+        case -128: print("i8 min\n");
+        case 127: print("i8 max\n");
+    };
+};
+
+void loops()
+{
+    // break leaves the innermost loop
+    i32 n = 0;
+    while (true)
+    {
+        n += 1;
+        if (n == 5) { break; };
+    };
+    print("while stopped at {}\n", n);
+
+    countup<i> 1..100
+    {
+        if (i * i > 50) { print("countup stopped at {}\n", i); break; };
+    };
+    countdown<i> 10..0
+    {
+        if (i == 7) { break; };
+        print("{} ", i);
+    };
+    print("\n");
+
+    array<string> names = { "a", "b", "stop", "c" };
+    iterate<i, name> names             // a copied string item is freed when break leaves
+    {
+        if (name.size() > 1) { break; };
+        print("{} ", name);
+    };
+    print("\n");
+
+    // inside a switch, break leaves the switch, not the loop around it
+    countup<i> 1..4
+    {
+        switch (i)
+        {
+            case 2:
+                print("two ");
+                break;
+            case 3:
+                countup<j> 1..10 { if (j == 2) { break; }; print("j{} ", j); };
+            default:
+                print("{} ", i);
+        };
+    };
+    print("\n");
+
+    // break from inside nested blocks and a lock releases them on the way out
+    mutex m;
+    i32 tries = 0;
+    while (tries < 10)
+    {
+        string label = "try";
+        lock (m)
+        {
+            string inner = label + "!";
+            tries += 1;
+            if (tries == 3) { break; };
+        };
+    };
+    lock (m) { print("tries {}, the lock was released\n", tries); };
+};
+

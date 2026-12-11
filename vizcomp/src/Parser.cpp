@@ -389,6 +389,14 @@ StmtPtr Parser::parseStmt() {
     if (t.kind == Tok::KwIterate) return parseIterate();
     if (t.kind == Tok::KwCountUp || t.kind == Tok::KwCountDown) return parseLoop();
     if (t.kind == Tok::KwWhile) return parseWhile();
+    if (t.kind == Tok::KwSwitch) return parseSwitch();
+    if (t.kind == Tok::KwCase || t.kind == Tok::KwDefault)
+        fail(t.loc, "'" + t.text + "' outside a switch");
+    if (t.kind == Tok::KwBreak) {
+        SourceLoc loc = advance().loc;
+        expect(Tok::Semi, "after break");
+        return std::make_unique<BreakStmt>(loc);
+    }
     if (t.kind == Tok::KwElif || t.kind == Tok::KwElse)
         fail(t.loc, "'" + t.text + "' without an 'if' (did a ';' end the if statement early?)");
     if (t.kind == Tok::Semi) {
@@ -555,6 +563,51 @@ StmtPtr Parser::parseWhile() {
     expect(Tok::RParen, "to close the condition");
     s->body = parseBlock();
     expect(Tok::Semi, "after while statement (it ends with '};')");
+    return s;
+}
+
+// switch (value) { case a: ... case b, c: ... default: ... };
+// Labels with nothing between them share the body that follows: case a: case b: ...
+StmtPtr Parser::parseSwitch() {
+    const Token& kw = expect(Tok::KwSwitch, "");
+    auto s = std::make_unique<SwitchStmt>(kw.loc);
+    expect(Tok::LParen, "after 'switch', as in switch (x)");
+    s->value = parseExpr();
+    expect(Tok::RParen, "to close switch (...)");
+    expect(Tok::LBrace, "to open the switch's cases");
+    SwitchStmt::Case pending; // labels waiting for a body
+    bool havePending = false;
+    while (!check(Tok::RBrace) && !check(Tok::Eof)) {
+        if (check(Tok::KwCase) || check(Tok::KwDefault)) {
+            const Token& label = advance();
+            if (!havePending) {
+                pending = SwitchStmt::Case();
+                pending.loc = label.loc;
+                havePending = true;
+            }
+            if (label.kind == Tok::KwDefault) {
+                pending.isDefault = true;
+            } else {
+                do pending.values.push_back(parseExpr());
+                while (match(Tok::Comma));
+            }
+            expect(Tok::Colon, label.kind == Tok::KwDefault ? "after 'default'" : "after the case value, as in case 1:");
+            if (check(Tok::KwCase) || check(Tok::KwDefault)) continue; // stacked labels share the next body
+            pending.body = std::make_unique<BlockStmt>(peek().loc);
+            while (!check(Tok::KwCase) && !check(Tok::KwDefault) && !check(Tok::RBrace) && !check(Tok::Eof))
+                pending.body->stmts.push_back(parseStmt());
+            s->cases.push_back(std::move(pending));
+            havePending = false;
+            continue;
+        }
+        fail(peek().loc, "expected 'case' or 'default' in the switch, found '" + peek().text + "'");
+    }
+    if (havePending) { // labels at the very end: they do nothing
+        pending.body = std::make_unique<BlockStmt>(peek().loc);
+        s->cases.push_back(std::move(pending));
+    }
+    expect(Tok::RBrace, "to close the switch");
+    expect(Tok::Semi, "after switch statement (it ends with '};')");
     return s;
 }
 
@@ -843,3 +896,4 @@ ExprPtr Parser::parsePrimary() {
 }
 
 } // namespace viz
+

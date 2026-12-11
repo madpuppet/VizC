@@ -901,6 +901,12 @@ void* vizc_str_cstr(vizc_str* s) {
     return s->data;
 }
 
+/* switch on a string: 1 if s holds exactly the len bytes at bytes (a case's literal). */
+i32 vizc_str_equals(const vizc_str* s, const char* bytes, u64 len) {
+    if ((u64)s->size != len) return 0;
+    return len == 0 || memcmp(s->data, bytes, (usize)len) == 0;
+}
+
 /* s.endswith(suffix): 1 if s's last len bytes are suffix's (an empty suffix always matches). */
 i32 vizc_str_endswith(const vizc_str* s, const char* suffix, u64 len) {
     u64 n = (u64)s->size;

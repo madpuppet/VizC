@@ -175,6 +175,11 @@ private:
     // Values owned by each open block (function values and strings) with the runtime function that releases them.
     std::vector<std::vector<std::pair<std::string, const Type*>>> owned_;
     const TypeRef* curRet_ = nullptr; // the return type of the function being emitted
+    // The open switches and loops break; can leave, innermost last: the label after it, the number of owned_
+    // scopes open outside it (break releases the rest), and whether a break went there.
+    struct BreakTarget { std::string label; size_t depth; bool used = false; };
+    std::vector<BreakTarget> breakTargets_;
+    void emitSwitch(const SwitchStmt& sw);
     bool terminated_ = false;
 };
 

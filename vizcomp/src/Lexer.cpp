@@ -51,6 +51,10 @@ const char* tokName(Tok t) {
     case Tok::KwNew: return "'new'";
     case Tok::KwDelete: return "'delete'";
     case Tok::KwAtomic: return "'atomic'";
+    case Tok::KwSwitch: return "'switch'";
+    case Tok::KwCase: return "'case'";
+    case Tok::KwDefault: return "'default'";
+    case Tok::KwBreak: return "'break'";
     case Tok::KwUnion: return "'union'";
     case Tok::KwHashtable: return "'hashtable'";
     case Tok::KwPointer: return "'pointer'";
@@ -346,6 +350,7 @@ Token Lexer::lexIdentOrKeyword() {
         {"false", Tok::KwFalse},   {"bool", Tok::KwBool},     {"array", Tok::KwArray}, {"cast", Tok::KwCast},
         {"iterate", Tok::KwIterate}, {"countup", Tok::KwCountUp}, {"countdown", Tok::KwCountDown}, {"while", Tok::KwWhile}, {"enum", Tok::KwEnum}, {"typedef", Tok::KwTypedef}, {"nullptr", Tok::KwNullptr}, {"new", Tok::KwNew}, {"delete", Tok::KwDelete}, {"atomic", Tok::KwAtomic},
         {"hashtable", Tok::KwHashtable}, {"pointer", Tok::KwPointer}, {"union", Tok::KwUnion},
+        {"switch", Tok::KwSwitch}, {"case", Tok::KwCase}, {"default", Tok::KwDefault}, {"break", Tok::KwBreak},
     };
     Token t;
     t.loc = loc_;

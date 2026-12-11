@@ -1,0 +1,2 @@
+// expect: a case of a string switch must be a string literal
+i32 main() { string s = "a"; string t = "a"; switch (s) { case t: return 1; }; return 0; };

@@ -1,0 +1,4 @@
+// expect: cannot implicitly convert Shape to Colour in case value
+enum Colour { red, green };
+enum Shape { box, ball };
+i32 main() { Colour c; switch (c) { case Shape.box: return 1; }; return 0; };

@@ -1,0 +1,3 @@
+// expect: function 'f' must end with a return statement
+i32 f(i32 x) { switch (x) { case 1: return 1; case 2: break; default: return 3; }; };
+i32 main() { return f(1); };

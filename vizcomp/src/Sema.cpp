@@ -1,4 +1,5 @@
 #include "Sema.h"
+#include <map>
 #include <set>
 #include <algorithm>
 #include <cmath>
@@ -1420,7 +1421,7 @@ void Sema::checkBlock(BlockStmt& b, bool newScope) {
 
 void Sema::checkStmt(Stmt& s) {
     if (afterReturn_ && !warnedUnreachable_ && !(s.kind == StmtKind::Block && static_cast<BlockStmt&>(s).stmts.empty())) {
-        diag_.warning(s.loc, "unreachable code after return");
+        diag_.warning(s.loc, std::string("unreachable code after ") + stopWord_);
         warnedUnreachable_ = true;
     }
     switch (s.kind) {
@@ -1609,8 +1610,17 @@ void Sema::checkStmt(Stmt& s) {
             diag_.error(r.loc, "function '" + curFn_->name + "' must return a value of type " + rt->name);
         }
         afterReturn_ = true;
+        stopWord_ = "return";
         break;
     }
+    case StmtKind::Break: {
+        if (breakTargets_.empty()) diag_.error(s.loc, "break outside a loop or switch");
+        else breakTargets_.back().broken = true;
+        afterReturn_ = true;
+        stopWord_ = "break";
+        break;
+    }
+    case StmtKind::Switch: checkSwitch(static_cast<SwitchStmt&>(s)); break;
     case StmtKind::If: {
         auto& is = static_cast<IfStmt&>(s);
         // The if statement returns on every path only if every branch returns and there is an else.
@@ -1705,7 +1715,9 @@ void Sema::checkStmt(Stmt& s) {
         if (it.indexName != it.itemName) scopes_.back()[it.itemName] = &it.itemSym;
         bool before = afterReturn_;
         afterReturn_ = false;
+        breakTargets_.emplace_back();
         checkBlock(*it.body, false);
+        breakTargets_.pop_back();
         afterReturn_ = before; // the body may run zero times
         scopes_.pop_back();
         break;
@@ -1766,7 +1778,9 @@ void Sema::checkStmt(Stmt& s) {
         scopes_.back()[lp.indexName] = &lp.indexSym;
         bool before = afterReturn_;
         afterReturn_ = false;
+        breakTargets_.emplace_back();
         checkBlock(*lp.body, false);
+        breakTargets_.pop_back();
         afterReturn_ = before; // the body may run zero times
         scopes_.pop_back();
         break;
@@ -1778,7 +1792,9 @@ void Sema::checkStmt(Stmt& s) {
             diag_.error(w.cond->loc, "a condition must be a bool, not " + w.cond->type->name + "; compare it, e.g. (x != 0)");
         bool before = afterReturn_;
         afterReturn_ = false;
+        breakTargets_.emplace_back();
         checkBlock(*w.body, true);
+        breakTargets_.pop_back();
         afterReturn_ = before; // the body may run zero times
         break;
     }
@@ -3374,9 +3390,12 @@ void Sema::checkLambda(LambdaExpr& l, const Type* fnType) {
                                "' takes " + std::to_string(sig.params.size()));
 
     // The body is checked like a separate function that sees only its captures, parameters and globals.
-    outer_.push_back({std::move(scopes_), std::move(localNameCounts_), curFn_, afterReturn_, warnedUnreachable_});
+    outer_.push_back({std::move(scopes_), std::move(localNameCounts_), curFn_, afterReturn_, warnedUnreachable_,
+                      std::move(breakTargets_)});
+    breakTargets_.clear(); // break can't leave the lambda
     checkFunction(fn, &l.captures);
     FnState& st = outer_.back();
+    breakTargets_ = std::move(st.breakTargets);
     scopes_ = std::move(st.scopes);
     localNameCounts_ = std::move(st.localNameCounts);
     curFn_ = st.fn;
@@ -3545,6 +3564,79 @@ bool evalConstant(const Expr& e, ConstValue& out, Diagnostics* diag) {
         if (diag) diag->error(e.loc, "initialisers outside functions must be constant expressions");
         return false;
     }
+}
+
+// ---------------------------------------------------------------- switch
+
+// switch (value) { case a: ... default: ... };  value is an integer, an enum or a string, and each case value a
+// constant of that type (a string literal for a string), with no value twice.
+void Sema::checkSwitch(SwitchStmt& sw) {
+    checkExpr(sw.value);
+    const Type* t = sw.value->type;
+    if (t && !t->isString() && !requireValue(*sw.value, "the switch value")) t = nullptr;
+    if (t && !t->isInteger() && !t->isEnum() && !t->isString()) {
+        diag_.error(sw.value->loc, "switch needs an integer, an enum or a string, not " + t->name +
+                                       (t->isBool() ? "; use if" : ""));
+        t = nullptr;
+    }
+    std::map<int64_t, SourceLoc> seen;
+    std::map<std::string, SourceLoc> seenStrings;
+    const SwitchStmt::Case* defaultCase = nullptr;
+    auto dup = [&](SourceLoc at, SourceLoc first, const std::string& what) {
+        diag_.error(at, "case " + what + " is already used at line " + std::to_string(first.line));
+    };
+    bool before = afterReturn_, all = true;
+    for (auto& c : sw.cases) {
+        if (c.isDefault) {
+            if (defaultCase)
+                diag_.error(c.loc, "switch has two defaults (the other is at line " + std::to_string(defaultCase->loc.line) + ")");
+            defaultCase = &c;
+        }
+        for (auto& v : c.values) {
+            if (t && t->isString()) {
+                if (v->kind != ExprKind::StringLit) {
+                    diag_.error(v->loc, "a case of a string switch must be a string literal, as in case \"stop\":");
+                    continue;
+                }
+                checkExpr(v);
+                auto& lit = static_cast<StringLitExpr&>(*v);
+                auto [it, fresh] = seenStrings.emplace(lit.value, v->loc);
+                if (!fresh) dup(v->loc, it->second, "\"" + lit.value + "\"");
+                continue;
+            }
+            checkExpr(v);
+            if (!t || !v->type) continue;
+            if (!coerce(v, t, "case value")) continue;
+            ConstValue cv;
+            if (!evalConstant(*v, cv, nullptr) || cv.isFloat) {
+                diag_.error(v->loc, std::string("a case value must be a constant: ") +
+                                        (t->isEnum() ? "an enum value, as in case " + t->name + "." +
+                                                           (t->enumDecl && !t->enumDecl->entries.empty()
+                                                                ? t->enumDecl->entries[0].name : std::string("value")) + ":"
+                                                     : std::string("a literal, as in case 3:")));
+                continue;
+            }
+            if (t->isInteger()) wrapTo(cv, t);
+            c.consts.push_back(cv.i);
+            auto [it, fresh] = seen.emplace(cv.i, v->loc);
+            if (!fresh) {
+                std::string shown = t->isSigned ? std::to_string(cv.i) : std::to_string(static_cast<uint64_t>(cv.i));
+                if (t->isEnum() && t->enumDecl)
+                    for (auto& e : t->enumDecl->entries)
+                        if (e.value == cv.i) { shown = t->name + "." + e.name; break; }
+                dup(v->loc, it->second, shown);
+            }
+        }
+        afterReturn_ = false;
+        breakTargets_.emplace_back();
+        checkBlock(*c.body, true);
+        bool broken = breakTargets_.back().broken;
+        breakTargets_.pop_back();
+        // This case leaves the function only if it ends in a return (a break goes on after the switch).
+        all = all && afterReturn_ && !broken;
+    }
+    // The switch returns on every path only if there's a default and every case returns.
+    afterReturn_ = before || (all && defaultCase);
 }
 
 } // namespace viz

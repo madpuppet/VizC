@@ -1,0 +1,10 @@
+// expect: case 2 is already used at line 6
+i32 main()
+{
+    i32 x = 2;
+    switch (x) {
+        case 1, 2: return 1;
+        case 2: return 2;
+    };
+    return 0;
+};

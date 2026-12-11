@@ -1,0 +1,2 @@
+// expect: break outside a loop or switch
+i32 main() { break; return 0; };

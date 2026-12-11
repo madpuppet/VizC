@@ -201,6 +201,7 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
                 "declare void @vizc_str_lower(ptr)\n"
                 "declare i32 @vizc_str_endswith(ptr, ptr, i64)\n"
                 "declare i32 @vizc_str_endswith_str(ptr, ptr)\n"
+                "declare i32 @vizc_str_equals(ptr, ptr, i64)\n"
                 "declare ptr @vizc_str_cstr(ptr)\n"
                 "%vizc.fmtspec = type { i32, i32, i8, i8, i8, i8, i8, i8 } ; width, precision, fill, align, sign, #, 0, type\n"
                 "declare void @vizc_fmt_int(ptr, i64, i32, ptr)\n"
@@ -827,6 +828,15 @@ void IrGen::emitStmt(const Stmt& s) {
         break;
     }
     case StmtKind::Delete: emitDelete(static_cast<const DeleteStmt&>(s)); break;
+    case StmtKind::Switch: emitSwitch(static_cast<const SwitchStmt&>(s)); break;
+    case StmtKind::Break: { // releases what the scopes inside the switch or loop own, then jumps past its end
+        BreakTarget& t = breakTargets_.back();
+        releaseScopes(t.depth);
+        body_ << "  br label %" << t.label << "\n";
+        t.used = true;
+        terminated_ = true;
+        break;
+    }
     case StmtKind::Lock: { // lock (m) { ... }: a scope whose only owned value unlocks m when it ends, however it ends
         auto& l = static_cast<const LockStmt&>(s);
         std::string m = emitAddr(*l.mutex), slot = tempSlot(Type::lockGuard());
@@ -981,7 +991,8 @@ void IrGen::emitStmt(const Stmt& s) {
             body_ << "  " << data << " = load ptr, ptr " << dataPtr << ", align 8\n";
             body_ << "  " << p << " = getelementptr inbounds " << et->llvmName << ", ptr " << data << ", i64 " << i << "\n";
         }
-        // A copied item that owns heap memory is the pass's own, freed when the pass ends.
+        // A copied item that owns heap memory is the pass's own, freed when the pass ends (or a break leaves).
+        breakTargets_.push_back({end, owned_.size()});
         owned_.emplace_back();
         if (it.itemSym.isRef) {
             body_ << "  store ptr " << p << ", ptr " << it.itemSym.irName << ", align 8\n";
@@ -990,6 +1001,7 @@ void IrGen::emitStmt(const Stmt& s) {
             if (needsDrop(et)) owned_.back().push_back({it.itemSym.irName, et});
         }
         emitStmt(*it.body);
+        breakTargets_.pop_back();
         if (!terminated_) {
             releaseScopes(owned_.size() - 1);
             body_ << "  br label %" << next << "\n";
@@ -1047,7 +1059,9 @@ void IrGen::emitStmt(const Stmt& s) {
         std::string i = tmp();
         body_ << "  " << i << " = load " << ty << ", ptr " << ctr << al << "\n";
         body_ << "  store " << ty << " " << i << ", ptr " << lp.indexSym.irName << al << "\n";
+        breakTargets_.push_back({end, owned_.size()});
         emitStmt(*lp.body);
+        breakTargets_.pop_back();
         if (!terminated_) body_ << "  br label %" << next << "\n";
         startBlock(next);
         std::string i2 = tmp(), left = tmp(), done = tmp(), i3 = tmp();
@@ -1073,7 +1087,9 @@ void IrGen::emitStmt(const Stmt& s) {
         std::string c = emitExpr(*w.cond);
         body_ << "  br i1 " << c << ", label %" << bodyL << ", label %" << end << "\n";
         startBlock(bodyL);
+        breakTargets_.push_back({end, owned_.size()});
         emitStmt(*w.body);
+        breakTargets_.pop_back();
         if (!terminated_) body_ << "  br label %" << cond << "\n";
         startBlock(end);
         break;
@@ -1099,6 +1115,60 @@ void IrGen::emitStmt(const Stmt& s) {
         break;
     }
     }
+}
+
+// switch (v) { case a: ... default: ... };  An integer or enum switch is an LLVM switch on the value. A string
+// switch first compares the string with each case's literal, picking the number of the case that matches (or -1),
+// then switches on that. Each case's body ends by jumping past the switch; break; does the same from inside it.
+void IrGen::emitSwitch(const SwitchStmt& sw) {
+    std::string end = newLabel("switch.end");
+    std::vector<std::string> labels;
+    std::string defaultLabel = end;
+    for (auto& c : sw.cases) {
+        labels.push_back(newLabel(c.isDefault ? "switch.default" : "switch.case"));
+        if (c.isDefault) defaultLabel = labels.back();
+    }
+    const Type* t = sw.value->type;
+    std::ostringstream arms;
+    if (t->isString()) {
+        std::vector<std::string> temps;
+        std::string p = stringPtr(*sw.value, temps);
+        std::string pick = "-1";
+        for (size_t k = 0; k < sw.cases.size(); ++k)
+            for (auto& v : sw.cases[k].values) {
+                auto& lit = static_cast<const StringLitExpr&>(*v);
+                std::string eq = tmp(), hit = tmp(), sel = tmp();
+                body_ << "  " << eq << " = call i32 @vizc_str_equals(ptr " << p << ", ptr " << lit.irName << ", i64 "
+                      << lit.value.size() << ")\n";
+                body_ << "  " << hit << " = icmp ne i32 " << eq << ", 0\n";
+                body_ << "  " << sel << " = select i1 " << hit << ", i32 " << k << ", i32 " << pick << "\n";
+                pick = sel;
+            }
+        for (auto& tmpStr : temps) body_ << "  call void @vizc_str_release(ptr " << tmpStr << ")\n";
+        for (size_t k = 0; k < sw.cases.size(); ++k)
+            if (!sw.cases[k].values.empty()) arms << " i32 " << k << ", label %" << labels[k];
+        body_ << "  switch i32 " << pick << ", label %" << defaultLabel << " [" << arms.str() << " ]\n";
+    } else {
+        std::string v = emitExpr(*sw.value);
+        for (size_t k = 0; k < sw.cases.size(); ++k)
+            for (int64_t c : sw.cases[k].consts) arms << " " << t->llvmName << " " << c << ", label %" << labels[k];
+        // One line, so a debug location can go on the end of it.
+        body_ << "  switch " << t->llvmName << " " << v << ", label %" << defaultLabel << " [" << arms.str() << " ]\n";
+    }
+    bool reachesEnd = defaultLabel == end;
+    breakTargets_.push_back({end, owned_.size()});
+    for (size_t k = 0; k < sw.cases.size(); ++k) {
+        startBlock(labels[k]);
+        emitStmt(*sw.cases[k].body);
+        if (!terminated_) {
+            body_ << "  br label %" << end << "\n";
+            reachesEnd = true;
+        }
+    }
+    if (breakTargets_.back().used) reachesEnd = true;
+    breakTargets_.pop_back();
+    if (reachesEnd) startBlock(end);
+    else terminated_ = true; // every case returned
 }
 
 // ---------------------------------------------------------------- expressions
