@@ -4,7 +4,7 @@
 //   - its values as a tree: every global, every value it passed to inspect(x), and its new objects by type;
 //     click a + to open a struct, array or hashtable, right-click a value to pin it in the watches;
 //   - its new objects counted by type;
-//   - its heat map (--heatmap) as a grid, a block per function from dark (cold) to yellow (hot);
+//   - its heat map (--heatmap) as a grid, a block per function from green (cold) to red (hot);
 //   - its functions' heat (--heatmap), and time per frame in microseconds and calls per frame (--profile), slowest
 //     first.
 // Pause holds the program in its next vizc_frame() call, Step lets one frame run, Next switches program.
@@ -557,14 +557,14 @@ void drawFunctions(Ui &ui, State &s, Data &d, f32 x, f32 y, f32 w, f32 h)
     };
 };
 
-// A heat_map byte as a colour: dark when cold (not run in 255 frames), yellow when hot (ran this frame).
+// A heat_map byte as a colour: green when cold (0: not run in 255 frames), red when hot (255: ran this frame).
 SDL_Color heatColour(u8 heat)
 {
     i32 h = cast<i32>(heat);
-    return rgb(cast<u8>(26 + h * 229 / 255), cast<u8>(24 + h * 196 / 255), cast<u8>(36 - h * 4 / 255));
+    return rgb(cast<u8>(40 + h * 195 / 255), cast<u8>(190 - h * 150 / 255), cast<u8>(60 - h * 20 / 255));
 };
 
-// The heat map as a grid: a block per function, in id order, from dark (cold) to yellow (hot). Hovering a block names
+// The heat map as a grid: a block per function, in id order, from green (cold) to red (hot). Hovering a block names
 // its function.
 void drawHeatGrid(Ui &ui, State &s, Data &d, f32 x, f32 y, f32 w, f32 h)
 {
