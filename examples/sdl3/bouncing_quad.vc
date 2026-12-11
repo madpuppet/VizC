@@ -5,6 +5,8 @@
 // method sets its heat_map byte to 255 when it runs, and the loop calls vizc_frame() once per frame to cool them.
 // The panel finds every function through reflection (globals.reflect.methods, and each struct's methods) and
 // draws a bar per function: full when it ran this frame, empty when it hasn't run in the last 255 frames.
+// build.ps1 also compiles with --profile, so every call adds its time to profile_map (published by vizc_frame());
+// beside each bar is the function's average time per frame, in milliseconds, refreshed four times a second.
 import "sdl3.vc";
 import "sdl3_ttf.vc";
 
@@ -26,7 +28,14 @@ struct Scene
 
     void destroy()
     {
-        if (heatRows.valid) { iterate<i, row&> heatRows { TTF_DestroyText(row.name); }; };
+        if (heatRows.valid)
+        {
+            iterate<i, row&> heatRows
+            {
+                TTF_DestroyText(row.name);
+                if (row.time.valid) { TTF_DestroyText(row.time); };
+            };
+        };
         if (heatTitle.valid) { TTF_DestroyText(heatTitle); };
         if (heatFont.valid) { TTF_CloseFont(heatFont); };
         if (label.valid) { TTF_DestroyText(label); };
@@ -42,11 +51,14 @@ struct Scene
     };
 };
 
-// One line of the heat map panel: a function's heat_map id, and its name as a TTF_Text made once.
+// One line of the heat map panel: a function's heat_map/profile_map id, its name as a TTF_Text made once, and its
+// time: the profile_map ticks added up since the time text was last refreshed.
 struct HeatRow
 {
     i32 id;
     TTF_Text name;
+    TTF_Text time;
+    i64 ticks;
 };
 
 // A row for every function and method with a heat_map id (all of them with --heatmap, none without), found
@@ -64,11 +76,13 @@ bool makeHeatRows(array<HeatRow> &rows, TTF_TextEngine engine, TTF_Font font)
                     string name = string.format("{}()", m.name);
                     if (t.id != globals.reflect.id) { name = string.format("{}.{}()", t.name, m.name); };
                     TTF_Text text = ttf_create_text(engine, font, name);
-                    if (!text.valid || !TTF_SetTextColor(text, 200, 205, 230, 255))
+                    TTF_Text time = ttf_create_text(engine, font, "-");
+                    if (!text.valid || !TTF_SetTextColor(text, 200, 205, 230, 255) ||
+                        !time.valid || !TTF_SetTextColor(time, 130, 230, 160, 255))
                     {
                       return false;
                     };
-                    rows.append({ m.id, text });
+                    rows.append({ m.id, text, time, 0 });
                 };
             };
         };
@@ -76,18 +90,42 @@ bool makeHeatRows(array<HeatRow> &rows, TTF_TextEngine engine, TTF_Font font)
     return true;
 };
 
-// Draws the heat map panel at (left, top): a bar per function, as long and as hot as its heat_map byte, then its name.
+// After vizc_frame(): adds the frame just finished (profile_map) to each row's running total.
+void addProfile(array<HeatRow> &rows)
+{
+    if (profile_map.size() == 0) { return; };   // not built with --profile
+    iterate<i, row&> rows { row.ticks += profile_map[row.id]; };
+};
+
+// Shows each row's average time per frame over the last `frames` frames, in milliseconds, and starts again.
+bool showProfile(array<HeatRow> &rows, i32 frames)
+{
+    if (profile_map.size() == 0 || frames <= 0) { return true; };
+    f64 ms = 1000.0 / cast<f64>(timer_ticks_per_second()) / cast<f64>(frames);
+    bool ok = true;
+    iterate<i, row&> rows
+    {
+        ok = ok && ttf_set_text(row.time, string.format("{:.3f}", cast<f64>(row.ticks) * ms));
+        row.ticks = 0;
+    };
+    return ok;
+};
+
+// Draws the heat map panel at (left, top): a bar per function, as long and as hot as its heat_map byte, then its
+// average time per frame (with --profile) and its name.
 bool drawHeatmap(SDL_Renderer renderer, array<HeatRow> &rows, TTF_Text title, f32 left, f32 top, f32 bottom)
 {
     f32 rowH = 17.0;
-    f32 barW = 70.0;                     // the name goes to the right of the bar, where it's always readable
+    f32 barW = 60.0;                     // the time and name go to the right of the bar, where they're always readable
+    f32 timeW = 52.0;
     bool ok = TTF_DrawRendererText(title, left, top);
     iterate<i, row&> rows
     {
         f32 y = top + 30.0 + rowH * cast<f32>(i);
         if (y + rowH <= bottom)
         {
-            i32 heat = cast<i32>(heat_map[row.id]);
+            i32 heat = 0;
+            if (heat_map.size() > 0) { heat = cast<i32>(heat_map[row.id]); };   // 0 unless built with --heatmap
             SDL_FRect track = { left, y + 1.0, barW, rowH - 2.0 };
             SDL_FRect bar = { left, y + 1.0, barW * cast<f32>(heat) / 255.0, rowH - 2.0 };
             // cold is dark blue, hot is orange-white
@@ -95,7 +133,8 @@ bool drawHeatmap(SDL_Renderer renderer, array<HeatRow> &rows, TTF_Text title, f3
                  SDL_SetRenderDrawColor(renderer, cast<u8>(40 + heat * 215 / 255), cast<u8>(30 + heat * 150 / 255),
                                         cast<u8>(120 - heat * 80 / 255), 255) &&
                  SDL_RenderFillRect(renderer, bar) &&
-                 TTF_DrawRendererText(row.name, left + barW + 8.0, y);
+                 TTF_DrawRendererText(row.time, left + barW + 8.0, y) &&
+                 TTF_DrawRendererText(row.name, left + barW + 8.0 + timeW, y);
         };
     };
     return ok;
@@ -166,7 +205,7 @@ i32 main(array<string> args)   // array<string> &args means the same
 
     i32 width = 800;                     // the quad's area; the heat map panel is to its right
     i32 height = 600;
-    i32 panelW = 240;
+    i32 panelW = 300;
     scene.window = sdl_create_window("VIZC bouncing quad", width + panelW, height, SDL_WindowFlags.borderless);
     if (!scene.window.valid)
     {
@@ -250,8 +289,10 @@ i32 main(array<string> args)   // array<string> &args means the same
     {
       return fail(scene, "heat map names");
     };
-    string heatTitle = string.format("heat map: {} functions", heatRows.size());
-    if (heat_map.size() == 0) { heatTitle = "heat map: build with --heatmap"; };
+    string heatTitle = string.format("heat map, ms per frame: {} functions", heatRows.size());
+    if (heat_map.size() == 0 && profile_map.size() == 0) { heatTitle = "build with --heatmap and --profile"; }
+    elif (profile_map.size() == 0) { heatTitle = string.format("heat map: {} functions", heatRows.size()); }
+    elif (heat_map.size() == 0) { heatTitle = string.format("ms per frame: {} functions", heatRows.size()); };
     scene.heatTitle = ttf_create_text(scene.engine, scene.smallFont, heatTitle);
     if (!scene.heatTitle.valid || !TTF_SetTextColor(scene.heatTitle, 150, 200, 255, 255))
     {
@@ -265,6 +306,8 @@ i32 main(array<string> args)   // array<string> &args means the same
     u64 start = SDL_GetTicks();
     u64 last = start;
     u64 lastStats = start;
+    u64 lastProfile = start;
+    i32 profileFrames = 0;               // frames added up since the times were last shown
     u64 runFor = 63500;                   // milliseconds
     i32 frames = 0;
     i32 bounces = 0;
@@ -275,10 +318,18 @@ i32 main(array<string> args)   // array<string> &args means the same
 
     while (running)
     {
-        vizc_frame();                    // a new frame: every function's heat goes down by one
+        vizc_frame();                    // a new frame: every function's heat goes down by one, and profile_map
+        addProfile(heatRows);            // holds the times of the frame just finished
+        profileFrames += 1;
         running = handleEvents(event, windowId);
 
         u64 now = SDL_GetTicks();
+        if (now - lastProfile >= 250)
+        {
+            if (!showProfile(heatRows, profileFrames)) { sdl_report("TTF_SetTextString"); running = false; result = 1; };
+            profileFrames = 0;
+            lastProfile = now;
+        };
         if (now - start >= runFor) { running = false; };
         f32 seconds = cast<f32>(now - last) / 1000.0;
         last = now;
