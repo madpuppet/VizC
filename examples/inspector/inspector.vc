@@ -544,8 +544,7 @@ void drawFunctions(Ui &ui, State &s, Data &d, f32 x, f32 y, f32 w, f32 h)
             string calls = "-";
             if (s.profileCount > 0)
             {
-                if (r.calls >= 100.0 || r.calls == 0.0) { calls = string.format("{:.0f}", r.calls); }
-                else { calls = string.format("{:.1f}", r.calls); };
+                calls = string.format("{}", cast<i64>(r.calls + 0.5));   // the average, to the nearest call
             };
             string callsPadded;
             padLeft(calls, 7, callsPadded);
