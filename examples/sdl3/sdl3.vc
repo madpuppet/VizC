@@ -70,9 +70,20 @@ enum SDL_Keycode : u32
     return_key = 0x0d,
     escape = 0x1b,
     space = 0x20,
+    a = 0x61,
+    c = 0x63,
+    d = 0x64,
     n = 0x6e,
     p = 0x70,
+    r = 0x72,
     s = 0x73,
+    w = 0x77,
+    x = 0x78,
+    z = 0x7a,
+    right = 0x4000004f,
+    left = 0x40000050,
+    down = 0x40000051,
+    up = 0x40000052,
 };
 
 struct SDL_CommonEvent

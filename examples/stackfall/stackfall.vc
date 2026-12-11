@@ -1,0 +1,745 @@
+// Stackfall: a falling-block puzzle game in VIZC, drawn with SDL3 and SDL3_ttf.
+// Blocks of four cells drop into a 10 x 20 well. Fill a row from wall to wall and it clears; the more rows cleared at
+// once, the more it scores. Every 10 rows the level goes up and the blocks fall faster. The game ends when a new block
+// has no room to enter the well.
+//
+//   Left / Right (or A / D)   move          Up / X / W   turn clockwise     Z   turn anticlockwise
+//   Down (or S)               drop faster   Space        drop at once       C   keep the block for later
+//   P                         pause         R            start again        Escape   quit
+//
+// Build and run with build.ps1 here (it compiles with --heatmap and --profile; -Inspect adds --inspect so the live
+// inspector in examples\inspector can watch the game's state, which it registers with inspect(game) below).
+import "../sdl3/sdl3.vc";
+import "../sdl3/sdl3_ttf.vc";
+
+// ------------------------------------------------------------------ the game, with no drawing
+
+i32 kWidth = 10;                         // the well, in cells
+i32 kHeight = 20;
+i32 kCells = 200;
+u64 kLockDelay = 500;                    // ms a block can rest on something before it locks
+i32 kLockResets = 15;                    // moves that restart the lock delay, per block
+u64 kClearTime = 320;                    // ms that full rows flash before they go
+
+enum Phase { playing, clearing, paused, over };
+
+// A falling block: its shape (0..6), how many quarter turns clockwise, and where its shape box's top left is.
+struct Block
+{
+    i32 kind = -1;
+    i32 turn;
+    i32 x;
+    i32 y;
+};
+
+// The cells of a shape, as x, y pairs inside its shape box, turned `turn` quarter turns clockwise.
+void shapeCells(i32 kind, i32 turn, array<i32, 8> &cells)
+{
+    i32 size = 3;
+    if (kind == 0) { cells = { 0, 1, 1, 1, 2, 1, 3, 1 }; size = 4; }          // a bar of four
+    elif (kind == 1) { cells = { 0, 0, 1, 0, 0, 1, 1, 1 }; size = 2; }       // a square
+    elif (kind == 2) { cells = { 1, 0, 0, 1, 1, 1, 2, 1 }; }                 // a tee
+    elif (kind == 3) { cells = { 1, 0, 2, 0, 0, 1, 1, 1 }; }                 // a step up
+    elif (kind == 4) { cells = { 0, 0, 1, 0, 1, 1, 2, 1 }; }                 // a step down
+    elif (kind == 5) { cells = { 0, 0, 0, 1, 1, 1, 2, 1 }; }                 // a hook left
+    else { cells = { 2, 0, 0, 1, 1, 1, 2, 1 }; };                            // a hook right
+    countup<t> 1..turn
+    {
+        countup<i> 0..3
+        {
+            i32 x = cells[i * 2];
+            i32 y = cells[i * 2 + 1];
+            cells[i * 2] = size - 1 - y;
+            cells[i * 2 + 1] = x;
+        };
+    };
+};
+
+// xorshift64: good enough to deal the blocks.
+struct Rng
+{
+    u64 state = 0x9E3779B97F4A7C15;
+
+    void seed(u64 s) { state = s ^ 0x9E3779B97F4A7C15; if (state == 0) { state = 1; }; };
+    u64 next()
+    {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        return state;
+    };
+    i32 below(i32 n) { return cast<i32>((next() >> 33) % cast<u64>(n)); };
+};
+
+struct Game
+{
+    array<i32, 200> well;                // row by row from the top: 0 is empty, otherwise the shape's kind + 1
+    Block current;
+    i32 next = -1;
+    i32 held = -1;
+    bool holdUsed;                       // a block can be kept only once until the next one locks
+    array<i32, 7> bag;                   // the shapes are dealt in shuffled sets of seven
+    i32 bagPos = 7;
+    Rng rng;
+    Phase phase = Phase.playing;
+    i32 score;
+    i32 rows;
+    i32 level = 1;
+    i32 best;
+    i32 blocks;                          // blocks dealt this game
+    u64 lastFall;
+    bool resting;                        // on the floor or the stack, waiting to lock
+    u64 restingSince;
+    i32 resets;
+    array<bool, 20> full;                // the rows flashing before they clear
+    i32 fullCount;
+    u64 clearStart;
+
+    i32 at(i32 x, i32 y) { return well[y * kWidth + x]; };
+
+    // True if block b is inside the well (it may stick out above the top) and on empty cells.
+    bool fits(Block &b)
+    {
+        array<i32, 8> cells;
+        shapeCells(b.kind, b.turn, cells);
+        countup<i> 0..3
+        {
+            i32 x = b.x + cells[i * 2];
+            i32 y = b.y + cells[i * 2 + 1];
+            if (x < 0 || x >= kWidth || y >= kHeight) { return false; };
+            if (y >= 0) { if (well[y * kWidth + x] != 0) { return false; }; };
+        };
+        return true;
+    };
+
+    i32 deal()
+    {
+        if (bagPos >= 7)
+        {
+            countup<i> 0..6 { bag[i] = i; };
+            countdown<i> 6..1
+            {
+                i32 j = rng.below(i + 1);
+                i32 t = bag[i];
+                bag[i] = bag[j];
+                bag[j] = t;
+            };
+            bagPos = 0;
+        };
+        i32 kind = bag[bagPos];
+        bagPos += 1;
+        return kind;
+    };
+
+    // Puts a block of `kind` at the top; the game is over if there's no room for it.
+    void enter(i32 kind, u64 now)
+    {
+        current = { kind, 0, 3, 0 };
+        if (kind == 0) { current.y = -1; };       // the bar's cells are on its box's second row
+        if (kind == 1) { current.x = 4; };
+        resting = false;
+        resets = 0;
+        lastFall = now;
+        blocks += 1;
+        if (!fits(current)) { gameOver(); };
+    };
+
+    void nextBlock(u64 now)
+    {
+        enter(next, now);
+        next = deal();
+        holdUsed = false;
+    };
+
+    void gameOver()
+    {
+        phase = Phase.over;
+        if (score > best) { best = score; };
+    };
+
+    void start(u64 now)
+    {
+        countup<i> 0..kCells - 1 { well[i] = 0; };
+        countup<i> 0..kHeight - 1 { full[i] = false; };
+        fullCount = 0;
+        score = 0;
+        rows = 0;
+        level = 1;
+        blocks = 0;
+        held = -1;
+        bagPos = 7;
+        phase = Phase.playing;
+        next = deal();
+        nextBlock(now);
+    };
+
+    // A move or turn that worked: a resting block gets more time, a limited number of times.
+    void moved(u64 now)
+    {
+        if (resting && resets < kLockResets) { restingSince = now; resets += 1; };
+    };
+
+    bool shift(i32 dx, i32 dy, u64 now)
+    {
+        Block b = current;
+        b.x += dx;
+        b.y += dy;
+        if (!fits(b)) { return false; };
+        current = b;
+        moved(now);
+        return true;
+    };
+
+    // Turns the block, nudging it sideways (or up) if it doesn't fit where it is.
+    bool turn(i32 by, u64 now)
+    {
+        if (current.kind == 1) { return true; };  // a square looks the same every way round
+        array<i32, 12> nudges = { 0, 0, -1, 0, 1, 0, 0, -1, -2, 0, 2, 0 };
+        countup<i> 0..5
+        {
+            Block b = current;
+            b.turn = (b.turn + by + 4) % 4;
+            b.x += nudges[i * 2];
+            b.y += nudges[i * 2 + 1];
+            if (fits(b))
+            {
+                current = b;
+                moved(now);
+                return true;
+            };
+        };
+        return false;
+    };
+
+    void softDrop(u64 now)
+    {
+        if (shift(0, 1, now)) { score += 1; lastFall = now; };
+    };
+
+    void hardDrop(u64 now)
+    {
+        i32 fell = 0;
+        while (shift(0, 1, now)) { fell += 1; };
+        score += fell * 2;
+        lock(now);
+    };
+
+    void hold(u64 now)
+    {
+        if (holdUsed) { return; };
+        i32 kept = current.kind;
+        if (held < 0) { nextBlock(now); } else { enter(held, now); };
+        held = kept;
+        holdUsed = true;
+    };
+
+    // Where the block would land: the ghost drawn under it.
+    Block landing()
+    {
+        Block b = current;
+        bool more = true;
+        while (more)
+        {
+            b.y += 1;
+            if (!fits(b)) { b.y -= 1; more = false; };
+        };
+        return b;
+    };
+
+    // Writes the block into the well, then flashes any full rows or brings in the next block.
+    void lock(u64 now)
+    {
+        array<i32, 8> cells;
+        shapeCells(current.kind, current.turn, cells);
+        bool above = false;
+        countup<i> 0..3
+        {
+            i32 x = current.x + cells[i * 2];
+            i32 y = current.y + cells[i * 2 + 1];
+            if (y < 0) { above = true; } else { well[y * kWidth + x] = current.kind + 1; };
+        };
+        if (above) { gameOver(); return; };      // it locked sticking out of the top
+
+        fullCount = 0;
+        countup<y> 0..kHeight - 1
+        {
+            bool all = true;
+            countup<x> 0..kWidth - 1 { if (at(x, y) == 0) { all = false; }; };
+            full[y] = all;
+            if (all) { fullCount += 1; };
+        };
+        current.kind = -1;
+        if (fullCount > 0)
+        {
+            phase = Phase.clearing;
+            clearStart = now;
+        }
+        else
+        {
+            nextBlock(now);
+        };
+    };
+
+    // Removes the full rows, moves the rest down and scores them.
+    void clearRows(u64 now)
+    {
+        i32 to = kHeight - 1;
+        countdown<y> kHeight - 1..0
+        {
+            if (!full[y])
+            {
+                if (to != y) { countup<x> 0..kWidth - 1 { well[to * kWidth + x] = well[y * kWidth + x]; }; };
+                to -= 1;
+            };
+            full[y] = false;
+        };
+        while (to >= 0)
+        {
+            countup<x> 0..kWidth - 1 { well[to * kWidth + x] = 0; };
+            to -= 1;
+        };
+        array<i32, 5> points = { 0, 100, 300, 500, 800 };
+        score += points[fullCount] * level;
+        rows += fullCount;
+        level = rows / 10 + 1;
+        fullCount = 0;
+        phase = Phase.playing;
+        nextBlock(now);
+    };
+
+    // ms between steps down: faster each level.
+    u64 fallTime()
+    {
+        i32 ms = 850 - (level - 1) * 75;
+        if (ms < 60) { ms = 60; };
+        return cast<u64>(ms);
+    };
+
+    // Moves time on to `now`: the block falls, rests and locks; full rows clear.
+    void update(u64 now)
+    {
+        if (phase == Phase.clearing)
+        {
+            if (now - clearStart >= kClearTime) { clearRows(now); };
+            return;
+        };
+        if (phase != Phase.playing) { return; };
+        Block below = current;
+        below.y += 1;
+        if (fits(below))
+        {
+            resting = false;
+            if (now - lastFall >= fallTime()) { current = below; lastFall = now; };
+        }
+        else
+        {
+            if (!resting) { resting = true; restingSince = now; };
+            if (now - restingSince >= kLockDelay) { lock(now); };
+        };
+    };
+
+    void togglePause(u64 now)
+    {
+        if (phase == Phase.playing) { phase = Phase.paused; }
+        elif (phase == Phase.paused) { phase = Phase.playing; lastFall = now; restingSince = now; };
+    };
+};
+
+// ------------------------------------------------------------------ input
+
+// Reads the events waiting and plays the keys; false once the window should close.
+bool handleEvents(SDL_Event &event, Game &game, u64 now)
+{
+    bool running = true;
+    while (SDL_PollEvent(event))
+    {
+        if (event.type == cast<u32>(SDL_EventType.quit)) { running = false; };
+        if (event.type == cast<u32>(SDL_EventType.key_down))
+        {
+            SDL_Keycode k = event.key.key;
+            bool again = event.key.repeat;       // held keys repeat; only moves and soft drops follow them
+            bool play = game.phase == Phase.playing;
+            if (k == SDL_Keycode.escape) { running = false; }
+            elif (k == SDL_Keycode.r && !again) { game.start(now); }
+            elif (k == SDL_Keycode.p && !again) { game.togglePause(now); }
+            elif (!play) { }
+            elif (k == SDL_Keycode.left || k == SDL_Keycode.a) { game.shift(-1, 0, now); }
+            elif (k == SDL_Keycode.right || k == SDL_Keycode.d) { game.shift(1, 0, now); }
+            elif (k == SDL_Keycode.down || k == SDL_Keycode.s) { game.softDrop(now); }
+            elif (again) { }
+            elif (k == SDL_Keycode.up || k == SDL_Keycode.x || k == SDL_Keycode.w) { game.turn(1, now); }
+            elif (k == SDL_Keycode.z) { game.turn(-1, now); }
+            elif (k == SDL_Keycode.space) { game.hardDrop(now); }
+            elif (k == SDL_Keycode.c) { game.hold(now); };
+        };
+    };
+    return running;
+};
+
+// ------------------------------------------------------------------ drawing
+
+f32 kCell = 30.0;                        // pixels per cell in the well
+f32 kWellX = 36.0;
+f32 kWellY = 36.0;
+f32 kSideX = 380.0;                      // the panel to the right of the well
+i32 kWindowW = 640;
+i32 kWindowH = 672;
+
+// Each shape's colour.
+SDL_Color shapeColour(i32 kind)
+{
+    if (kind == 0) { return { 255, 112, 102, 255 }; };   // coral
+    if (kind == 1) { return { 72, 214, 196, 255 }; };    // sea green
+    if (kind == 2) { return { 255, 196, 92, 255 }; };    // honey
+    if (kind == 3) { return { 110, 168, 255, 255 }; };   // cornflower
+    if (kind == 4) { return { 176, 232, 96, 255 }; };    // lime
+    if (kind == 5) { return { 255, 128, 200, 255 }; };   // pink
+    return { 168, 132, 255, 255 };                       // lavender
+};
+
+// c scaled by pct percent (over 100 lightens towards white).
+SDL_Color shade(SDL_Color c, i32 pct)
+{
+    if (pct <= 100)
+    {
+        return { cast<u8>(cast<i32>(c.r) * pct / 100), cast<u8>(cast<i32>(c.g) * pct / 100),
+                 cast<u8>(cast<i32>(c.b) * pct / 100), 255 };
+    };
+    i32 t = pct - 100;
+    return { cast<u8>(cast<i32>(c.r) + (255 - cast<i32>(c.r)) * t / 100),
+             cast<u8>(cast<i32>(c.g) + (255 - cast<i32>(c.g)) * t / 100),
+             cast<u8>(cast<i32>(c.b) + (255 - cast<i32>(c.b)) * t / 100), 255 };
+};
+
+void fill(SDL_Renderer r, SDL_Color c, f32 x, f32 y, f32 w, f32 h)
+{
+    SDL_FRect rect = { x, y, w, h };
+    SDL_SetRenderDrawColor(r, c.r, c.g, c.b, c.a);
+    SDL_RenderFillRect(r, rect);
+};
+
+void outline(SDL_Renderer r, SDL_Color c, f32 x, f32 y, f32 w, f32 h)
+{
+    SDL_FRect rect = { x, y, w, h };
+    SDL_SetRenderDrawColor(r, c.r, c.g, c.b, c.a);
+    SDL_RenderRect(r, rect);
+};
+
+// One cell: a dark rim, the colour, a light top edge and a small bright gem in the middle.
+void drawCell(SDL_Renderer r, SDL_Color c, f32 x, f32 y, f32 size)
+{
+    fill(r, shade(c, 45), x + 1.0, y + 1.0, size - 2.0, size - 2.0);
+    fill(r, c, x + 3.0, y + 3.0, size - 6.0, size - 6.0);
+    fill(r, shade(c, 160), x + 3.0, y + 3.0, size - 6.0, 2.0);
+    f32 gem = size / 4.0;
+    fill(r, shade(c, 135), x + (size - gem) / 2.0, y + (size - gem) / 2.0, gem, gem);
+};
+
+// A block's cells at the given cell size, its box's top left at (x, y); rows above the well's top are skipped when
+// clip is set.
+void drawBlock(SDL_Renderer r, Block &b, f32 x, f32 y, f32 size, bool clip)
+{
+    array<i32, 8> cells;
+    shapeCells(b.kind, b.turn, cells);
+    SDL_Color c = shapeColour(b.kind);
+    countup<i> 0..3
+    {
+        i32 cy = b.y + cells[i * 2 + 1];
+        if (!clip || cy >= 0)
+        {
+            drawCell(r, c, x + cast<f32>(b.x + cells[i * 2]) * size, y + cast<f32>(cy) * size, size);
+        };
+    };
+};
+
+// Where the block would land, as outlines.
+void drawGhost(SDL_Renderer r, Block &b)
+{
+    array<i32, 8> cells;
+    shapeCells(b.kind, b.turn, cells);
+    SDL_Color c = shade(shapeColour(b.kind), 55);
+    countup<i> 0..3
+    {
+        i32 cy = b.y + cells[i * 2 + 1];
+        if (cy >= 0)
+        {
+            f32 x = kWellX + cast<f32>(b.x + cells[i * 2]) * kCell;
+            f32 y = kWellY + cast<f32>(cy) * kCell;
+            outline(r, c, x + 2.0, y + 2.0, kCell - 4.0, kCell - 4.0);
+            outline(r, c, x + 3.0, y + 3.0, kCell - 6.0, kCell - 6.0);
+        };
+    };
+};
+
+// A shape centred in a w x h box at (x, y), for the next and kept panels.
+void drawPreview(SDL_Renderer r, i32 kind, f32 x, f32 y, f32 w, f32 h, bool dim)
+{
+    if (kind < 0) { return; };
+    array<i32, 8> cells;
+    shapeCells(kind, 0, cells);
+    i32 minX = 9;
+    i32 maxX = 0;
+    i32 minY = 9;
+    i32 maxY = 0;
+    countup<i> 0..3
+    {
+        if (cells[i * 2] < minX) { minX = cells[i * 2]; };
+        if (cells[i * 2] > maxX) { maxX = cells[i * 2]; };
+        if (cells[i * 2 + 1] < minY) { minY = cells[i * 2 + 1]; };
+        if (cells[i * 2 + 1] > maxY) { maxY = cells[i * 2 + 1]; };
+    };
+    f32 size = 22.0;
+    f32 left = x + (w - cast<f32>(maxX - minX + 1) * size) / 2.0;
+    f32 top = y + (h - cast<f32>(maxY - minY + 1) * size) / 2.0;
+    SDL_Color c = shapeColour(kind);
+    if (dim) { c = shade(c, 50); };
+    countup<i> 0..3
+    {
+        drawCell(r, c, left + cast<f32>(cells[i * 2] - minX) * size, top + cast<f32>(cells[i * 2 + 1] - minY) * size, size);
+    };
+};
+
+// The well: its frame, a faint grid, the settled cells (full rows flashing), the ghost and the falling block.
+void drawWell(SDL_Renderer r, Game &game, u64 now)
+{
+    f32 w = cast<f32>(kWidth) * kCell;
+    f32 h = cast<f32>(kHeight) * kCell;
+    fill(r, { 70, 78, 130, 255 }, kWellX - 6.0, kWellY - 6.0, w + 12.0, h + 12.0);
+    fill(r, { 14, 16, 30, 255 }, kWellX - 3.0, kWellY - 3.0, w + 6.0, h + 6.0);
+    fill(r, { 20, 23, 42, 255 }, kWellX, kWellY, w, h);
+    SDL_SetRenderDrawColor(r, 30, 34, 58, 255);
+    countup<x> 1..kWidth - 1 { f32 lx = kWellX + cast<f32>(x) * kCell; SDL_RenderLine(r, lx, kWellY, lx, kWellY + h - 1.0); };
+    countup<y> 1..kHeight - 1 { f32 ly = kWellY + cast<f32>(y) * kCell; SDL_RenderLine(r, kWellX, ly, kWellX + w - 1.0, ly); };
+
+    bool flashOn = ((now - game.clearStart) / 80) % 2 == 0;
+    countup<y> 0..kHeight - 1
+    {
+        bool flashing = game.phase == Phase.clearing && game.full[y];
+        countup<x> 0..kWidth - 1
+        {
+            i32 v = game.at(x, y);
+            if (v != 0)
+            {
+                SDL_Color c = shapeColour(v - 1);
+                if (game.phase == Phase.over) { c = shade(c, 40); };
+                if (flashing && flashOn) { c = { 250, 250, 255, 255 }; };
+                drawCell(r, c, kWellX + cast<f32>(x) * kCell, kWellY + cast<f32>(y) * kCell, kCell);
+            };
+        };
+    };
+
+    if (game.current.kind >= 0 && (game.phase == Phase.playing || game.phase == Phase.paused))
+    {
+        Block ghost = game.landing();
+        drawGhost(r, ghost);
+        drawBlock(r, game.current, kWellX, kWellY, kCell, true);
+    };
+};
+
+// ------------------------------------------------------------------ text
+
+// A TTF_Text showing a number, rebuilt only when the number changes.
+struct NumberText
+{
+    TTF_Text text;
+    i32 shown = -1;
+
+    bool show(i32 value)
+    {
+        if (value == shown) { return true; };
+        shown = value;
+        return ttf_set_text(text, string.format("{}", value));
+    };
+};
+
+// Everything SDL made, freed in reverse order; anything not made yet is null and skipped.
+struct Screen
+{
+    SDL_Window window;
+    SDL_Renderer renderer;
+    bool ttf;
+    TTF_TextEngine engine;
+    TTF_Font big;
+    TTF_Font medium;
+    TTF_Font small;
+    array<TTF_Text, 12> texts;           // the fixed labels, by the Label enum
+    array<NumberText, 4> numbers;        // score, rows, level, best
+
+    TTF_Text label(Label l) { return texts[cast<i32>(l)]; };
+
+    void destroy()
+    {
+        iterate<i, n&> numbers { if (n.text.valid) { TTF_DestroyText(n.text); }; };
+        iterate<i, t&> texts { if (t.valid) { TTF_DestroyText(t); }; };
+        if (small.valid) { TTF_CloseFont(small); };
+        if (medium.valid) { TTF_CloseFont(medium); };
+        if (big.valid) { TTF_CloseFont(big); };
+        if (engine.valid) { TTF_DestroyRendererTextEngine(engine); };
+        if (ttf) { TTF_Quit(); };
+        if (renderer.valid) { SDL_DestroyRenderer(renderer); };
+        if (window.valid) { SDL_DestroyWindow(window); };
+        SDL_Quit();
+    };
+};
+
+enum Label { title, next, kept, score, rows, level, best, help, paused, over, again, resume };
+
+// Makes a fixed label in the given font and colour; false if SDL_ttf couldn't.
+bool makeLabel(Screen &s, Label l, TTF_Font font, string &text, SDL_Color c)
+{
+    TTF_Text t = ttf_create_text(s.engine, font, text);
+    s.texts[cast<i32>(l)] = t;
+    return t.valid && TTF_SetTextColor(t, c.r, c.g, c.b, c.a);
+};
+
+bool makeTexts(Screen &s)
+{
+    SDL_Color heading = { 150, 160, 220, 255 };
+    SDL_Color quiet = { 120, 128, 170, 255 };
+    bool ok = makeLabel(s, Label.title, s.big, "STACKFALL", { 255, 196, 92, 255 }) &&
+              makeLabel(s, Label.next, s.small, "NEXT", heading) &&
+              makeLabel(s, Label.kept, s.small, "KEPT  (C)", heading) &&
+              makeLabel(s, Label.score, s.small, "SCORE", heading) &&
+              makeLabel(s, Label.rows, s.small, "ROWS", heading) &&
+              makeLabel(s, Label.level, s.small, "LEVEL", heading) &&
+              makeLabel(s, Label.best, s.small, "BEST", heading) &&
+              makeLabel(s, Label.help, s.small,
+                        "Arrows / WASD  move\nUp, X  turn    Z  turn back\nSpace  drop    C  keep\nP  pause   R  restart   Esc  quit",
+                        quiet) &&
+              makeLabel(s, Label.paused, s.big, "PAUSED", { 240, 240, 255, 255 }) &&
+              makeLabel(s, Label.over, s.big, "GAME OVER", { 255, 112, 102, 255 }) &&
+              makeLabel(s, Label.again, s.small, "press R to play again", { 220, 220, 240, 255 }) &&
+              makeLabel(s, Label.resume, s.small, "press P to carry on", { 220, 220, 240, 255 });
+    if (!ok) { return false; };
+    iterate<i, n&> s.numbers
+    {
+        n.text = ttf_create_text(s.engine, s.medium, "0");
+        if (!n.text.valid || !TTF_SetTextColor(n.text, 240, 240, 255, 255)) { return false; };
+    };
+    return true;
+};
+
+// A text centred horizontally over the well.
+void centreOnWell(TTF_Text t, f32 y)
+{
+    i32 w = 0;
+    i32 h = 0;
+    TTF_GetTextSize(t, w, h);
+    TTF_DrawRendererText(t, kWellX + (cast<f32>(kWidth) * kCell - cast<f32>(w)) / 2.0, y);
+};
+
+// The panel to the right: title, next and kept shapes, the numbers and the keys.
+void drawSide(Screen &s, Game &game)
+{
+    SDL_Renderer r = s.renderer;
+    TTF_DrawRendererText(s.label(Label.title), kSideX, 26.0);
+
+    SDL_Color box = { 26, 29, 52, 255 };
+    SDL_Color rim = { 70, 78, 130, 255 };
+    TTF_DrawRendererText(s.label(Label.next), kSideX, 92.0);
+    fill(r, box, kSideX, 114.0, 120.0, 84.0);
+    outline(r, rim, kSideX, 114.0, 120.0, 84.0);
+    drawPreview(r, game.next, kSideX, 114.0, 120.0, 84.0, false);
+
+    TTF_DrawRendererText(s.label(Label.kept), kSideX, 212.0);
+    fill(r, box, kSideX, 234.0, 120.0, 84.0);
+    outline(r, rim, kSideX, 234.0, 120.0, 84.0);
+    drawPreview(r, game.held, kSideX, 234.0, 120.0, 84.0, game.holdUsed);
+
+    array<Label, 4> names = { Label.score, Label.rows, Label.level, Label.best };
+    array<i32, 4> values = { game.score, game.rows, game.level, game.best };
+    countup<i> 0..3
+    {
+        f32 y = 338.0 + cast<f32>(i) * 54.0;
+        TTF_DrawRendererText(s.label(names[i]), kSideX, y);
+        s.numbers[i].show(values[i]);
+        TTF_DrawRendererText(s.numbers[i].text, kSideX, y + 18.0);
+    };
+    TTF_DrawRendererText(s.label(Label.help), kSideX, 572.0);
+};
+
+// PAUSED or GAME OVER over the well.
+void drawOverlay(Screen &s, Game &game)
+{
+    if (game.phase != Phase.paused && game.phase != Phase.over) { return; };
+    f32 w = cast<f32>(kWidth) * kCell;
+    f32 y = kWellY + cast<f32>(kHeight) * kCell / 2.0 - 60.0;
+    fill(s.renderer, { 10, 11, 22, 255 }, kWellX, y, w, 110.0);
+    outline(s.renderer, { 70, 78, 130, 255 }, kWellX, y, w, 110.0);
+    if (game.phase == Phase.paused)
+    {
+        centreOnWell(s.label(Label.paused), y + 18.0);
+        centreOnWell(s.label(Label.resume), y + 70.0);
+    }
+    else
+    {
+        centreOnWell(s.label(Label.over), y + 18.0);
+        centreOnWell(s.label(Label.again), y + 70.0);
+    };
+};
+
+void drawFrame(Screen &s, Game &game, u64 now)
+{
+    SDL_SetRenderDrawColor(s.renderer, 11, 12, 24, 255);
+    SDL_RenderClear(s.renderer);
+    drawWell(s.renderer, game, now);
+    drawSide(s, game);
+    drawOverlay(s, game);
+    SDL_RenderPresent(s.renderer);
+};
+
+// ------------------------------------------------------------------ main
+
+// Reports what failed, frees what was made and gives the exit code for main.
+i32 fail(Screen &s, string &what)
+{
+    sdl_report(what);
+    s.destroy();
+    return 1;
+};
+
+i32 main()
+{
+    Screen screen;
+    if (!SDL_Init(SDL_InitFlags.video)) { sdl_report("SDL_Init"); return 1; };
+    screen.window = sdl_create_window("Stackfall (VIZC + SDL3)", kWindowW, kWindowH, SDL_WindowFlags.none);
+    if (!screen.window.valid) { return fail(screen, "SDL_CreateWindow"); };
+    screen.renderer = SDL_CreateRenderer(screen.window, nullptr);
+    if (!screen.renderer.valid) { return fail(screen, "SDL_CreateRenderer"); };
+
+    if (!TTF_Init()) { return fail(screen, "TTF_Init"); };
+    screen.ttf = true;
+    string fontPath = "C:\\Windows\\Fonts\\segoeui.ttf";      // a Windows font, so none is kept in the repo
+    screen.big = ttf_open_font(fontPath, 34.0);
+    screen.medium = ttf_open_font(fontPath, 22.0);
+    screen.small = ttf_open_font(fontPath, 14.0);
+    if (!screen.big.valid || !screen.medium.valid || !screen.small.valid) { return fail(screen, "TTF_OpenFont(" + fontPath + ")"); };
+    TTF_SetFontStyle(screen.big, TTF_FontStyleFlags.bold);
+    TTF_SetFontStyle(screen.medium, TTF_FontStyleFlags.bold);
+    screen.engine = TTF_CreateRendererTextEngine(screen.renderer);
+    if (!screen.engine.valid) { return fail(screen, "TTF_CreateRendererTextEngine"); };
+    if (!makeTexts(screen)) { return fail(screen, "TTF_CreateText"); };
+
+    Game game;
+    game.rng.seed(cast<u64>(timer_now()));
+    u64 now = SDL_GetTicks();
+    game.start(now);
+    inspect(game);                       // with --inspect, the live inspector shows the well, score and block
+
+    SDL_Event event;
+    bool running = true;
+    while (running)
+    {
+        vizc_frame();                    // a frame for --heatmap, --profile and the inspector's pause/step
+        now = SDL_GetTicks();
+        running = handleEvents(event, game, now);
+        game.update(now);
+        drawFrame(screen, game, now);
+        SDL_Delay(2);
+    };
+
+    uninspect(game);
+    print("score {}, {} rows, level {}, best {}\n", game.score, game.rows, game.level, game.best);
+    screen.destroy();
+    return 0;
+};

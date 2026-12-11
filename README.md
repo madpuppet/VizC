@@ -285,6 +285,21 @@ The script builds `build\examples\bouncing_quad.exe` with `-lSDL3 -lSDL3_ttf -L<
 `-Inspect` adds `--inspect`, so the [live inspector](#live-inspector) can attach to it; bouncing_quad passes its quad,
 speed, counters and scene to `inspect(x)`. Arguments after the switches go to the program with `-Run`.
 
+### Stackfall (a falling-block game)
+
+`examples\stackfall\stackfall.vc` is a complete falling-block puzzle game in VIZC + SDL3: shapes of four cells drop
+into a 10 x 20 well, full rows flash and clear, and the level (and speed) rises every 10 rows. It has a ghost showing
+where the block lands, a next preview, a kept block (C), a lock delay, pause (P), restart (R) and Escape to quit.
+The game state is one `Game` struct, registered with `inspect(game)`, so with `-Inspect` the live inspector shows the
+well, score and falling block changing as you play, alongside the heat map and profile of every game function.
+
+```
+powershell -ExecutionPolicy Bypass -File examples\stackfall\build.ps1 -Inspect -Run
+powershell -ExecutionPolicy Bypass -File examples\inspector\build.ps1 -Run           # in another console
+```
+
+Keys: Left/Right or A/D move, Down or S drops faster, Up, X or W turns clockwise, Z turns back, Space drops at once.
+
 ### Runtime functions
 
 These are available in every VIZC program without an `extern` declaration. All output goes through
