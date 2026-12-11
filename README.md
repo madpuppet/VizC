@@ -27,6 +27,7 @@ vizcomp hello.vc --map                    # builds hello.exe and writes the link
 vizcomp hello.vc --run                    # builds hello.exe and runs it if it built; exits with its exit code
 vizcomp game.vc --run -- level1 fast      # the same, passing the program everything after --
 vizcomp hello.vc -o hello.ll              # only write LLVM IR
+vizcomp a.vc b.vc -o build\mylib.lib      # build a static library instead of an exe
 ```
 
 vizcomp compiles each `.vc` file to LLVM IR (in a temporary folder, or next to the exe with `--list`), then runs clang to compile those
@@ -34,7 +35,7 @@ with the VIZC runtime (`runtime\vizrt.c`) and link them against `kernel32.lib` o
 
 | Option | Meaning |
 | --- | --- |
-| `-o <file>` | `.exe` to build (default: first source name), or `.ll` for IR only. |
+| `-o <file>` | `.exe` to build (default: first source name), `.lib` for a static library (see [Static libraries](#static-libraries)), or `.ll` for IR only. |
 | `--list` | Keep the LLVM IR: writes `<source>.ll` next to the exe for each `.vc` file. |
 | `--run [-- args...]` | If the program compiled and linked, run it (by its full path, so DLLs beside it are found) in the current folder and console, with any arguments after `--`. vizcomp prints its timings first, then exits with the program's exit code. A failed build runs nothing. Not with `-o file.ll`. |
 | `--map` | Write the linker's map file, `<exe>.map`: every section in the exe with its size, and every function and data symbol with its address. The object column shows where each came from: `<source>.obj` for VIZC code, `vizc_runtime.obj` for the runtime, `kernel32` for imports. |
@@ -80,6 +81,33 @@ Errors are printed as `file(line,col): error: message`, so Visual Studio's Error
   `HeapAlloc`/`HeapFree` on the process heap), the `vizc_fn_destroy` stub, and `vizc_fn_empty`.
 * `extern` can call any Windows API function or other library that doesn't need the C runtime
   (see `tests\run\win32.vc`). Libraries that depend on the C runtime won't link.
+
+### Static libraries
+
+`-o <name>.lib` builds a static library instead of an exe: vizcomp compiles each `.vc` file and the runtime to
+object files as it would for an exe, then archives them with `llvm-lib` (found next to clang, which is where Visual
+Studio installs it, else on `PATH`) instead of linking. The members are `<source>.obj` and `vizc_runtime.obj`.
+Other `.obj` files on the command line go into the library too, and `.c` files are compiled into it.
+
+```
+vizcomp mathlib.vc -o build\mathlib.lib
+vizcomp app.vc build\mathlib.lib -o build\app.exe
+```
+
+* Every function and global keeps its plain name (`lib_add`); a method is `<Struct>_<method>`, with the object
+  as its first argument. They use the Windows x64 C calling convention, so a VIZC program calls them through
+  `extern` declarations and C or C++ through `extern "C"` ones. Imported files' code is in the library too.
+* A file in a library doesn't need a `main`. One that has it also puts the exe entry point, `mainCRTStartup`, in
+  the library.
+* A VIZC exe that links the library uses its own copy of the runtime; the library's `vizc_runtime.obj` is only
+  pulled in when nothing else defines what the library needs, so nothing is defined twice.
+* A C or C++ program that links the C runtime can clash with `vizc_runtime.obj`, which defines `memcpy`, `memset`,
+  `memmove`, `memcmp`, `__chkstk` and `_fltused` too (LNK2005).
+* A library that uses threads or synchronisation needs `vizc_threads_init()` called once before it starts, which a
+  VIZC exe's entry point does. Plain numbers, structs and pointers are the easiest types for functions other
+  languages call; `string`, `array` and function values are the runtime's own types.
+* `-l` and `-L` can't be used (a library isn't linked; give them when linking the exe), nor `--run` or `--map`.
+  `-g` and `--debug` put CodeView debug information in the objects, and the exe's PDB picks it up when it links.
 
 ### Debugging
 

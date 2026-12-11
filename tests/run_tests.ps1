@@ -4,7 +4,8 @@
 #    adds vizcomp options, e.g. --debug, or {dir}\helper.c to compile and link a C file from the test's folder.
 # 2. Checks that --list keeps the .ll file next to the exe, --map writes the linker map, and unused
 #    functions are stripped from the exe.
-# 3. Builds tests\multi (two files importing one file) and checks it runs.
+# 3. Builds tests\multi (two files importing one file) and checks it runs, and builds tests\lib\mathlib.vc into a
+#    static library that tests\lib\app.vc links.
 # 4. Checks that every tests\errors\*.vc fails with the message on its "// expect:" line.
 # vizcomp finds Visual Studio's clang itself ("C++ Clang Compiler for Windows" component).
 param([string]$VizComp = "$PSScriptRoot\..\bin\x64\Debug\vizcomp.exe")
@@ -97,6 +98,24 @@ else {
     $run = Invoke-Captured "$out\multi\main.exe" @()
     if (($run.Out -replace "`r`n", "`n") -ne "11`n102`n2`n") { Write-Host "FAIL multi: got:`n$($run.Out)"; $fail = $true }
     else { Write-Host "ok   multi (two files importing one file link and share it)" }
+}
+
+# -o name.lib builds a static library; an exe links it and calls its functions through extern declarations.
+# (The library carries the runtime too; the exe uses its own copy, so nothing is defined twice.)
+$lib = Invoke-Captured $VizComp @("$PSScriptRoot\lib\mathlib.vc", "-o", "$out\lib\mathlib.lib")
+$libRun = Invoke-Captured $VizComp @("$PSScriptRoot\lib\mathlib.vc", "-o", "$out\lib\bad.lib", "--run")
+if ($lib.ExitCode -ne 0) { Write-Host "FAIL lib (build):`n$($lib.Out)$($lib.Err)"; $fail = $true }
+elseif (-not (Test-Path "$out\lib\mathlib.lib")) { Write-Host "FAIL lib: mathlib.lib was not written"; $fail = $true }
+elseif ($libRun.ExitCode -eq 0) { Write-Host "FAIL lib: -o bad.lib --run was accepted"; $fail = $true }
+else {
+    $app = Invoke-Captured $VizComp @("$PSScriptRoot\lib\app.vc", "$out\lib\mathlib.lib", "-o", "$out\lib\app.exe")
+    if ($app.ExitCode -ne 0) { Write-Host "FAIL lib (linking app.exe):`n$($app.Out)$($app.Err)"; $fail = $true }
+    else {
+        $run = Invoke-Captured "$out\lib\app.exe" @()
+        if (($run.Out -replace "`r`n", "`n") -ne "5`nhello from the library: 42`n") { Write-Host "FAIL lib: got:`n$($run.Out)"; $fail = $true }
+        elseif ($run.ExitCode -ne 2) { Write-Host "FAIL lib: exit code $($run.ExitCode), expected 2"; $fail = $true }
+        else { Write-Host "ok   lib (mathlib.lib built and linked into app.exe)" }
+    }
 }
 
 # Debug information: each tests\debugger\X.vc is built with its "// flags:" and run under cdb (from the Windows SDK's

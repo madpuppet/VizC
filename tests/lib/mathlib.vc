@@ -1,0 +1,15 @@
+// Built into a static library by run_tests.ps1 (vizcomp mathlib.vc -o mathlib.lib), then linked into app.vc's exe.
+struct Counter {
+    i32 total;
+    void add(i32 n) { total = total + n; };
+};
+
+i32 lib_add(i32 a, i32 b) { return a + b; };
+
+// Uses the runtime (print), so the library needs it.
+void lib_greet(i32 n) {
+    Counter c;
+    c.add(n);
+    c.add(n);
+    print("hello from the library: {}\n", c.total);
+};

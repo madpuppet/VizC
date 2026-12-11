@@ -1,0 +1,9 @@
+// Links mathlib.lib (built from mathlib.vc) and calls its functions through extern declarations.
+extern i32 lib_add(i32 a, i32 b);
+extern void lib_greet(i32 n);
+
+i32 main() {
+    print("{}\n", lib_add(2, 3));
+    lib_greet(21);
+    return lib_add(1, 1);
+};

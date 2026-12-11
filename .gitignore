@@ -13,3 +13,4 @@ third_party/
 # Build output beside the sources: copied DLLs and linker maps
 *.dll
 *.map
+*.lib

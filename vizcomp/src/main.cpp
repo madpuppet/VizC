@@ -4,6 +4,7 @@
 //   vizcomp a.vc ... --list                  ...and keep each .ll file next to the exe
 //   vizcomp a.vc ... --map                   ...and write the linker map, app.map
 //   vizcomp a.vc -o a.ll                     only produce LLVM IR
+//   vizcomp a.vc [b.vc ...] -o mylib.lib     build a static library (the .vc files and the runtime)
 //
 // VIZC programs never link the C runtime. Each .vc file becomes a .ll file (in a temporary
 // folder unless --list is given), then clang compiles them with the VIZC runtime (runtime/vizrt.c) and links against
@@ -40,6 +41,8 @@ static void usage() {
         "\n"
         "  -o app.exe          build a program (the default is <first source>.exe)\n"
         "  -o file.ll          only write LLVM IR, for a single .vc file\n"
+        "  -o name.lib         build a static library: every .vc file and the VIZC runtime, compiled\n"
+        "                      and archived (with llvm-lib) instead of linked\n"
         "\n"
         "Options:\n"
         "  --list              keep the LLVM IR: writes <source>.ll next to the exe for each .vc file\n"
@@ -95,9 +98,9 @@ static bool writeFile(const std::string& path, const std::string& data) {
 
 // How long each phase took, summed over all source files. Printed when vizcomp finishes,
 // whether it succeeded or not; phases that never ran are left out.
-enum Phase { Read, Lex, Parse, Check, IrGen_, WriteIr, Compile, Link, PhaseCount };
+enum Phase { Read, Lex, Parse, Check, IrGen_, WriteIr, Compile, Link, Archive, PhaseCount };
 static const char* kPhaseNames[PhaseCount] = {"read source", "lex", "parse", "type check", "generate IR",
-                                              "write IR", "clang compile", "link"};
+                                              "write IR", "clang compile", "link", "archive"};
 
 struct Timings {
     using Clock = std::chrono::steady_clock;
@@ -317,6 +320,19 @@ static std::string findClang(const std::string& explicitPath) {
 #endif
 }
 
+// The librarian for -o name.lib: llvm-lib, which ships beside clang (Visual Studio's clang included),
+// else whatever llvm-lib is on PATH.
+static std::string findLibrarian(const std::string& clang) {
+    fs::path dir = fs::path(clang).parent_path();
+    if (!dir.empty()) {
+        for (const char* name : {"llvm-lib.exe", "llvm-lib"}) {
+            std::error_code ec;
+            if (fs::exists(dir / name, ec)) return (dir / name).string();
+        }
+    }
+    return "llvm-lib";
+}
+
 static std::string quote(const std::string& s) {
     if (!s.empty() && s.find_first_of(" \t\"") == std::string::npos) return s;
     std::string q = "\"";
@@ -470,6 +486,22 @@ int main(int argc, char** argv) {
         return timings.time(WriteIr, [&] { return writeFile(output, ir); }) ? 0 : 2;
     }
 
+    // ---- static library: the same objects as an exe (each .vc file and the runtime), archived instead of linked.
+    bool buildLib = endsWith(output, ".lib");
+    if (buildLib) {
+        if (run || map) {
+            std::fprintf(stderr, "vizcomp: %s needs an exe; -o <file>.lib builds a static library\n", run ? "--run" : "--map");
+            return 2;
+        }
+        for (auto& in : linkInputs) {
+            if (in.rfind("-l", 0) == 0 || in.rfind("-L", 0) == 0 || endsWith(in, ".lib")) {
+                std::fprintf(stderr, "vizcomp: '%s': a static library isn't linked, so it can't take libraries; "
+                                     "pass them when linking the exe that uses it\n", in.c_str());
+                return 2;
+            }
+        }
+    }
+
     // ---- exe: compile every .vc to a .ll beside the exe, then link with clang.
     if (output.empty()) output = fs::path(vcFiles[0]).replace_extension(".exe").string();
     fs::path outDir = fs::path(output).parent_path();
@@ -543,6 +575,53 @@ int main(int argc, char** argv) {
     if (!ok) {
         std::fprintf(stderr, "vizcomp: clang failed to compile\n");
         return 1;
+    }
+
+    if (buildLib) {
+        // Other inputs on the command line (.obj files, or .c files clang compiles first) go into the library too.
+        for (auto& in : linkInputs) {
+            if (endsWith(in, ".obj") || endsWith(in, ".o")) {
+                objects.push_back(in);
+                continue;
+            }
+            fs::path obj = tempDir / fs::path(in).filename().replace_extension(".obj");
+            std::vector<std::string> cmd = {clang, optLevel, "-target", kTriple, "-ffreestanding",
+                                            "-ffunction-sections", "-fdata-sections"};
+            if (gDebugInfo == 1) cmd.insert(cmd.end(), {"-g", "-gcodeview"});
+            cmd.insert(cmd.end(), {"-c", in, "-o", obj.string()});
+            objects.push_back(obj.string());
+            if (timings.time(Compile, [&] { return runCommand(cmd, verbose); }) != 0) {
+                std::fprintf(stderr, "vizcomp: clang failed to compile '%s'\n", in.c_str());
+                return 1;
+            }
+        }
+        // llvm-lib names each member by the path it was given, so it runs in the temporary folder, where the
+        // objects and the library get plain names (mylib.obj, vizc_runtime.obj), and the library is copied out after.
+        std::string librarian = findLibrarian(clang);
+        if (librarian.find_first_of("/\\") != std::string::npos) librarian = fs::absolute(librarian).string();
+        std::string libName = fs::path(output).filename().string();
+        std::vector<std::string> cmd = {librarian, "/nologo", "/machine:x64", "/out:" + libName};
+        for (auto& obj : objects) {
+            fs::path o(obj);
+            cmd.push_back(o.parent_path() == tempDir ? o.filename().string() : fs::absolute(o).string());
+        }
+        fs::path cwd = fs::current_path(ec);
+        fs::current_path(tempDir, ec);
+        int rc = timings.time(Archive, [&] { return runCommand(cmd, verbose); });
+        fs::current_path(cwd, ec);
+        fs::path tempLib = tempDir / libName;
+        if (rc == 0) {
+            fs::copy_file(tempLib, output, fs::copy_options::overwrite_existing, ec);
+            if (ec) {
+                std::fprintf(stderr, "vizcomp: cannot write '%s': %s\n", output.c_str(), ec.message().c_str());
+                return 2;
+            }
+        }
+        if (rc != 0) {
+            std::fprintf(stderr, "vizcomp: llvm-lib failed to build '%s'\n", output.c_str());
+            return 1;
+        }
+        return 0;
     }
 
     // Link. No C runtime: vizcomp's mainCRTStartup is the entry point, the runtime supplies the
