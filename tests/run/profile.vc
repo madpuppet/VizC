@@ -1,0 +1,63 @@
+// flags: --profile
+// --profile: each call adds its ticks (timer_now() at exit minus at entry) to its function's entry for the frame,
+// and vizc_frame() publishes the frame's totals in profile_map. Must print exactly profile.expected.
+
+struct Worker
+{
+    i64 spins;
+    // Busy-waits for at least ticks, and returns early from inside the loop.
+    void spin(i64 ticks)
+    {
+        i64 until = timer_now() + ticks;
+        while (true)
+        {
+            spins += 1;
+            if (timer_now() >= until) { return; };
+        };
+    };
+};
+
+i64 wait(i64 ticks)
+{
+    i64 start = timer_now();
+    while (timer_now() - start < ticks) { };
+    return ticks;
+};
+
+void never() { };
+
+// The profile_map entry of the function or method called name, looked up through reflection.
+i64 ticks(reflect_type &t, string &name)
+{
+    iterate<i, m&> t.methods
+    {
+        if (m.name.hash() == name.hash()) { return profile_map[m.id]; };
+    };
+    return -1;
+};
+
+i32 main()
+{
+    i64 perSecond = timer_ticks_per_second();
+    i64 ms = perSecond / 1000;
+    i64 first = timer_now();
+    i64 second = timer_now();
+    print("ticks per second positive: {}, timer moves: {}\n", perSecond > 0, second >= first);
+
+    Worker w;
+    print("{} entries, all 0 before a frame: {}\n", profile_map.size(), ticks(globals.reflect, "wait") == 0);
+    wait(5 * ms);
+    wait(5 * ms);
+    w.spin(3 * ms);
+    vizc_frame();
+    i64 waited = ticks(globals.reflect, "wait");
+    i64 spun = ticks(Worker.reflect, "spin");
+    print("wait >= 10ms: {}, < 1s: {}\n", waited >= 10 * ms, waited < perSecond);
+    print("spin >= 3ms: {}, early return counted\n", spun >= 3 * ms);
+    print("never: {}\n", ticks(globals.reflect, "never"));
+
+    // The next frame starts at 0: nothing timed ran in it except ticks itself.
+    vizc_frame();
+    print("next frame: wait {} spin {}\n", ticks(globals.reflect, "wait"), ticks(Worker.reflect, "spin"));
+    return 0;
+};

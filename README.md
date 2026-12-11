@@ -42,6 +42,7 @@ with the VIZC runtime (`runtime\vizrt.c`) and link them against `kernel32.lib` o
 | `--debug` | Debug build: checks every use of a reference and reports an empty one by name and line (exit code 3). Optimises with `-O0` unless an `-O` option is given. |
 | `--release` | Release build, the default: no checks, `-O2`. |
 | `--heatmap` | Give every function and method an id (`reflect_method.id`) and have each one set `heat_map[id]` to 255 when it's called (see *Heat map* under Reflection). Not with `-o file.lib`. |
+| `--profile` | Time every function and method: each call adds its ticks (from entry to exit) to its entry for the frame, and `vizc_frame()` publishes the frame's totals in `profile_map` (see *Profiling* under Reflection). Works with or without `--heatmap`. Not with `-o file.lib`. |
 | `-g` | Debug information: a PDB next to the exe, for source-level debugging (see [Debugging](#debugging)). On by default in `--debug` builds; `-g0` turns it off. |
 | `-O0`…`-O3`, `-Os`, `-Oz` | Optimisation level clang uses to compile your code and the runtime (default `-O2`). `-Os` and `-Oz` optimise for size. |
 | `-l<lib>`, `-L<dir>` | Extra libraries to link; `.lib` and `.obj` files work too. |
@@ -229,7 +230,9 @@ These are available in every VIZC program without an `extern` declaration. All o
 | `print(fmt, args...)` | Print a formatted string, like C++'s `std::format` (see *Formatting* below). `print(s)` with a string variable prints it as is |
 | `string.format(fmt, args...)` | The same text as a new `string` |
 | `exitProcess(i32)` | Exit immediately with a code |
-| `vizc_frame()` | A frame has passed: count every non-zero byte of `heat_map` down by one (see *Heat map*; does nothing without `--heatmap`) |
+| `vizc_frame()` | A frame has passed: count every non-zero byte of `heat_map` down by one, and publish the frame's `--profile` times in `profile_map` (see *Heat map* and *Profiling*; does nothing without `--heatmap` or `--profile`) |
+| `timer_now()` | The high-resolution performance counter (`QueryPerformanceCounter`), as an `i64` number of ticks |
+| `timer_ticks_per_second()` | How many `timer_now()` ticks make a second (`QueryPerformanceFrequency`), as an `i64` |
 | `heapAllocations()` | Number of heap blocks (string, array and hashtable buffers and lambda captures) currently allocated (returns `i32`; `0` when all are freed) |
 | `file_...`, `dir_...` | Files and folders (see *Filesystem* below) |
 
@@ -801,7 +804,7 @@ i32 useIt()
   struct reflect_enum_entry { string name; i64 value; };   // value: any enum type's value fits
   struct reflect_param      { string name; reflect_type &type; bool isRef; };   // name is "" if unnamed
   struct reflect_method     { string name; i32 id; reflect_type &returnType; bool returnsRef;
-                              array<reflect_param> params; };   // id: heat_map index (--heatmap), else -1
+                              array<reflect_param> params; };   // id: heat_map/profile_map index (--heatmap, --profile), else -1
 
   struct reflect_type
   {
@@ -845,7 +848,7 @@ i32 useIt()
     `dump(globals)` prints every global. `globals.reflect.members` lists them, and `globals.reflect.methods`
     lists the file's functions (not `extern`s, runtime functions or lambdas). The struct itself is read-only:
     its fields can't be re-pointed with `:=` or deleted. A variable, global or function named `globals`,
-    `heat_map` or `reflect_types` hides the built-in one.
+    `heat_map`, `profile_map` or `reflect_types` hides the built-in one.
 
     ```c
     iterate<i, m&> globals.reflect.members { print("{} {}\n", m.type.name, m.name); };
@@ -865,6 +868,30 @@ i32 useIt()
         if (f.id >= 0 && heat_map[f.id] != 0) { print("{} ran {} frames ago\n", f.name, 255 - cast<i32>(heat_map[f.id])); };
     };
     vizc_frame();
+    ```
+  * **Profiling:** `vizcomp app.vc --profile` gives every function and method an id (the same ids as
+    `--heatmap`; the two work together or alone) and times every call: `timer_now()` at entry, `timer_now()`
+    again at each way out (every `return`, and falling off the end), and the difference is added to the
+    function's total for the current frame. `vizc_frame()` publishes the totals in `profile_map`, a read-only
+    `array<i64>` indexed by `m.id`, and starts the next frame at 0, so `profile_map[m.id]` is the ticks spent in
+    `m` during the last completed frame. Before the first `vizc_frame()` every entry is 0; a program without
+    frames can call it once before reading. Divide by `timer_ticks_per_second()` for seconds.
+    * Times include everything the function calls (inclusive time), and every call is counted, so a recursive
+      function counts its inner calls again at every level, and calls on several threads add up.
+    * The totals are added atomically, so threads don't lose time, but a call still running when
+      `vizc_frame()` runs is counted in the frame it ends in.
+    * A function that never returns (because of `exitProcess`, or because it's `main`) adds nothing.
+    * Each timed call costs two `QueryPerformanceCounter` calls, tens of nanoseconds, which shows up in tiny
+      functions.
+    * Without `--profile`, `profile_map` is empty.
+
+    ```c
+    vizc_frame();
+    f64 ms = 1000.0 / cast<f64>(timer_ticks_per_second());
+    iterate<i, f&> globals.reflect.methods
+    {
+        if (f.id >= 0 && profile_map[f.id] > 0) { print("{}: {:.3f} ms\n", f.name, cast<f64>(profile_map[f.id]) * ms); };
+    };
     ```
   * `ReflectionType.struct`: keywords can be used as member names after `.`. Fields and enum entries
     can't be called `reflect`.

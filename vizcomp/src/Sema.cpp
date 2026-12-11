@@ -602,6 +602,12 @@ bool Sema::builtinData(ExprPtr& e, const std::string& name, bool isCall) {
         r = std::make_unique<ReflectExpr>(loc, nullptr, t);
         r->symbol = "@vizc_heat_map";
         module_->usesArrays = module_->usesHeatMap = true;
+    } else if (!isCall && name == "profile_map") {
+        const Type* t = Type::array(Type::i64(), 0, true);
+        seeType(t);
+        r = std::make_unique<ReflectExpr>(loc, nullptr, t);
+        r->symbol = "@vizc_profile_map";
+        module_->usesArrays = module_->usesProfileMap = true;
     } else
         return false;
     e = std::move(r);
@@ -1108,6 +1114,9 @@ void Sema::collect(Module& m) {
         {"heapAllocations", Type::i32(), {}},
         // --heatmap: a frame has passed; every non-zero byte of heat_map goes down by one.
         {"vizc_frame", Type::voidTy(), {}},
+        // The high-resolution performance counter (QueryPerformanceCounter) and its ticks per second.
+        {"timer_now", Type::i64(), {}},
+        {"timer_ticks_per_second", Type::i64(), {}},
         // Threads: the number of logical processors, a spin-wait hint, giving up the time slice, and sleeping.
         {"cpu_count", Type::i32(), {}},
         {"cpu_pause", Type::voidTy(), {}},

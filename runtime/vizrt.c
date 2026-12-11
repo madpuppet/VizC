@@ -1387,10 +1387,54 @@ void vizc_heat_init(i32 count) {
     vizc_heat_map.size = vizc_heat_map.capacity = count;
 }
 
+/*
+ * profile_map: an array<i64> with one entry per function, like heat_map. Programs built with --profile add each
+ * call's ticks (timer_now() at its exit minus at its entry) to vizc_profile_work, and vizc_frame() moves those
+ * totals into profile_map and starts the next frame at 0. So profile_map holds the last completed frame: the
+ * ticks spent in each function, callees included. Recursive calls count at every level. Without --profile it
+ * stays empty.
+ */
+vizc_arr vizc_profile_map;
+i64* vizc_profile_work;
+
+/* Before main, with --profile: count zeroed entries in both. */
+void vizc_profile_init(i32 count) {
+    if (count <= 0) return;
+    i64* work = (i64*)HeapAlloc(GetProcessHeap(), 8 /* HEAP_ZERO_MEMORY */, (usize)count * 8);
+    void* shown = HeapAlloc(GetProcessHeap(), 8, (usize)count * 8);
+    if (!work || !shown) return;
+    vizc_profile_map.data = shown;
+    vizc_profile_map.size = vizc_profile_map.capacity = count;
+    vizc_profile_work = work;
+}
+
 void vizc_frame(void) {
     u8* h = (u8*)vizc_heat_map.data;
     for (i32 i = 0; i < vizc_heat_map.size; ++i)
         if (h[i]) --h[i];
+    i64* shown = (i64*)vizc_profile_map.data;
+    if (vizc_profile_work)
+        for (i32 i = 0; i < vizc_profile_map.size; ++i)
+            shown[i] = __atomic_exchange_n(&vizc_profile_work[i], 0, __ATOMIC_RELAXED);
+}
+
+/* ------------------------------------------------------------------- timers */
+
+__declspec(dllimport) int __stdcall QueryPerformanceCounter(i64* count);
+__declspec(dllimport) int __stdcall QueryPerformanceFrequency(i64* frequency);
+
+i64 vizc_timer_now(void) {
+    i64 t = 0;
+    QueryPerformanceCounter(&t);
+    return t;
+}
+
+i64 timer_now(void) { return vizc_timer_now(); }
+
+i64 timer_ticks_per_second(void) {
+    static i64 frequency; /* fixed at boot, so read once */
+    if (!frequency) QueryPerformanceFrequency(&frequency);
+    return frequency;
 }
 
 /* ------------------------------------------------------------------ command line */

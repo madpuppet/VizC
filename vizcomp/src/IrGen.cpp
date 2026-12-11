@@ -120,8 +120,12 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
     out_ << "%vizc.ptr = type { ptr, ptr } ; object, its reflect_type\n";
     out_ << "declare void @vizc_loop_step_fail(i64, i32) noreturn\n";
     if (debug_) out_ << "declare void @vizc_ref_fail(ptr) noreturn\n";
-    if (heatIds_ || m.usesHeatMap) // the runtime's heat_map: size, capacity, data
+    if (heat_ || m.usesHeatMap) // the runtime's heat_map: size, capacity, data
         out_ << "@vizc_heat_map = external global { i32, i32, ptr }, align 8\n";
+    if (m.usesProfileMap) // the runtime's profile_map, like heat_map
+        out_ << "@vizc_profile_map = external global { i32, i32, ptr }, align 8\n";
+    if (profile_) // the current frame's totals, one i64 per function
+        out_ << "@vizc_profile_work = external global ptr, align 8\ndeclare i64 @vizc_timer_now()\n";
     usesNew_ = m.usesNew;
     usesSync_ = m.usesSync;
     if (usesSync_)
@@ -279,13 +283,15 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
 void IrGen::emitEntryPoint(bool takesArgs) {
     out_ << "declare dllimport void @ExitProcess(i32) noreturn nounwind\n";
     if (takesArgs) out_ << "declare void @vizc_args_init(ptr)\ndeclare void @vizc_args_free(ptr)\n";
-    if (heatIds_) out_ << "declare void @vizc_heat_init(i32)\n";
+    if (heat_) out_ << "declare void @vizc_heat_init(i32)\n";
+    if (profile_) out_ << "declare void @vizc_profile_init(i32)\n";
     out_ << "\n";
     out_ << "define dso_local void @mainCRTStartup() noreturn nounwind {\n"
             "entry:\n"
             "";
     if (usesSync_) out_ << "  call void @vizc_threads_init()\n"; // the TLS slot and the main thread's context
-    if (heatIds_) out_ << "  call void @vizc_heat_init(i32 " << kHeatCountPlaceholder << ")\n"; // one byte per function
+    if (heat_) out_ << "  call void @vizc_heat_init(i32 " << kHeatCountPlaceholder << ")\n"; // one byte per function
+    if (profile_) out_ << "  call void @vizc_profile_init(i32 " << kHeatCountPlaceholder << ")\n"; // one i64 per function
     if (takesArgs)
         out_ << "  %args = alloca %vizc.arr, align 8\n"
                 "  call void @vizc_args_init(ptr %args)\n"
@@ -307,6 +313,17 @@ std::string IrGen::reflectName(const Type* t) const {
     // Every reflect_type is an element of one table, @vizc.rtall, so reflect_types() can list them.
     return "getelementptr inbounds ([" + std::to_string(rtCount_) + " x %reflect_type], ptr @vizc.rtall, i64 0, i64 " +
            std::to_string(it == reflectIds_.end() ? 0 : it->second) + ")";
+}
+
+// --profile: work[id] += now - entry time, atomically, since a function can run on several threads at once.
+void IrGen::emitProfileExit() {
+    if (profileStart_.empty()) return;
+    std::string now = tmp(), d = tmp(), buf = tmp(), slot = tmp(), old = tmp();
+    body_ << "  " << now << " = call i64 @vizc_timer_now()\n"
+          << "  " << d << " = sub i64 " << now << ", " << profileStart_ << "\n"
+          << "  " << buf << " = load ptr, ptr @vizc_profile_work, align 8\n"
+          << "  " << slot << " = getelementptr inbounds i64, ptr " << buf << ", i64 " << profileId_ << "\n"
+          << "  " << old << " = atomicrmw add ptr " << slot << ", i64 " << d << " monotonic, align 8\n";
 }
 
 int IrGen::heatId(const FuncDecl& fn) const {
@@ -650,7 +667,13 @@ void IrGen::emitFunction(const FuncDecl& fn) {
         }
     }
     // --heatmap: heat_map[id] = 255, through the runtime's buffer pointer.
-    if (int id = heatId(fn); id >= 0) {
+    profileStart_.clear();
+    if (int id = heatId(fn); id >= 0 && profile_) { // --profile: the time at entry
+        profileStart_ = tmp();
+        body_ << "  " << profileStart_ << " = call i64 @vizc_timer_now()\n";
+        profileId_ = id;
+    }
+    if (int id = heatId(fn); id >= 0 && heat_) {
         std::string buf = tmp(), slot = tmp();
         body_ << "  " << buf << " = load ptr, ptr getelementptr inbounds ({ i32, i32, ptr }, ptr @vizc_heat_map, i32 0, i32 2), align 8\n"
               << "  " << slot << " = getelementptr inbounds i8, ptr " << buf << ", i64 " << id << "\n"
@@ -687,7 +710,10 @@ void IrGen::emitFunction(const FuncDecl& fn) {
     if (!terminated_) releaseScopes(0); // falling off the end of a void function
     owned_.pop_back();
     if (!terminated_) {
-        if (fn.ret.type->isVoid()) body_ << "  ret void\n";
+        if (fn.ret.type->isVoid()) {
+            emitProfileExit();
+            body_ << "  ret void\n";
+        }
         else body_ << "  unreachable\n"; // Sema already reported the missing return
     }
     std::string body = subprogram_.empty() ? body_.str() : attachLocations(body_.str());
@@ -810,6 +836,7 @@ void IrGen::emitStmt(const Stmt& s) {
         if (r.value && curRet_->isRef) { // return x; from a T& function: x's address (null for an empty one)
             std::string v = addrNoRefCheck(*r.value);
             releaseScopes(0);
+            emitProfileExit();
             body_ << "  ret ptr " << v << "\n";
         } else if (r.value && isStructValue(*curRet_)) {
             // A struct: built in the caller's slot (sret), or in a slot here and returned in a register.
@@ -828,6 +855,7 @@ void IrGen::emitStmt(const Stmt& s) {
                 emitValueInto(*r.value, dst); // a copy (cloning what it owns), a { ... } list, or a call's result
             }
             releaseScopes(0);
+            emitProfileExit();
             if (reg.empty()) {
                 body_ << "  ret void\n";
             } else {
@@ -838,9 +866,11 @@ void IrGen::emitStmt(const Stmt& s) {
         } else if (r.value) {
             std::string v = emitExpr(*r.value);
             releaseScopes(0);
+            emitProfileExit();
             body_ << "  ret " << r.value->type->llvmName << " " << v << "\n";
         } else {
             releaseScopes(0);
+            emitProfileExit();
             body_ << "  ret void\n";
         }
         terminated_ = true;

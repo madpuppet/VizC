@@ -22,10 +22,16 @@ public:
     // A module that defines main also gets the exe's entry point, mainCRTStartup,
     // which calls main and passes its result to ExitProcess (VIZC never uses the C runtime).
     std::string generate(const Module& m, const std::string& sourceName, const std::string& triple);
-    // --heatmap: ids shared by every file of the build, keyed by the function's LLVM name, so a function imported by
-    // several files has one id. Each function sets heat_map[id] to 255 when it's called. The entry point sizes
-    // heat_map with kHeatCountPlaceholder, which vizcomp replaces with the final count once every file is compiled.
-    void setHeatMap(std::unordered_map<std::string, int>* ids) { heatIds_ = ids; }
+    // --heatmap and --profile: ids shared by every file of the build, keyed by the function's LLVM name, so a
+    // function imported by several files has one id. With heat, each function sets heat_map[id] to 255 when it's
+    // called; with profile, it adds the ticks from its entry to its exit to the current frame's profile entry. The
+    // entry point sizes both with kHeatCountPlaceholder, which vizcomp replaces with the final count once every file
+    // is compiled.
+    void setFunctionIds(std::unordered_map<std::string, int>* ids, bool heat, bool profile) {
+        heatIds_ = ids;
+        heat_ = heat;
+        profile_ = profile;
+    }
     static constexpr const char* kHeatCountPlaceholder = "@@VIZC_HEAT_COUNT@@";
 
 private:
@@ -38,6 +44,10 @@ private:
     void emitDeclaration(const FuncDecl& fn);
     void emitEntryPoint(bool takesArgs);
     std::unordered_map<std::string, int>* heatIds_ = nullptr;
+    bool heat_ = false, profile_ = false;
+    int profileId_ = -1;
+    std::string profileStart_; // --profile: the function's entry time (an i64 in the entry block), or empty
+    void emitProfileExit();    // --profile: before each ret, adds the time since entry to the function's entry
     int heatId(const FuncDecl& fn) const; // -1 without --heatmap
     size_t rtCount_ = 0; // the number of reflect_types in the table
     std::string signature(const FuncDecl& fn, bool withNames);

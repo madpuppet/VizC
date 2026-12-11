@@ -336,6 +336,9 @@ thread_context &ctx := thread_context.current();   // index (0 = main), os_id, n
   `globals.reflect.members` lists the globals and `globals.reflect.methods` the file's functions.
 - `vizcomp app.vc --heatmap`: each function sets `heat_map[m.id]` (a read-only `array<u8>`) to 255 when called, and
   `vizc_frame()` counts every non-zero byte down by one. Without `--heatmap`, `heat_map` is empty and ids are -1.
+- `vizcomp app.vc --profile`: each call adds its ticks (entry to exit, callees included) to its function's total for the
+  frame; `vizc_frame()` publishes the totals in `profile_map` (a read-only `array<i64>`, by `m.id`) and restarts at 0.
+- `timer_now()` is the performance counter in ticks (`i64`), and `timer_ticks_per_second()` converts it.
 - Use reflection structs only by reference, as in `reflect_type &t := x.reflect;` and `iterate<i, m&> t.members`.
   - Copy a name before passing it to your own `string&` parameter. `print` can read it directly.
   - Fields and enum entries can't be called `reflect` or `valid`.

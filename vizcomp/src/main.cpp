@@ -53,6 +53,8 @@ static void usage() {
         "  --release           release build, the default: no checks, -O2\n"
         "  --heatmap           give every function an id (reflect_method.id) and have it set heat_map[id] to\n"
         "                      255 when called; vizc_frame() counts every non-zero entry down by one\n"
+        "  --profile           time every function: each call adds its ticks (timer_now() at exit minus at\n"
+        "                      entry) to its entry for the frame; vizc_frame() publishes them in profile_map\n"
         "  -g                  debug information (a PDB beside the exe), for Visual Studio, VS Code and WinDbg;\n"
         "                      on by default in --debug builds (-g0 turns it off)\n"
         "  -O0 -O1 -O2 -O3     optimisation level clang uses to compile the code (default -O2)\n"
@@ -154,6 +156,7 @@ static int gDebugInfo = -1;  // -g (1) / -g0 (0): debug information for debugger
 static bool gOptimized = true;
 // --heatmap: every function gets an id, shared across the build's files, and marks heat_map[id] when called.
 static bool gHeatMap = false;
+static bool gProfile = false; // --profile: every function adds its time per call to profile_map[id]
 static std::unordered_map<std::string, int> gHeatIds;
 static std::vector<fs::path> gImportDirs; // -I<dir>: where import "x.vc" looks after the importing file's folder
 
@@ -273,7 +276,7 @@ static bool compileToIr(const std::string& input, std::string& ir) {
         return false;
     }
     IrGen gen(diag, gDebug, gDebugInfo == 1, gOptimized);
-    if (gHeatMap) gen.setHeatMap(&gHeatIds);
+    if (gHeatMap || gProfile) gen.setFunctionIds(&gHeatIds, gHeatMap, gProfile);
     ir = t.time(IrGen_, [&] { return gen.generate(module, fs::path(input).filename().string(), kTriple); });
     return true;
 }
@@ -446,6 +449,7 @@ int main(int argc, char** argv) {
         }
         else if (a == "--debug") gDebug = true;
         else if (a == "--heatmap") gHeatMap = true;
+        else if (a == "--profile") gProfile = true;
         else if (a == "--release") gDebug = false;
         else if (a == "-g") gDebugInfo = 1;
         else if (a == "-g0") gDebugInfo = 0;
@@ -504,9 +508,9 @@ int main(int argc, char** argv) {
     // ---- static library: the same objects as an exe (each .vc file and the runtime), archived instead of linked.
     bool buildLib = endsWith(output, ".lib");
     if (buildLib) {
-        if (run || map || gHeatMap) {
+        if (run || map || gHeatMap || gProfile) {
             std::fprintf(stderr, "vizcomp: %s needs an exe; -o <file>.lib builds a static library\n",
-                         run ? "--run" : map ? "--map" : "--heatmap");
+                         run ? "--run" : map ? "--map" : gHeatMap ? "--heatmap" : "--profile");
             return 2;
         }
         for (auto& in : linkInputs) {

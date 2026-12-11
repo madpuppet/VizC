@@ -532,7 +532,8 @@ struct Module {
     // the file knows, and the file's functions as its methods in reflection. globalsVars are the globals in field order.
     StructDecl* globalsStruct = nullptr;
     std::vector<const GlobalVarDecl*> globalsVars;
-    bool usesHeatMap = false; // heat_map or vizc_frame() appear
+    bool usesHeatMap = false; // heat_map appears
+    bool usesProfileMap = false; // profile_map appears
     // file_open_mode, file_seek_mode, file_error_code and dir_entry_type, used by the filesystem functions.
     // Like any enum, they get reflection data only when a program uses it (printing one by name, .reflect).
     std::vector<std::unique_ptr<EnumDecl>> systemEnums;
