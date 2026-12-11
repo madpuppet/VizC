@@ -1,0 +1,32 @@
+// exit: 9
+// args: one "two words" "" a\"b c:\dir\ "x""y" \\\"q caf\u00e9
+// main(array<string> args) gets the command line split the way the Microsoft C runtime splits it.
+// args[0] is the program; run_tests.ps1 passes the "// args:" line above as the rest of the command line
+// (with \u00e9 replaced by U+00E9, e acute, which arrives as the two UTF-8 bytes C3 A9).
+
+// Prints s, with bytes outside ASCII as \xHH so the expected output stays ASCII.
+void show(string &s)
+{
+    iterate<i, b> s
+    {
+        if (b < 128) { print("{:c}", b); } else { print("\\x{:02X}", b); };
+    };
+};
+
+i32 main(array<string> args)
+{
+    print("{} args, program ends with .exe: {}\n", args.size(), args[0].lower().ends_with(".exe"));
+    countup<i> 1..args.size() - 1
+    {
+        print("[{}] {} bytes '", i, args[i].size());
+        show(args[i]);
+        print("'\n");
+    };
+
+    // The array is main's own to change; the runtime frees what's left when main returns.
+    args.append("extra");
+    args[1] += "!";
+    print("{} {} {}\n", args.size(), args[1], args[args.size() - 1]);
+    args.remove(0);
+    return args.size();
+};

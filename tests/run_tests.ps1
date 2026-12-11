@@ -2,6 +2,7 @@
 # 1. Builds each tests\run\*.vc into its own exe, runs it, and checks that it prints exactly its
 #    .expected file and exits with the code on its "// exit: N" line (default 0). A "// flags: ..." line
 #    adds vizcomp options, e.g. --debug, or {dir}\helper.c to compile and link a C file from the test's folder.
+#    A "// args: ..." line is passed to the program as the rest of its command line.
 # 2. Checks that --list keeps the .ll file next to the exe, --map writes the linker map, and unused
 #    functions are stripped from the exe.
 # 3. Builds tests\multi (two files importing one file) and checks it runs, and builds tests\lib\mathlib.vc into a
@@ -12,13 +13,14 @@ param([string]$VizComp = "$PSScriptRoot\..\bin\x64\Debug\vizcomp.exe")
 
 $ErrorActionPreference = "Continue"
 
-# Runs a program and returns its exit code and its stdout and stderr as plain text.
+# Runs a program and returns its exit code and its stdout and stderr as plain text. Each argument is quoted,
+# unless $raw is given: then it's the rest of the command line exactly as written.
 # (Sending a native command's stderr through 2>&1 makes Windows PowerShell wrap each line in an
 # error record and re-wrap the text to the console width, which breaks message matching.)
-function Invoke-Captured([string]$exe, [string[]]$arguments) {
+function Invoke-Captured([string]$exe, [string[]]$arguments, [string]$raw = $null) {
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $exe
-    $psi.Arguments = ($arguments | ForEach-Object { '"' + $_ + '"' }) -join ' '
+    $psi.Arguments = if ($raw) { $raw } else { ($arguments | ForEach-Object { '"' + $_ + '"' }) -join ' ' }
     $psi.UseShellExecute = $false
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
@@ -46,7 +48,11 @@ foreach ($f in Get-ChildItem "$PSScriptRoot\run\*.vc") {
     $exitLine = Select-String -Path $f.FullName -Pattern '^// exit: (\d+)' | Select-Object -First 1
     $expectedCode = if ($exitLine) { [int]$exitLine.Matches[0].Groups[1].Value } else { 0 }
 
-    $run = Invoke-Captured $exe @()
+    # A "// args: ..." line is the rest of the program's command line, as written (\u00e9 stands for U+00E9, e acute).
+    $argsLine = Select-String -Path $f.FullName -Pattern '^// args: (.*)' | Select-Object -First 1
+    $rawArgs = if ($argsLine) { $argsLine.Matches[0].Groups[1].Value.Replace('\u00e9', [string][char]0xE9) } else { $null }
+
+    $run = Invoke-Captured $exe @() $rawArgs
     $size = (Get-Item $exe).Length
     if (($run.Out -replace "`r`n", "`n") -ne $expected) { Write-Host "FAIL run\$name : output differs, got:`n$($run.Out)"; $fail = $true }
     elseif ($run.ExitCode -ne $expectedCode) { Write-Host "FAIL run\$name : exit code $($run.ExitCode), expected $expectedCode"; $fail = $true }
@@ -70,6 +76,11 @@ if (($runOpt.Out -replace "`r`n", "`n") -ne $hello) { Write-Host "FAIL run optio
 elseif ($runOpt.ExitCode -ne 7) { Write-Host "FAIL run option: exit code $($runOpt.ExitCode), expected 7"; $fail = $true }
 elseif ($runBad.ExitCode -eq 0 -or (Test-Path "$out\runopt\bad.exe")) { Write-Host "FAIL run option: a failed compile still ran or built"; $fail = $true }
 else { Write-Host "ok   run option (output and exit code passed through)" }
+
+# The arguments after -- reach main(array<string> args), quoted so each arrives as one string.
+$runArgs = Invoke-Captured $VizComp @("$PSScriptRoot\run\main_args_ref.vc", "-o", "$out\runargs\main_args_ref.exe", "--run", "--", "a", "b c")
+if (($runArgs.Out -replace "`r`n", "`n") -ne "3 args`n1: a`n2: b c`n") { Write-Host "FAIL run option args: got:`n$($runArgs.Out)$($runArgs.Err)"; $fail = $true }
+else { Write-Host "ok   run option args (passed on to main)" }
 
 # --map writes the linker's map file next to the exe, listing VIZC and runtime symbols.
 $map = Invoke-Captured $VizComp @("$PSScriptRoot\run\hello.vc", "-o", "$out\map\hello.exe", "--map")

@@ -1,0 +1,11 @@
+// main can also take its arguments as a reference, and with none given args holds just the program.
+// run_tests.ps1 also builds this with --run -- a "b c" to check that --run passes its arguments on.
+i32 main(array<string> &args)
+{
+    print("{} args\n", args.size());
+    iterate<i, a&> args
+    {
+        if (i > 0) { print("{}: {}\n", i, a); };
+    };
+    return 0;
+};

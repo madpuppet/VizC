@@ -1,2 +1,2 @@
-// expect: main must be declared as 'i32 main()'
+// expect: main must be declared as 'i32 main()' or 'i32 main(array<string> args)'
 void main() { };

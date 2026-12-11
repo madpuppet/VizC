@@ -226,13 +226,13 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
     for (auto& s : m.structs)
         for (auto& meth : s->methods) emitFunction(*meth);
     for (auto* l : m.lambdas) emitFunction(*l->fn);
-    bool hasMain = false;
+    const FuncDecl* mainFn = nullptr;
     for (auto& fn : m.funcs) {
         if (fn->isExtern) continue;
         emitFunction(*fn);
-        hasMain |= fn->name == "main";
+        if (fn->name == "main") mainFn = fn.get();
     }
-    if (hasMain) emitEntryPoint();
+    if (mainFn) emitEntryPoint(mainFn->mainTakesArgs);
     emitHelpers();
     for (size_t i = 0; i < fmtSpecs_.size(); ++i) {
         const FormatSpec& s = fmtSpecs_[i];
@@ -260,14 +260,22 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
 
 // mainCRTStartup is the linker's default entry point name for a console exe. In C programs the
 // C runtime supplies it; VIZC programs get this one, which calls main and exits with its result.
-void IrGen::emitEntryPoint() {
-    out_ << "declare dllimport void @ExitProcess(i32) noreturn nounwind\n\n";
+// main(array<string> args) gets the command-line arguments, which the runtime builds before main and frees after.
+void IrGen::emitEntryPoint(bool takesArgs) {
+    out_ << "declare dllimport void @ExitProcess(i32) noreturn nounwind\n";
+    if (takesArgs) out_ << "declare void @vizc_args_init(ptr)\ndeclare void @vizc_args_free(ptr)\n";
+    out_ << "\n";
     out_ << "define dso_local void @mainCRTStartup() noreturn nounwind {\n"
             "entry:\n"
             "";
     if (usesSync_) out_ << "  call void @vizc_threads_init()\n"; // the TLS slot and the main thread's context
-    out_ << "  %code = call i32 @main()\n";
+    if (takesArgs)
+        out_ << "  %args = alloca %vizc.arr, align 8\n"
+                "  call void @vizc_args_init(ptr %args)\n"
+                "  %code = call i32 @main(ptr %args)\n";
+    else out_ << "  %code = call i32 @main()\n";
     if (usesSync_) out_ << "  call void @vizc_threads_wait()\n"; // threads still running finish first
+    if (takesArgs) out_ << "  call void @vizc_args_free(ptr %args)\n";
     if (usesNew_ && debug_) out_ << "  call void @vizc_new_report()\n"; // lists new objects never deleted
     out_ << "  call void @ExitProcess(i32 %code)\n"
             "  unreachable\n"

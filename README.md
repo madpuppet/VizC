@@ -69,7 +69,8 @@ Errors are printed as `file(line,col): error: message`, so Visual Studio's Error
 ### No C runtime
 
 * The module that defines `i32 main()` also gets the exe's entry point, `mainCRTStartup`, which calls
-  `main` and passes its result to `ExitProcess`.
+  `main` and passes its result to `ExitProcess`. For `i32 main(array<string> args)` it first builds the
+  arguments from `GetCommandLineW` (see *Command-line arguments* below) and frees them after `main` returns.
 * clang links with `-nostdlib /NODEFAULTLIB`, so `kernel32.lib` is the only default library.
 * Unused code is stripped. Every function and global is compiled into its own section
   (`-ffunction-sections -fdata-sections`) and the linker drops whatever nothing refers to (`/OPT:REF`)
@@ -229,6 +230,31 @@ These are available in every VIZC program without an `extern` declaration. All o
 | `exitProcess(i32)` | Exit immediately with a code |
 | `heapAllocations()` | Number of heap blocks (string, array and hashtable buffers and lambda captures) currently allocated (returns `i32`; `0` when all are freed) |
 | `file_...`, `dir_...` | Files and folders (see *Filesystem* below) |
+
+### Command-line arguments
+
+`main` can take the command line as an `array<string>`:
+
+```c
+i32 main(array<string> args)              // or array<string> &args; the same thing
+{
+    print("program: {}\n", args[0]);
+    countup<i> 1..args.size() - 1 { print("arg {}: {}\n", i, args[i]); };
+    return 0;
+};
+```
+
+* `args[0]` is the program as it was started, so `args.size()` is at least 1. The rest are the arguments,
+  as UTF-8 strings.
+* The command line is split the way the Microsoft C runtime splits it: spaces and tabs separate arguments
+  unless they're inside `"double quotes"`, `\"` is a literal quote, backslashes are literal except before a
+  quote (where each pair gives one backslash), and `""` inside quotes is a literal quote. `""` alone is an
+  empty argument.
+* The array is passed by reference and belongs to the runtime. `main` can change it (append, remove, edit
+  the strings), and whatever is left is freed after `main` returns, so it never shows as a leak. While
+  `main` runs, `heapAllocations()` counts its blocks: one for the array, plus one per non-empty argument.
+* `i32 main()` is still fine when a program doesn't need its arguments, and then nothing is built.
+* `vizcomp app.vc --run -- one "two words"` passes everything after `--` on to the program.
 
 ### Filesystem
 
@@ -935,7 +961,8 @@ tests\run_tests.ps1                       # uses bin\x64\Debug\vizcomp.exe
 ```
 
 Each `tests\run\*.vc` is built into its own exe and run. It must print exactly its `.expected` file
-and exit with the code on its `// exit: N` line (default 0). Each `tests\errors\*.vc` must fail
+and exit with the code on its `// exit: N` line (default 0). A `// args: ...` line is passed to it as the rest
+of its command line, exactly as written (`\u00e9` stands for `é`). Each `tests\errors\*.vc` must fail
 to compile with the message on its first `// expect:` line. Each `tests\debugger\*.vc` is run under cdb with the
 commands on its `// cdb:` line (`{name}` there is the line marked `// @name`), and every line of its `.expected` file
 must appear in cdb's output; these are skipped if cdb (Windows SDK Debugging Tools) isn't installed.

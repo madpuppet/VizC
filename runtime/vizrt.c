@@ -1321,4 +1321,103 @@ void cpu_pause(void) { __builtin_ia32_pause(); }
 void thread_yield(void) { SwitchToThread(); }
 void sleep_ms(i32 ms) { Sleep(ms < 0 ? 0 : (u32)ms); }
 
+/* ------------------------------------------------------------------ command line */
+/*
+ * i32 main(array<string> args): the entry point vizcomp emits calls vizc_args_init before main and
+ * vizc_args_free after it. args[0] is the program as it was started, then one string (UTF-8, no 0 terminator)
+ * per argument, split by the rules the Microsoft C runtime uses: spaces and tabs separate arguments unless
+ * they're inside "double quotes"; \" is a literal quote; backslashes are literal unless they come before a
+ * quote, where each pair of them gives one; "" inside quotes is a literal quote.
+ */
+
+__declspec(dllimport) const u16* __stdcall GetCommandLineW(void);
+
+/* Reads the next argument from p into out (if out isn't null), sets *len to its length in UTF-16 units, and
+   returns where the rest starts, or null if there are no more arguments. The program name (first) has simpler
+   rules: it's everything up to the next quote if it starts with one, otherwise up to a space or tab. */
+static const u16* args_next(const u16* p, int first, u16* out, i32* len) {
+    i32 n = 0;
+#define ARGS_EMIT(c)                 \
+    do {                             \
+        u16 ch_ = (u16)(c); /* always read: c may be *p++ */ \
+        if (out) out[n] = ch_;       \
+        ++n;                         \
+    } while (0)
+    if (first) {
+        if (*p == '"') {
+            ++p;
+            while (*p && *p != '"') ARGS_EMIT(*p++);
+            if (*p) ++p;
+        } else {
+            while (*p && *p != ' ' && *p != '\t') ARGS_EMIT(*p++);
+        }
+        *len = n;
+        return p;
+    }
+    while (*p == ' ' || *p == '\t') ++p;
+    if (!*p) return 0;
+    int quoted = 0;
+    while (*p && (quoted || (*p != ' ' && *p != '\t'))) {
+        if (*p == '\\') {
+            i32 k = 0;
+            while (p[k] == '\\') ++k;
+            if (p[k] == '"') {
+                for (i32 i = 0; i < k / 2; ++i) ARGS_EMIT('\\');
+                if (k & 1) {
+                    ARGS_EMIT('"');
+                    p += k + 1;
+                } else p += k; /* the quote opens or closes quoting */
+            } else {
+                for (i32 i = 0; i < k; ++i) ARGS_EMIT('\\');
+                p += k;
+            }
+        } else if (*p == '"') {
+            if (quoted && p[1] == '"') {
+                ARGS_EMIT('"');
+                p += 2;
+            } else {
+                quoted = !quoted;
+                ++p;
+            }
+        } else ARGS_EMIT(*p++);
+    }
+#undef ARGS_EMIT
+    *len = n;
+    return p;
+}
+
+/* args = the command-line arguments, where args holds nothing. */
+void vizc_args_init(vizc_arr* args) {
+    const u16* cmd = GetCommandLineW();
+    static const u16 empty[1] = {0};
+    if (!cmd) cmd = empty;
+    i32 count = 1, len = 0, longest = 0;
+    const u16* p = args_next(cmd, 1, 0, &len); /* the program name is always there, even if empty */
+    longest = len;
+    while ((p = args_next(p, 0, 0, &len)) != 0) {
+        if (len > longest) longest = len;
+        ++count;
+    }
+    vizc_arr_init(args, count, sizeof(vizc_str)); /* zeroed: every string starts empty */
+    u16* wide = (u16*)rt_alloc((u64)(longest + 1) * 2);
+    p = cmd;
+    for (i32 i = 0; i < count && p; ++i) {
+        p = args_next(p, i == 0, wide, &len);
+        if (!p) break;
+        vizc_str* s = (vizc_str*)args->data + i;
+        if (len <= 0) continue;
+        int bytes = WideCharToMultiByte(FS_CP_UTF8, 0, wide, len, 0, 0, 0, 0);
+        if (bytes <= 0) continue;
+        s->data = (char*)rt_alloc((u64)bytes);
+        WideCharToMultiByte(FS_CP_UTF8, 0, wide, len, s->data, bytes, 0, 0);
+        s->size = s->capacity = bytes;
+    }
+    rt_free(wide);
+}
+
+static void args_drop(void* s) { vizc_str_release((vizc_str*)s); }
+
+/* After main returns: frees the arguments (and whatever main left in the array). */
+void vizc_args_free(vizc_arr* args) { vizc_arr_release(args, sizeof(vizc_str), args_drop); }
+
 #include "vizrt_debug.c"

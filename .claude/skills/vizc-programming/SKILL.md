@@ -358,14 +358,16 @@ vizcomp app.vc --debug --run      # build, then run it if it built (exit code is
   empty function value prints `vizc: ...` and exits with code 3.
 - Tests: `tests\run_tests.ps1`.
   - A `tests\run\X.vc` must print exactly `X.expected`. Put `// exit: N` on a line for a non-zero exit
-    code, and `// flags: --debug` to pass options.
+    code, `// flags: --debug` to pass options, and `// args: ...` for the program's command line.
   - A `tests\errors\X.vc` starts with `// expect: <message>`.
 - On a non-Windows machine, build vizcomp with `g++ -std=c++20 vizcomp/src/*.cpp -o vizcomp`, then use
   `-o file.ll` to check that a program compiles.
 
 ## Writing a program
 
-1. Put `i32 main() { ...; return 0; };` in one file. Its return value is the exit code.
+1. Put `i32 main() { ...; return 0; };` in one file. Its return value is the exit code. For the command line, use
+   `i32 main(array<string> args)`: `args[0]` is the program, then each argument as a UTF-8 string (split like the
+   Microsoft C runtime does, with `"quotes"` for spaces).
 2. Declare structs, enums and function types anywhere in the file.
 3. Use `print` with `{}` for output.
 4. Add a `cast<T>()` wherever two types differ.

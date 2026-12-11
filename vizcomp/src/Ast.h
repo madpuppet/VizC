@@ -413,6 +413,7 @@ struct FuncDecl {
     std::vector<Param> params;
     std::unique_ptr<BlockStmt> body; // null for extern declarations
     bool isExtern = false;
+    bool mainTakesArgs = false; // main(array<string> args): the entry point builds the arguments
     // From an imported file: every file that imports it gets its own copy, so it's emitted linkonce_odr in a
     // COMDAT and the linker keeps one.
     bool imported = false;

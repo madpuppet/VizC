@@ -31,7 +31,7 @@ private:
     void emitGlobal(const GlobalVarDecl& g);
     void emitFunction(const FuncDecl& fn);
     void emitDeclaration(const FuncDecl& fn);
-    void emitEntryPoint();
+    void emitEntryPoint(bool takesArgs);
     std::string signature(const FuncDecl& fn, bool withNames);
     std::string paramIrType(const TypeRef& t); // a parameter's LLVM type, following the C convention for structs
 

@@ -986,17 +986,34 @@ void Sema::collect(Module& m) {
 
     for (auto& fn : m.funcs) {
         fn->irName = "@" + fn->name;
+        // main's command-line arguments belong to the runtime, which passes them by reference, so
+        // 'i32 main(array<string> args)' means the same as 'i32 main(array<string> &args)'.
+        if (fn->name == "main" && !fn->isExtern && fn->params.size() == 1) {
+            TypeRef& t = fn->params[0].type;
+            if (!t.isRef && t.elem && t.arrayCount == 0 && t.countEnum.empty() && !t.isHashTable && !t.isAtomic)
+                t.isRef = true;
+        }
         if (structs_.count(fn->name)) diag_.error(fn->loc, "'" + fn->name + "' is already a struct name");
         if (funcTypes_.count(fn->name)) diag_.error(fn->loc, "'" + fn->name + "' is already a function type name");
         if (claimIrName(fn->name, fn->loc, "function '" + fn->name + "'")) funcs_[fn->name] = fn.get();
         declareFunction(*fn);
     }
 
-    // main is the program's entry point, called by the mainCRTStartup that IrGen emits.
+    // main is the program's entry point, called by the mainCRTStartup that IrGen emits. It takes nothing,
+    // or the command-line arguments as an array<string> (args[0] is the program).
     for (auto& fn : m.funcs) {
         if (fn->name != "main" || fn->isExtern) continue;
-        if (!fn->params.empty() || (fn->ret.type && fn->ret.type != Type::i32()))
-            diag_.error(fn->loc, "main must be declared as 'i32 main()'");
+        bool argsOk = fn->params.empty();
+        if (fn->params.size() == 1) {
+            const TypeRef& t = fn->params[0].type;
+            argsOk = !t.type || (t.isRef && t.type->isDynArray() && t.type->elem && t.type->elem->isString());
+        }
+        if (!argsOk || (fn->ret.type && fn->ret.type != Type::i32()))
+            diag_.error(fn->loc, "main must be declared as 'i32 main()' or 'i32 main(array<string> args)'");
+        else if (fn->params.size() == 1) {
+            fn->mainTakesArgs = true;
+            module_->usesStrings = module_->usesArrays = true;
+        }
     }
 
     // The VIZC runtime (vizrt) functions are available without 'extern',

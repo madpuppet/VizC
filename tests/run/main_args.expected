@@ -1,0 +1,10 @@
+9 args, program ends with .exe: true
+[1] 3 bytes 'one'
+[2] 9 bytes 'two words'
+[3] 0 bytes ''
+[4] 3 bytes 'a"b'
+[5] 7 bytes 'c:\dir\'
+[6] 3 bytes 'x"y'
+[7] 3 bytes '\"q'
+[8] 5 bytes 'caf\xC3\xA9'
+10 one! extra
