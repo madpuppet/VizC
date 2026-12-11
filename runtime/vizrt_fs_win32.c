@@ -285,6 +285,123 @@ i32 dir_close(i64* folder) {
     return FS_SUCCESS;
 }
 
+/* ------------------------------------------------------------- named pipes */
+/*
+ * A pipe is a file handle too: file_write, fprint and file_close work on it. A name without a leading \\ is put
+ * under \\.\pipe\, so "my-app" is \\.\pipe\my-app. Pipes carry bytes (not messages), and only between programs on
+ * this machine. dir_open("\\\\.\\pipe\\") lists the pipes that exist.
+ */
+
+__declspec(dllimport) HANDLE __stdcall CreateNamedPipeW(const u16* name, u32 openMode, u32 pipeMode, u32 maxInstances,
+                                                        u32 outSize, u32 inSize, u32 timeout, void* security);
+__declspec(dllimport) int __stdcall ConnectNamedPipe(HANDLE h, void* overlapped);
+__declspec(dllimport) int __stdcall DisconnectNamedPipe(HANDLE h);
+__declspec(dllimport) int __stdcall WaitNamedPipeW(const u16* name, u32 ms);
+__declspec(dllimport) int __stdcall PeekNamedPipe(HANDLE h, void* buf, u32 size, u32* read, u32* available, u32* left);
+
+#define FS_ERROR_BROKEN_PIPE 109u
+#define FS_ERROR_PIPE_BUSY 231u
+#define FS_ERROR_PIPE_CONNECTED 535u
+
+static u16* fs_pipe_path(const vizc_str* name) {
+    if (name->size >= 2 && name->data[0] == '\\' && name->data[1] == '\\') return fs_wide_path(name, "");
+    static const char prefix[] = "\\\\.\\pipe\\";
+    vizc_str full = {0};
+    vizc_str_append(&full, prefix, sizeof prefix - 1);
+    vizc_str_append(&full, name->data, (u64)name->size);
+    u16* wide = name->size > 0 ? fs_wide_path(&full, "") : 0;
+    vizc_str_release(&full);
+    return wide;
+}
+
+/* A server end of the pipe called name, for pipe_accept. Each server end takes one client at a time; make more
+   with the same name to serve several clients at once. */
+i32 pipe_create(const vizc_str* name, i64* handle) {
+    *handle = 0;
+    u16* wide = fs_pipe_path(name);
+    if (!wide) return FS_UNKNOWN_PATH;
+    HANDLE h = CreateNamedPipeW(wide, 3 /* PIPE_ACCESS_DUPLEX */,
+                                8 /* PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS */,
+                                255 /* PIPE_UNLIMITED_INSTANCES */, 65536, 65536, 0, 0);
+    i32 result = h == FS_INVALID_HANDLE ? fs_error() : FS_SUCCESS;
+    rt_free(wide);
+    if (result == FS_SUCCESS) *handle = (i64)h;
+    return result;
+}
+
+/* Waits for a client to connect to a pipe from pipe_create (at once if one already has). */
+i32 pipe_accept(i64* pipe) {
+    i64 handle = *pipe;
+    if (!handle) return FS_FAILURE;
+    if (ConnectNamedPipe(fs_handle(handle), 0) || GetLastError() == FS_ERROR_PIPE_CONNECTED) return FS_SUCCESS;
+    return FS_FAILURE;
+}
+
+/* Server end: drops the client, so pipe_accept can take the next one. */
+i32 pipe_disconnect(i64* pipe) {
+    i64 handle = *pipe;
+    if (!handle) return FS_FAILURE;
+    return DisconnectNamedPipe(fs_handle(handle)) ? FS_SUCCESS : FS_FAILURE;
+}
+
+/* The client end: connects to the pipe called name. UnknownPath if there's no such pipe; if every server end is
+   taken it waits up to ms milliseconds for one (ms < 0: for ever), then gives Failure. */
+i32 pipe_connect(const vizc_str* name, i32 ms, i64* handle) {
+    *handle = 0;
+    u16* wide = fs_pipe_path(name);
+    if (!wide) return FS_UNKNOWN_PATH;
+    u64 start = GetTickCount64();
+    i32 result;
+    for (;;) {
+        HANDLE h = CreateFileW(wide, FS_GENERIC_READ | FS_GENERIC_WRITE, 0, 0, FS_OPEN_EXISTING, 0, 0);
+        if (h != FS_INVALID_HANDLE) {
+            *handle = (i64)h;
+            result = FS_SUCCESS;
+            break;
+        }
+        if (GetLastError() != FS_ERROR_PIPE_BUSY) {
+            result = fs_error();
+            break;
+        }
+        u64 gone = GetTickCount64() - start;
+        if (ms >= 0 && gone >= (u64)ms) {
+            result = FS_FAILURE;
+            break;
+        }
+        WaitNamedPipeW(wide, ms < 0 ? INFINITE : (u32)((u64)ms - gone));
+    }
+    rt_free(wide);
+    return result;
+}
+
+/* How many bytes are waiting to be read, without waiting. Failure once the other end has closed and nothing's
+   left to read. */
+i32 pipe_available(i64* pipe, i64* bytes) {
+    i64 handle = *pipe;
+    *bytes = 0;
+    u32 available = 0;
+    if (!handle || !PeekNamedPipe(fs_handle(handle), 0, 0, 0, &available, 0)) return FS_FAILURE;
+    *bytes = available;
+    return FS_SUCCESS;
+}
+
+/* Reads what has arrived, up to length bytes, waiting until there's at least one; memory ends up holding exactly
+   the bytes read. Failure (and no bytes) once the other end has closed. */
+i32 pipe_read(i64* pipe, i64 length, vizc_arr* memory, i64* bytesRead) {
+    i64 handle = *pipe;
+    *bytesRead = 0;
+    if (!handle || length <= 0 || length > 0x7fffffff) {
+        vizc_arr_setsize(memory, 0, 1, 0);
+        return FS_FAILURE;
+    }
+    vizc_arr_setsize(memory, (i32)length, 1, 0);
+    u32 got = 0;
+    i32 ok = ReadFile(fs_handle(handle), memory->data, (u32)length, &got, 0);
+    vizc_arr_setsize(memory, ok ? (i32)got : 0, 1, 0);
+    *bytesRead = ok ? got : 0;
+    return ok && got > 0 ? FS_SUCCESS : FS_FAILURE;
+}
+
 /* fprint(f, s): writes a string's bytes to an open file. */
 i32 vizc_fprint_str(i64* file, const vizc_str* s) { return file_write(file, (const vizc_arr*)s); }
 

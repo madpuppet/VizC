@@ -28,6 +28,7 @@ vizcomp hello.vc --run                    # builds hello.exe and runs it if it b
 vizcomp game.vc --run -- level1 fast      # the same, passing the program everything after --
 vizcomp hello.vc -o hello.ll              # only write LLVM IR
 vizcomp a.vc b.vc -o build\mylib.lib      # build a static library instead of an exe
+vizcomp game.vc --inspect --heatmap --profile   # a program the live inspector can attach to
 ```
 
 vizcomp compiles each `.vc` file to LLVM IR (in a temporary folder, or next to the exe with `--list`), then runs clang to compile those
@@ -43,6 +44,7 @@ with the VIZC runtime (`runtime\vizrt.c`) and link them against `kernel32.lib` o
 | `--release` | Release build, the default: no checks, `-O2`. |
 | `--heatmap` | Give every function and method an id (`reflect_method.id`) and have each one set `heat_map[id]` to 255 when it's called (see *Heat map* under Reflection). Not with `-o file.lib`. |
 | `--profile` | Time every function and method: each call adds its ticks (from entry to exit) to its entry for the frame, and `vizc_frame()` publishes the frame's totals in `profile_map` (see *Profiling* under Reflection). Works with or without `--heatmap`. Not with `-o file.lib`. |
+| `--inspect` | Serve the live inspector: a thread started before `main` answers on the named pipe `\\.\pipe\vizc-<pid>-<program>` with the program's threads, globals, `inspect(x)` values, `new` objects, heat map and profile, and can pause it at `vizc_frame()` (see [Live inspector](#live-inspector)). Works in debug and release builds. Not with `-o file.lib`. |
 | `-g` | Debug information: a PDB next to the exe, for source-level debugging (see [Debugging](#debugging)). On by default in `--debug` builds; `-g0` turns it off. |
 | `-O0`…`-O3`, `-Os`, `-Oz` | Optimisation level clang uses to compile your code and the runtime (default `-O2`). `-Os` and `-Oz` optimise for size. |
 | `-l<lib>`, `-L<dir>` | Extra libraries to link; `.lib` and `.obj` files work too. |
@@ -172,6 +174,66 @@ a = Node {
 `tests\debugger` has programs that the test runner debugs with cdb (when it's installed), checking that
 breakpoints on `.vc` lines are hit and what the locals look like.
 
+### Live inspector
+
+`examples\inspector\inspector.vc` is a live inspector written in VIZC (with SDL3): it attaches to a running program
+built with `--inspect` and shows, while it runs:
+
+* **Threads**: every thread with its index and name, and what it's doing: `running`, `sleep`, `mutex held by
+  thread 2`, `semaphore`, `join thread 3`, `paused` or `finished`.
+* **Values**: a tree of every global, every value the program passed to `inspect(x)`, and its `new` objects grouped
+  by type (the first 32 of each), read through reflection. Click `+` to open a struct, array, hashtable, reference
+  or pointer; right-click a value to pin it in **Watches**, which show the pinned values updating.
+* **Heap**: the live `new` objects counted by type, with their bytes.
+* **Functions**: with `--heatmap`, each function's heat bar (as `heat_map`); with `--profile`, its time per frame in
+  microseconds, slowest first.
+* **Pause**, **Step** and **Resume**: a pause holds the thread that calls `vizc_frame()` in its next call, so a
+  frame-based program stops between frames, where its values are steady; Step lets one frame run. Other threads
+  keep running. Closing the inspector resumes the program. (Keys: space, s; n switches program, Escape quits.)
+
+```
+powershell -ExecutionPolicy Bypass -File examples\sdl3\build.ps1 -Inspect -Run 600   # bouncing_quad for 10 minutes
+powershell -ExecutionPolicy Bypass -File examples\inspector\build.ps1 -Run           # in another console
+build\examples\inspector.exe 1234          # attach to process 1234 (default: the first one found)
+build\examples\inspector.exe --dump        # one snapshot of every view, as text, and exit
+```
+
+The inspector finds programs by listing the machine's pipes (`\\.\pipe\vizc-*`), attaches to the first one (or
+the pid given), and moves on to the next when that one ends or when you press Next program.
+
+```c
+inspect(quad);                       // watch a variable, field or element: it appears under "watched" by its name
+inspect(scene.stats, "stats");       // ... or under a name of your own
+uninspect(quad);                     // stop watching it (do this before a watched local goes out of scope)
+```
+
+* `inspect(x)` records `x`'s address and `reflect_type`; the inspector reads it each time it refreshes. `x` must be
+  a variable, field or element (or a reference, which watches its object), not a temporary. Inspecting the same
+  `x` again only renames it. Up to 256 values are watched. In a build without `--inspect` the list is kept but
+  nothing reads it.
+* Values are read while the program runs, so one that's changing can be read half-updated; pause for a steady view.
+  Memory is checked before it's read, so a watched local that has gone out of scope shows as `<unreadable>` (or
+  whatever is there now) rather than crashing the program.
+* With `--inspect`, each `new` object gets the 48-byte header a `--debug` build uses (without the debug checks),
+  holding its `reflect_type`, so the inspector can find and show every live one.
+* The inspector thread isn't a VIZC thread: it has no `thread_context`, isn't in `heapAllocations()`, and
+  doesn't keep the program from exiting.
+
+The pipe protocol is plain text, one request per line, so other tools can use it too. Each reply is lines of
+tab-separated fields ended by a line holding only `.`. `lib\inspect_client.vc` is a VIZC client for it (finding
+programs, sending requests, parsing each reply), which the inspector and `tests\run\inspect.vc` use.
+
+| Request | Reply |
+| --- | --- |
+| `status` | `key value` lines: `program`, `pid`, `frame` (calls to `vizc_frame()` so far), `paused` (0 or 1), `threads`, `heap` (live `new` objects), `heat` and `profile` (their sizes), `tps` (`timer_ticks_per_second()`) |
+| `threads` | `index`, `os id`, `state`, `name` per thread |
+| `funcs` | `id`, `name` for every function and method with a `heat_map`/`profile_map` id (`Struct.method` for methods) |
+| `heat` | One line: `heat_map`, two hex digits per function, by id |
+| `profile` | One line: `profile_map` (ticks in the last frame), by id, separated by spaces |
+| `heap` | `count`, `bytes`, `type` per type of live `new` object |
+| `values [depth]` | The value tree, depth first, at most `depth` levels (default 8): `depth`, `kind` (`c` if its children follow, `-` for a leaf), `name`, `type` (`&T` for a reference), `value`. Sections `globals`, `watched` and `heap` are at depth 0. Strings are quoted and escaped, at most 200 bytes; arrays and hashtables show at most 64 items |
+| `pause`, `resume`, `step` | `ok` |
+
 ### Imports
 
 ```c
@@ -204,7 +266,8 @@ i32 main() { string title = "Game"; rawptr window = SDL_CreateWindow(title.cstr(
 `SDL_Event` as a 128-byte union, and a typedef for every SDL handle (`SDL_Window`, `SDL_Renderer`, `SDL_Texture`,
 `SDL_Surface`, `TTF_Font`, ...) and ID (`SDL_WindowID`), so passing a window where a renderer is expected won't
 compile. `examples\sdl3\bouncing_quad.vc` imports it, opens a borderless
-800x600 window, bounces a quad off its edges for 3.5 seconds (Escape quits early) and closes. It also draws text
+800x600 window, bounces a quad off its edges for about a minute (or as many seconds as its first argument says;
+Escape quits early) and closes. It also draws text
 with `examples\sdl3\sdl3_ttf.vc`, an SDL3_ttf wrapper: a title, a live frames/fps/bounces line (rebuilt only when it
 changes) and a label riding on the quad, in Windows' Segoe UI font. The title is rendered once with
 `TTF_RenderText_Blended` (its `SDL_Color` passed by value) and turned into a texture with
@@ -219,6 +282,8 @@ The script builds `build\examples\bouncing_quad.exe` with `-lSDL3 -lSDL3_ttf -L<
 `SDL3_ttf.dll` beside it. It looks for `SDL3.lib`, `SDL3.dll`, `SDL3_ttf.lib` and `SDL3_ttf.dll` (x64, from the
 `SDL3-devel-3.x-VC` and `SDL3_ttf-devel-3.x-VC` releases) in
 `third_party\SDL3\lib\x64`, which git ignores, or in the folder named by `SDL3_DIR`.
+`-Inspect` adds `--inspect`, so the [live inspector](#live-inspector) can attach to it; bouncing_quad passes its quad,
+speed, counters and scene to `inspect(x)`. Arguments after the switches go to the program with `-Run`.
 
 ### Runtime functions
 
@@ -234,7 +299,8 @@ These are available in every VIZC program without an `extern` declaration. All o
 | `timer_now()` | The high-resolution performance counter (`QueryPerformanceCounter`), as an `i64` number of ticks |
 | `timer_ticks_per_second()` | How many `timer_now()` ticks make a second (`QueryPerformanceFrequency`), as an `i64` |
 | `heapAllocations()` | Number of heap blocks (string, array and hashtable buffers and lambda captures) currently allocated (returns `i32`; `0` when all are freed) |
-| `file_...`, `dir_...` | Files and folders (see *Filesystem* below) |
+| `file_...`, `dir_...`, `pipe_...` | Files, folders and named pipes (see *Filesystem* below) |
+| `inspect(x)`, `uninspect(x)` | Watch a value in the live inspector, or stop (see [Live inspector](#live-inspector)) |
 
 ### Command-line arguments
 
@@ -337,6 +403,43 @@ dir_close(folder);
 * `dir_getnext` gives the next entry's name (not its full path) and type, in the order the system gives
   them, skipping `.` and `..`. After the last entry it returns `Failure` and an empty name, so a loop can run
   until it doesn't return `Success`. An open `dir` is a heap block until `dir_close` frees it.
+
+#### Named pipes
+
+```c
+file_error_code pipe_create(string &name, file &pipe);              // a server end
+file_error_code pipe_accept(file &pipe);                            // wait for a client
+file_error_code pipe_disconnect(file &pipe);                        // drop it, to accept the next
+file_error_code pipe_connect(string &name, i32 ms, file &pipe);     // a client end
+file_error_code pipe_read(file &pipe, i64 length, array<u8> &memory, i64 &bytesRead);
+file_error_code pipe_available(file &pipe, i64 &bytes);
+```
+
+```c
+// server (on its own thread)                       // client
+file server;                                        file client;
+pipe_create("my-app", server);                      pipe_connect("my-app", 1000, client);
+pipe_accept(server);                                fprint(client, "hello\n");
+array<u8> got;                                      array<u8> reply;
+i64 n;                                              i64 n;
+pipe_read(server, 4096, got, n);                    pipe_read(client, 4096, reply, n);
+fprint(server, "{} bytes\n", n);                    file_close(client);
+pipe_disconnect(server);
+file_close(server);
+```
+
+* A pipe end is a `file`, so `file_write`, `fprint` and `file_close` work on it. Pipes carry bytes, not messages, and
+  only between programs on this machine.
+* A name without a leading `\\` is put under `\\.\pipe\`: `"my-app"` is `\\.\pipe\my-app`.
+  `dir_open("\\\\.\\pipe\\", d)` lists the pipes that exist.
+* `pipe_create` makes one server end, which takes one client at a time; create more with the same name to serve
+  several clients at once. `pipe_accept` waits until a client connects, and `pipe_disconnect` drops the client so the
+  same end can accept the next.
+* `pipe_connect` gives `UnknownPath` if there's no such pipe. If every server end has a client, it waits up to `ms`
+  milliseconds (`-1`: for ever) for one, then gives `Failure`.
+* `pipe_read` waits until at least one byte has arrived, then gives what's there, up to `length` bytes (unlike
+  `file_read`, which waits for all of them). It gives `Failure` and no bytes once the other end has closed.
+  `pipe_available` says how many bytes are waiting, without waiting.
 
 ### Formatting
 
@@ -1069,8 +1172,11 @@ must appear in cdb's output; these are skipped if cdb (Windows SDK Debugging Too
 | `runtime/vizrt.c` | The VIZC runtime: output, exit, and the helpers LLVM code needs |
 | `runtime/vizrt_fs_win32.c` | The filesystem functions for Windows, included by `vizrt.c` |
 | `runtime/vizrt_debug.c` | The debugging built-ins: `dump`, `stacktrace`, `assert`, `breakpoint`; included by `vizrt.c` |
+| `runtime/vizrt_inspect.c` | The live inspector's server (`--inspect`) and `inspect(x)`; included by `vizrt.c` |
 | `runtime/vizc.natvis` | How debuggers show VIZC's types, embedded in the PDB of builds with debug information |
 | `src/DebugInfo.cpp` | Debug information (`-g`): LLVM debug metadata for lines, variables and types |
 | `docs/debugging/` | Plans for debugging features, done and to come |
 | `lib/jobs.vc` | A job system (worker threads running queued lambdas), to `import` |
+| `lib/inspect_client.vc` | A client for the live inspector's pipe, to `import` |
+| `examples/inspector/` | The live inspector, a VIZC + SDL3 program, and its `build.ps1` |
 | `examples/` | Example programs, such as `print_vc_files.vc` (prints every .vc file in the current folder) |

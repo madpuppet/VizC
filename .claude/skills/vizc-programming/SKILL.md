@@ -277,6 +277,23 @@ file_erase("out.txt");
   `examples/sdl3/bouncing_quad.vc` uses both; build with `examples\sdl3\build.ps1 -Run` (needs the SDL3 and SDL3_ttf .lib/.dll
   in `third_party\SDL3\lib\x64` or `SDL3_DIR`). C structs go to externs as `T&` parameters, C strings as `s.cstr()`.
 
+### Named pipes
+
+```c
+file server;                                  // a pipe end is a file: fprint, file_write, file_close work on it
+pipe_create("my-app", server);                // \\.\pipe\my-app (a name starting with \\ is used as it is)
+pipe_accept(server);                          // waits for a client; pipe_disconnect(server) to take the next
+file client;
+pipe_connect("my-app", 1000, client);         // UnknownPath if there's no such pipe; waits up to 1000 ms if busy
+array<u8> got;
+i64 n;
+pipe_read(client, 4096, got, n);              // waits for at least one byte, gives what's there; Failure once closed
+i64 waiting;
+pipe_available(client, waiting);              // bytes waiting, without waiting
+```
+
+- `dir_open("\\\\.\\pipe\\", d)` lists the machine's pipes.
+
 ## Output and formatting
 
 - `print("fmt", args...)` and `string.format("fmt", args...)` work like C++ `std::format`.
@@ -339,6 +356,10 @@ thread_context &ctx := thread_context.current();   // index (0 = main), os_id, n
 - `vizcomp app.vc --profile`: each call adds its ticks (entry to exit, callees included) to its function's total for the
   frame; `vizc_frame()` publishes the totals in `profile_map` (a read-only `array<i64>`, by `m.id`) and restarts at 0.
 - `timer_now()` is the performance counter in ticks (`i64`), and `timer_ticks_per_second()` converts it.
+- `vizcomp app.vc --inspect`: the program serves the live inspector (`examples/inspector`, a VIZC + SDL3 app) on
+  `\\.\pipe\vizc-<pid>-<program>`: threads, globals, `new` objects, heat map, profile, pause/step at `vizc_frame()`.
+  `inspect(x);` / `inspect(x, "name");` add a variable, field or element to its watched values (not a temporary);
+  `uninspect(x);` removes it (do that before a watched local goes out of scope). `lib/inspect_client.vc` is a client.
 - Use reflection structs only by reference, as in `reflect_type &t := x.reflect;` and `iterate<i, m&> t.members`.
   - Copy a name before passing it to your own `string&` parameter. `print` can read it directly.
   - Fields and enum entries can't be called `reflect` or `valid`.

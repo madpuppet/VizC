@@ -1,5 +1,29 @@
 # Plan 4: live inspector
 
+**Status (2026-12-11): first version built.** What exists, and how it differs from the plan below:
+- `vizcomp --inspect` starts an inspector thread before `main` that serves `\\.\pipe\vizc-<pid>-<program>`
+  (`runtime/vizrt_inspect.c`). The protocol is plain tab-separated text lines rather than JSON, so a VIZC client
+  can parse it without a JSON library: `status`, `threads`, `funcs`, `heat`, `profile`, `heap`, `values [depth]`,
+  `pause`, `resume`, `step` (the README's *Live inspector* section has the details).
+- Globals come from the implicit `globals` struct (its members are references to each global), which `--inspect`
+  makes for the entry file. Values are walked through reflection like `dump()`, as a tree with depth, kind, name,
+  type and value per node; reads are checked with `IsBadReadPtr`.
+- `inspect(x)` / `uninspect(x)` add a value (a local, field or element) to a "watched" list, which matters because
+  globals can't hold strings or dynamic arrays yet, so most of a program's state is in locals.
+- Heap: with `--inspect`, `new` objects get the debug header (live list) with their `reflect_type`; the inspector
+  groups them by type and shows the first 32 of each.
+- Threads: a registry of every `thread_context`, with "waiting in" fields set by mutex, semaphore, join and sleep
+  waits (and the inspector's pause), so the thread list shows who holds a mutex a thread waits on.
+- Pausing is the cooperative safe point at `vizc_frame()` only (no SuspendThread): the frame thread stops between
+  frames, other threads keep running. Step lets one frame through; dropping the pipe resumes.
+- Watches are client-side: the viewer pins value paths and reads them from each `values` reply.
+- Viewer: `examples/inspector/inspector.vc`, VIZC + SDL3 (dogfooding), with a `--dump` text mode instead of a
+  separate console viewer; `lib/inspect_client.vc` is the reusable client. Pipes became language runtime functions
+  (`pipe_create`, `pipe_accept`, `pipe_connect`, `pipe_read`, `pipe_available`, `pipe_disconnect`).
+- Not yet: call stacks per thread (needs plan 2's table), an object-graph view, where each `new` object was made,
+  watches by address rather than path, functions from other files of a multi-file build (only the entry file's
+  reflection is served).
+
 **Goal:** look inside a VIZC program while it runs: its threads, globals and heap objects, browsed and
 watched through reflection, with the option to pause and resume. This is the "runtime visualisation"
 side of VIZC, and something general-purpose debuggers don't do naturally.

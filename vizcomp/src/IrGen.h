@@ -32,6 +32,8 @@ public:
         heat_ = heat;
         profile_ = profile;
     }
+    // --inspect: new objects record their reflect_type, and the entry point starts the live inspector's thread.
+    void setInspect(bool on) { inspect_ = on; }
     static constexpr const char* kHeatCountPlaceholder = "@@VIZC_HEAT_COUNT@@";
 
 private:
@@ -45,6 +47,8 @@ private:
     void emitEntryPoint(bool takesArgs);
     std::unordered_map<std::string, int>* heatIds_ = nullptr;
     bool heat_ = false, profile_ = false;
+    bool inspect_ = false;
+    const Type* globalsType_ = nullptr; // the implicit globals struct, if the file has one (for --inspect)
     int profileId_ = -1;
     std::string profileStart_; // --profile: the function's entry time (an i64 in the entry block), or empty
     void emitProfileExit();    // --profile: before each ret, adds the time since entry to the function's entry

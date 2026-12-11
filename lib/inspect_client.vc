@@ -1,0 +1,336 @@
+// A client for the live inspector's pipe. A program built with vizcomp --inspect serves \\.\pipe\vizc-<pid>-<program>
+// (runtime/vizrt_inspect.c); this finds such programs, sends requests and splits the replies. Requests are single
+// lines; a reply is lines of tab-separated fields, ended by a line holding only ".":
+//
+//   status          "key value" lines: program, pid, frame, paused, threads, heap, heat, profile, tps
+//   threads         index, os id, state, name
+//   funcs           id, name: every function and method with a heat_map / profile_map id
+//   heat            one line, two hex digits per function (heat_map by id)
+//   profile         one line, profile_map by id, in ticks, separated by spaces
+//   heap            count, bytes, type: the live new objects by type
+//   values [depth]  depth, kind (c: children follow, -: a leaf), name, type, value: sections globals, watched, heap
+//   pause, resume, step
+//
+// examples/inspector/inspector.vc is the graphical inspector built on it.
+
+// ------------------------------------------------------------------ text helpers
+
+// Splits s at every byte equal to sep; parts gets the pieces (one more than the number of seps).
+void split_text(string &s, u8 sep, array<string> &parts)
+{
+    parts.clear();
+    string part;
+    iterate<i, b> s
+    {
+        if (b == sep) { parts.append(part); part.clear(); } else { part.append(b); };
+    };
+    parts.append(part);
+};
+
+// out = the bytes of s from index `from` up to (not including) `to`.
+void slice_text(string &s, i32 from, i32 to, string &out)
+{
+    out.clear();
+    i32 i = from;
+    while (i < to && i < s.size())
+    {
+        out.append(s[i]);
+        i += 1;
+    };
+};
+
+bool starts_with(string &s, string &prefix)
+{
+    if (s.size() < prefix.size()) { return false; };
+    i32 i = 0;
+    while (i < prefix.size())
+    {
+        if (s[i] != prefix[i]) { return false; };
+        i += 1;
+    };
+    return true;
+};
+
+// The decimal number in s (a leading - for negative); other bytes are skipped.
+i64 parse_i64(string &s)
+{
+    i64 v = 0;
+    bool negative = false;
+    iterate<i, b> s
+    {
+        if (i == 0 && b == 45) { negative = true; }
+        elif (b >= 48 && b <= 57) { v = v * 10 + cast<i64>(b - 48); };
+    };
+    if (negative) { return -v; };
+    return v;
+};
+
+// One hex digit's value (0 for anything else).
+u8 hex_digit(u8 c)
+{
+    if (c >= 48 && c <= 57) { return c - 48; };
+    if (c >= 97 && c <= 102) { return c - 87; };
+    if (c >= 65 && c <= 70) { return c - 55; };
+    return 0;
+};
+
+// ------------------------------------------------------------------ finding programs
+
+// A running program built with --inspect.
+struct InspectTarget
+{
+    string pipe;                     // \\.\pipe\vizc-<pid>-<program>
+    string program;
+    i64 pid;
+};
+
+// Every program serving the inspector, found by listing the machine's pipes (\\.\pipe\).
+void inspect_find_targets(array<InspectTarget> &targets)
+{
+    targets.clear();
+    dir pipes;
+    if (dir_open("\\\\.\\pipe\\", pipes) != file_error_code.Success) { return; };
+    string name;
+    dir_entry_type type;
+    while (dir_getnext(pipes, name, type) == file_error_code.Success)
+    {
+        if (starts_with(name, "vizc-"))
+        {
+            i32 i = 5;                   // vizc-<pid>-<program>
+            i64 pid = 0;
+            bool digits = true;
+            while (digits)
+            {
+                digits = false;
+                if (i < name.size())
+                {
+                    if (name[i] >= 48 && name[i] <= 57)
+                    {
+                        pid = pid * 10 + cast<i64>(name[i] - 48);
+                        i += 1;
+                        digits = true;
+                    };
+                };
+            };
+            bool dash = false;
+            if (i > 5 && i < name.size()) { dash = name[i] == 45; };
+            if (dash)
+            {
+                InspectTarget t;
+                t.pipe = "\\\\.\\pipe\\" + name;
+                slice_text(name, i + 1, name.size(), t.program);
+                t.pid = pid;
+                targets.append(t);
+            };
+        };
+    };
+    dir_close(pipes);
+};
+
+// ------------------------------------------------------------------ the connection
+
+struct InspectClient
+{
+    file pipe;
+    string partial;                  // a reply line read only in part so far
+
+    // Connects to a target's pipe (waiting up to half a second if another inspector has it).
+    bool open(string &pipeName)
+    {
+        close();
+        return pipe_connect(pipeName, 500, pipe) == file_error_code.Success;
+    };
+
+    void close()
+    {
+        if (pipe.is_open()) { file_close(pipe); };
+        partial.clear();
+    };
+
+    bool connected() { return pipe.is_open(); };
+
+    // Sends one request and gives its reply's lines (without the closing "."). False, and closed, if the
+    // program has gone.
+    bool request(string &text, array<string> &lines)
+    {
+        lines.clear();
+        if (!pipe.is_open()) { return false; };
+        string line = text + "\n";
+        if (fprint(pipe, line) != file_error_code.Success)
+        {
+            close();
+            return false;
+        };
+        array<u8> chunk;
+        i64 got = 0;
+        while (pipe.is_open())
+        {
+            if (pipe_read(pipe, 65536, chunk, got) != file_error_code.Success)
+            {
+                close();
+                return false;
+            };
+            iterate<i, b> chunk
+            {
+                if (b == 10)
+                {
+                    if (partial.size() == 1 && partial[0] == 46) { partial.clear(); return true; };   // "."
+                    lines.append(partial);
+                    partial.clear();
+                }
+                elif (b != 13) { partial.append(b); };
+            };
+        };
+        return false;
+    };
+};
+
+// ------------------------------------------------------------------ replies
+
+// status: the value of `key` ("frame", "paused", ...) as a number, or -1 if it isn't there.
+i64 inspect_status_number(array<string> &lines, string &key)
+{
+    array<string> parts;
+    iterate<i, line&> lines
+    {
+        split_text(line, 32, parts);
+        if (parts.size() >= 2)
+        {
+            if (parts[0].hash() == key.hash()) { return parse_i64(parts[1]); };
+        };
+    };
+    return -1;
+};
+
+// status: the text after `key` (for "program"), or empty.
+void inspect_status_text(array<string> &lines, string &key, string &value)
+{
+    value.clear();
+    iterate<i, line&> lines
+    {
+        if (line.size() > key.size() && starts_with(line, key))
+        {
+            if (line[key.size()] == 32) { slice_text(line, key.size() + 1, line.size(), value); return; };
+        };
+    };
+};
+
+// One node of the value tree.
+struct InspectNode
+{
+    i32 depth;
+    bool container;                  // its children follow it, one level deeper
+    string name;
+    string type;                     // "&T" for a reference
+    string value;
+    string path;                     // the names from the root, joined with "/": the node's key
+};
+
+// values: the lines as nodes, in order (each node's children follow it).
+void inspect_parse_values(array<string> &lines, array<InspectNode> &nodes)
+{
+    nodes.clear();
+    array<string> parts;
+    array<string> paths;             // the path at each depth so far
+    iterate<i, line&> lines
+    {
+        split_text(line, 9, parts);
+        if (parts.size() >= 5)
+        {
+            InspectNode n;
+            n.depth = cast<i32>(parse_i64(parts[0]));
+            n.container = parts[1].size() == 1 && parts[1][0] == 99;   // "c"
+            n.name = parts[2];
+            n.type = parts[3];
+            n.value = parts[4];
+            if (paths.size() < n.depth + 1) { paths.set_size(n.depth + 1); };
+            if (n.depth == 0) { paths[0] = n.name; } else { paths[n.depth] = paths[n.depth - 1] + "/" + n.name; };
+            n.path = paths[n.depth];
+            nodes.append(n);
+        };
+    };
+};
+
+// A function with a heat_map / profile_map id.
+struct InspectFunc
+{
+    i32 id;
+    string name;
+};
+
+void inspect_parse_funcs(array<string> &lines, array<InspectFunc> &funcs)
+{
+    funcs.clear();
+    array<string> parts;
+    iterate<i, line&> lines
+    {
+        split_text(line, 9, parts);
+        if (parts.size() >= 2) { funcs.append({ cast<i32>(parse_i64(parts[0])), parts[1] }); };
+    };
+};
+
+// heat: the bytes by id.
+void inspect_parse_heat(array<string> &lines, array<u8> &heat)
+{
+    heat.clear();
+    if (lines.size() == 0) { return; };
+    string &hex := lines[0];
+    i32 i = 0;
+    while (i + 1 < hex.size())
+    {
+        heat.append(hex_digit(hex[i]) * 16 + hex_digit(hex[i + 1]));
+        i += 2;
+    };
+};
+
+// profile: the ticks by id.
+void inspect_parse_profile(array<string> &lines, array<i64> &ticks)
+{
+    ticks.clear();
+    if (lines.size() == 0) { return; };
+    array<string> parts;
+    split_text(lines[0], 32, parts);
+    iterate<i, p&> parts
+    {
+        if (p.size() > 0) { ticks.append(parse_i64(p)); };
+    };
+};
+
+// A running thread.
+struct InspectThread
+{
+    i32 index;
+    i64 osId;
+    string state;                    // running, finished, sleep, mutex held by thread N, semaphore, join thread N, paused
+    string name;
+};
+
+void inspect_parse_threads(array<string> &lines, array<InspectThread> &threads)
+{
+    threads.clear();
+    array<string> parts;
+    iterate<i, line&> lines
+    {
+        split_text(line, 9, parts);
+        if (parts.size() >= 4) { threads.append({ cast<i32>(parse_i64(parts[0])), parse_i64(parts[1]), parts[2], parts[3] }); };
+    };
+};
+
+// The live new objects of one type.
+struct InspectHeapGroup
+{
+    i32 count;
+    i64 bytes;
+    string type;
+};
+
+void inspect_parse_heap(array<string> &lines, array<InspectHeapGroup> &groups)
+{
+    groups.clear();
+    array<string> parts;
+    iterate<i, line&> lines
+    {
+        split_text(line, 9, parts);
+        if (parts.size() >= 3) { groups.append({ cast<i32>(parse_i64(parts[0])), parse_i64(parts[1]), parts[2] }); };
+    };
+};

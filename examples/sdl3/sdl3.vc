@@ -17,6 +17,7 @@ typedef SDL_WindowID : u32;
 typedef SDL_KeyboardID : u32;
 typedef SDL_Scancode : u32;           // a C enum; only passed around here
 typedef SDL_Keymod : u16;
+typedef SDL_MouseID : u32;
 
 // ------------------------------------------------------------------ flags
 
@@ -59,6 +60,7 @@ enum SDL_EventType : u32
     mouse_motion = 0x400,
     mouse_button_down = 0x401,
     mouse_button_up = 0x402,
+    mouse_wheel = 0x403,
 };
 
 // A few SDL_Keycode values (SDL keycodes are u32s; printable keys are their ASCII codes).
@@ -68,6 +70,9 @@ enum SDL_Keycode : u32
     return_key = 0x0d,
     escape = 0x1b,
     space = 0x20,
+    n = 0x6e,
+    p = 0x70,
+    s = 0x73,
 };
 
 struct SDL_CommonEvent
@@ -93,11 +98,60 @@ struct SDL_KeyboardEvent
 };
 
 // SDL_Event is a 128-byte C union; every member starts with the u32 event type.
+// mouse_motion: where the mouse is, in the window.
+struct SDL_MouseMotionEvent
+{
+    u32 type;
+    u32 reserved;
+    u64 timestamp;
+    SDL_WindowID windowID;
+    SDL_MouseID which;
+    u32 state;            // the buttons held
+    f32 x;
+    f32 y;
+    f32 xrel;
+    f32 yrel;
+};
+
+// mouse_button_down and mouse_button_up: button 1 is the left, 2 the middle, 3 the right.
+struct SDL_MouseButtonEvent
+{
+    u32 type;
+    u32 reserved;
+    u64 timestamp;
+    SDL_WindowID windowID;
+    SDL_MouseID which;
+    u8 button;
+    bool down;
+    u8 clicks;
+    u8 padding;
+    f32 x;
+    f32 y;
+};
+
+// mouse_wheel: y is positive away from the user (scroll up).
+struct SDL_MouseWheelEvent
+{
+    u32 type;
+    u32 reserved;
+    u64 timestamp;
+    SDL_WindowID windowID;
+    SDL_MouseID which;
+    f32 x;
+    f32 y;
+    u32 direction;
+    f32 mouse_x;
+    f32 mouse_y;
+};
+
 union SDL_Event
 {
     u32 type;
     SDL_CommonEvent common;
     SDL_KeyboardEvent key;
+    SDL_MouseMotionEvent motion;
+    SDL_MouseButtonEvent button;
+    SDL_MouseWheelEvent wheel;
     array<u8, 128> padding;
 };
 
@@ -135,6 +189,9 @@ extern void SDL_DestroyRenderer(SDL_Renderer renderer);
 extern bool SDL_SetRenderDrawColor(SDL_Renderer renderer, u8 r, u8 g, u8 b, u8 a);
 extern bool SDL_RenderClear(SDL_Renderer renderer);
 extern bool SDL_RenderFillRect(SDL_Renderer renderer, SDL_FRect &rect);
+extern bool SDL_RenderRect(SDL_Renderer renderer, SDL_FRect &rect);           // an outline
+extern bool SDL_RenderLine(SDL_Renderer renderer, f32 x1, f32 y1, f32 x2, f32 y2);
+extern bool SDL_GetRenderOutputSize(SDL_Renderer renderer, i32 &w, i32 &h);
 extern bool SDL_RenderPresent(SDL_Renderer renderer);
 
 extern SDL_Texture SDL_CreateTextureFromSurface(SDL_Renderer renderer, SDL_Surface surface);

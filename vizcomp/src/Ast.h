@@ -222,7 +222,7 @@ struct CallExpr : Expr {
     FuncDecl* fn = nullptr;
     // Debugging built-ins (unless the program has its own function of that name): breakpoint(), assert(cond[, msg]),
     // dump(x) and stacktrace().
-    enum class Builtin { None, Breakpoint, Assert, Dump, Stacktrace } builtin = Builtin::None;
+    enum class Builtin { None, Breakpoint, Assert, Dump, Stacktrace, Inspect, Uninspect } builtin = Builtin::None;
     std::string label; // dump(x): x as written, when it's a name or a chain of fields ("acct.owner")
     CallExpr(SourceLoc l, std::string c) : Expr(ExprKind::Call, l), callee(std::move(c)) {}
 };

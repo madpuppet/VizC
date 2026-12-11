@@ -7,6 +7,8 @@
 // draws a bar per function: full when it ran this frame, empty when it hasn't run in the last 255 frames.
 // build.ps1 also compiles with --profile, so every call adds its time to profile_map (published by vizc_frame());
 // beside each bar is the function's average time per frame, in microseconds, refreshed four times a second.
+// build.ps1 -Inspect adds --inspect: then examples\inspector can attach while it runs and show its threads, the values
+// it passes to inspect(x) below, and its heat map and profile. `bouncing_quad 600` runs for 600 seconds.
 import "sdl3.vc";
 import "sdl3_ttf.vc";
 
@@ -181,6 +183,17 @@ bool updateStats(TTF_Text stats, i32 frames, i32 bounces, u64 elapsed)
     return ttf_set_text(stats, line);
 };
 
+// A whole number of seconds from the command line (0 if there's none).
+i32 parse_seconds(string &text)
+{
+    i32 v = 0;
+    iterate<i, b> text
+    {
+        if (b >= 48 && b <= 57) { v = v * 10 + cast<i32>(b - 48); };
+    };
+    return v;
+};
+
 // Reports what failed, frees the scene and gives the exit code for main.
 i32 fail(Scene &scene, string &what)
 {
@@ -195,6 +208,8 @@ i32 main(array<string> args)   // array<string> &args means the same
     {
       print("{}: {}\n", index, item);
     };
+    u64 runFor = 63500;                  // milliseconds; the first argument sets it in seconds
+    if (args.size() > 1) { runFor = cast<u64>(parse_seconds(args[1])) * 1000; };
 
     Scene scene;
     if (!SDL_Init(SDL_InitFlags.video))
@@ -308,13 +323,20 @@ i32 main(array<string> args)   // array<string> &args means the same
     u64 lastStats = start;
     u64 lastProfile = start;
     i32 profileFrames = 0;               // frames added up since the times were last shown
-    u64 runFor = 63500;                   // milliseconds
     i32 frames = 0;
     i32 bounces = 0;
     i32 shownBounces = -1;
     i32 result = 0;
     bool running = true;
     SDL_Event event;
+
+    // What the live inspector shows (with --inspect; without it these only keep a list).
+    inspect(quad);
+    inspect(dx);
+    inspect(dy);
+    inspect(frames);
+    inspect(bounces);
+    inspect(scene);
 
     while (running)
     {

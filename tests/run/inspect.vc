@@ -1,0 +1,159 @@
+// flags: --inspect --heatmap
+// --inspect: the program serves the live inspector on \\.\pipe\vizc-<pid>-<program>. Here a thread of the program
+// itself is the client (lib/inspect_client.vc): it reads the status, threads, functions, heat map, the globals,
+// the inspect(x) values and the new objects, and pauses and steps the main thread at vizc_frame().
+// Must print exactly inspect.expected.
+import "../../lib/inspect_client.vc";
+
+extern u32 GetCurrentProcessId();
+
+struct Vec2
+{
+    f32 x;
+    f32 y;
+};
+
+struct Node
+{
+    i32 value;
+    string label;
+    Node &next;
+};
+
+i32 gScore = 42;
+Vec2 gOrigin = { 1.5, -2.0 };
+atomic<i32> gStop;
+
+void tick() { gScore += 0; };
+
+// Prints a reply's lines with each tab shown as " | ".
+void show(array<string> &lines)
+{
+    iterate<i, line&> lines
+    {
+        string shown;
+        iterate<j, b> line
+        {
+            if (b == 9) { shown += " | "; } else { shown.append(b); };
+        };
+        print("  {}\n", shown);
+    };
+};
+
+i64 frameNow(InspectClient &c)
+{
+    array<string> lines;
+    c.request("status", lines);
+    return inspect_status_number(lines, "frame");
+};
+
+// The client, on its own thread: the main thread keeps calling vizc_frame() until it's done.
+struct Checker
+{
+    i32 run()
+    {
+        array<InspectTarget> targets;
+        inspect_find_targets(targets);
+        InspectTarget &me;
+        iterate<i, t&> targets
+        {
+            if (t.pid == cast<i64>(GetCurrentProcessId())) { me := t; };
+        };
+        if (!me.valid) { print("no pipe for this program\n"); gStop.store(1); return 1; };
+        print("found {}\n", me.program);
+
+        InspectClient c;
+        if (!c.open(me.pipe)) { print("couldn't connect\n"); gStop.store(1); return 1; };
+        array<string> lines;
+
+        c.request("status", lines);
+        string program;
+        inspect_status_text(lines, "program", program);
+        print("status: program {}, paused {}, heat {}\n", program, inspect_status_number(lines, "paused"),
+              inspect_status_number(lines, "heat") > 0);
+
+        c.request("funcs", lines);
+        array<InspectFunc> funcs;
+        inspect_parse_funcs(lines, funcs);
+        bool sawTick = false;
+        bool sawRun = false;
+        iterate<i, f&> funcs
+        {
+            if (f.name.hash() == "tick".hash()) { sawTick = true; };
+            if (f.name.hash() == "Checker.run".hash()) { sawRun = true; };
+        };
+        print("funcs: tick {}, Checker.run {}\n", sawTick, sawRun);
+        c.request("heat", lines);
+        array<u8> heat;
+        inspect_parse_heat(lines, heat);
+        print("heat: a byte per function {}\n", heat.size() == funcs.size() && funcs.size() > 0);
+
+        print("values:\n");
+        c.request("values 4", lines);
+        show(lines);
+        array<InspectNode> nodes;
+        inspect_parse_values(lines, nodes);
+        iterate<i, n&> nodes
+        {
+            if (n.path.hash() == "watched/list/next/label".hash()) { print("path {} = {}\n", n.path, n.value); };
+        };
+
+        print("heap:\n");
+        c.request("heap", lines);
+        show(lines);
+
+        // Pausing: the main thread stops in its next vizc_frame() call, a step lets one frame through.
+        c.request("pause", lines);
+        sleep_ms(50);
+        i64 f1 = frameNow(c);
+        sleep_ms(50);
+        i64 f2 = frameNow(c);
+        print("paused: frame held {}\n", f1 == f2);
+        c.request("threads", lines);
+        array<InspectThread> threads;
+        inspect_parse_threads(lines, threads);
+        iterate<i, t&> threads { print("  thread {} {}: {}\n", t.index, t.name, t.state); };
+        c.request("step", lines);
+        sleep_ms(50);
+        i64 f3 = frameNow(c);
+        print("step: one frame {}\n", f3 == f2 + 1);
+        c.request("resume", lines);
+        sleep_ms(50);
+        print("resumed: frames moving {}\n", frameNow(c) > f3);
+
+        c.request("bogus", lines);
+        show(lines);
+        c.close();
+        gStop.store(1);
+        return 0;
+    };
+};
+
+i32 main()
+{
+    Vec2 local = { 3.0, 4.0 };
+    inspect(local);
+    inspect(gScore, "score");
+    Node &head := new Node { 1, "one" };
+    head.next := new Node { 2, "two\tparts" };
+    inspect(head, "list");
+    Vec2 gone = { 0.0, 0.0 };
+    inspect(gone);
+    uninspect(gone);
+
+    Checker checker;
+    thread t;
+    t.start(checker.run, "checker");
+    while (gStop.load() == 0)
+    {
+        vizc_frame();
+        tick();
+        sleep_ms(1);
+    };
+    i32 r = t.join();
+    uninspect(local);
+    delete head.next;
+    delete head;
+    print("done {}\n", r);
+    return r;
+};

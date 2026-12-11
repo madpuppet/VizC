@@ -1,0 +1,672 @@
+/*
+ * The live inspector's side inside a VIZC program (vizrt.c includes this file).
+ *
+ * inspect(x) and uninspect(x) keep a list of watched values in every build. A program built with
+ * vizcomp --inspect also starts an inspector thread before main, which serves a named pipe,
+ * \\.\pipe\vizc-<pid>-<program>, to one client at a time (examples/inspector is one, written in VIZC). Requests are
+ * single lines; every reply is lines ending with a line holding only ".". Fields are separated by tabs.
+ *
+ *   status          "key value" lines: program, pid, frame, paused, threads, heap, heat, profile, tps
+ *   threads         index  os_id  state  name          (state: running, finished, sleep, mutex ..., paused)
+ *   funcs           id  name                           (every function and method with a heat_map/profile_map id)
+ *   heat            one line: two hex digits per function, heat_map by id
+ *   profile         one line: profile_map by id, in ticks, separated by spaces
+ *   heap            count  bytes  type                 (live new objects, grouped by type)
+ *   values [depth]  depth  kind  name  type  value     (the value tree: sections globals, watched and heap; kind is
+ *                                                       c for a node whose children follow, - for a leaf)
+ *   pause, resume, step   ok                           (a pause holds the program in its next vizc_frame() call;
+ *                                                       step lets one frame run; closing the pipe resumes)
+ *
+ * Values are read through reflection while the program runs, so a value that's changing can be read torn; pause
+ * for a steady view. Memory is checked before it's read (IsBadReadPtr), so a stale watched local reads as
+ * <unreadable> rather than crashing the program. The inspector thread uses no VIZC thread context and doesn't
+ * count in heapAllocations().
+ */
+
+/* (CreateNamedPipeW and the other pipe functions are declared in vizrt_fs_win32.c.) */
+__declspec(dllimport) u32 __stdcall GetCurrentProcessId(void);
+__declspec(dllimport) u32 __stdcall GetModuleFileNameW(void* module, u16* name, u32 size);
+__declspec(dllimport) int __stdcall IsBadReadPtr(const void* p, usize size);
+
+/* ------------------------------------------------------------------ inspect(x) */
+
+#define INSP_WATCH_MAX 256
+#define INSP_NAME_MAX 64
+
+typedef struct insp_watch {
+    const void* addr;
+    const vizc_reflect_type* type;
+    char name[INSP_NAME_MAX];
+} insp_watch;
+
+static insp_watch insp_watches[INSP_WATCH_MAX];
+static i32 insp_watch_count;
+static void* insp_watch_lock; /* an SRWLOCK */
+
+/* inspect(x) or inspect(x, name): adds x (or renames it, if it's already there) to the watched values. label is
+   x as written (a variable or field chain), used when there's no name. A full list ignores more. */
+void vizc_inspect_add(const void* addr, const vizc_reflect_type* t, const char* label, const vizc_str* name) {
+    if (!addr || !t) return;
+    AcquireSRWLockExclusive(&insp_watch_lock);
+    i32 at = insp_watch_count;
+    for (i32 i = 0; i < insp_watch_count; ++i)
+        if (insp_watches[i].addr == addr && insp_watches[i].type == t) at = i;
+    if (at < INSP_WATCH_MAX) {
+        insp_watch* w = &insp_watches[at];
+        w->addr = addr;
+        w->type = t;
+        i32 n = 0;
+        if (name && name->size > 0)
+            for (; n < name->size && n < INSP_NAME_MAX - 1; ++n) w->name[n] = name->data[n];
+        else if (label)
+            for (; label[n] && n < INSP_NAME_MAX - 1; ++n) w->name[n] = label[n];
+        else
+            for (; t->name.size > n && n < INSP_NAME_MAX - 1; ++n) w->name[n] = t->name.data[n];
+        w->name[n] = 0;
+        if (at == insp_watch_count) ++insp_watch_count;
+    }
+    ReleaseSRWLockExclusive(&insp_watch_lock);
+}
+
+/* uninspect(x): x is no longer watched (do this before a watched local goes out of scope). */
+void vizc_inspect_remove(const void* addr, const vizc_reflect_type* t) {
+    AcquireSRWLockExclusive(&insp_watch_lock);
+    for (i32 i = 0; i < insp_watch_count; ++i)
+        if (insp_watches[i].addr == addr && insp_watches[i].type == t) {
+            for (i32 j = i + 1; j < insp_watch_count; ++j) insp_watches[j - 1] = insp_watches[j];
+            --insp_watch_count;
+            break;
+        }
+    ReleaseSRWLockExclusive(&insp_watch_lock);
+}
+
+/* ------------------------------------------------------------------ the server's state */
+
+typedef struct vizc_reflect_method { /* reflect_method: name, heat_map id, return type, returnsRef, params */
+    vizc_str name;
+    i32 id;
+    const void* returnType;
+    u8 returnsRef;
+    vizc_arr_view params;
+} vizc_reflect_method;
+
+#define INSP_OUT_CAP (4 << 20)       /* the reply buffer, reserved once, never grown */
+#define INSP_OUT_STOP (INSP_OUT_CAP - 65536) /* no new value node starts past this */
+#define INSP_ITEMS 64                /* array and hashtable items shown */
+#define INSP_HEAP_TYPES 128          /* distinct types counted in the heap view */
+#define INSP_HEAP_SHOWN 32           /* objects of each type shown in the value tree */
+#define INSP_TEXT 200                /* bytes of a string shown */
+
+static const u8* insp_globals;                  /* the implicit globals struct: a reference to each global */
+static const vizc_reflect_type* insp_globals_type;
+static const vizc_arr_view* insp_types;         /* reflect_types() */
+static rt_dump* insp_d;                         /* its out is the reply; its seen list finds repeats */
+static i32 insp_truncated;
+static i32 insp_steps;                          /* frames to let through while paused */
+static char insp_program[256];
+static u16 insp_pipe[320];
+
+static void out_text(const char* s) { dump_text(insp_d, s); }
+static void out_bytes(const char* s, i32 n) { str_add(&insp_d->out, s, (usize)n); }
+static void out_int(i64 v) { dump_int(insp_d, v); }
+static void out_str(const vizc_str* s) { str_add(&insp_d->out, s->data, (usize)s->size); }
+static void out_tab(void) { str_add(&insp_d->out, "\t", 1); }
+static void out_nl(void) { str_add(&insp_d->out, "\n", 1); }
+
+static i32 insp_readable(const void* p, u64 n) { return p && !IsBadReadPtr(p, (usize)(n ? n : 1)); }
+
+/* Text with tabs, newlines and other control bytes shown as spaces, so a field never breaks a line. */
+static void out_safe(const char* s, i32 n) {
+    for (i32 i = 0; i < n; ++i) {
+        char c = s[i];
+        if ((u8)c < 32 || c == 127) c = ' ';
+        str_add(&insp_d->out, &c, 1);
+    }
+}
+
+/* A string value, quoted and escaped like dump(), cut to INSP_TEXT bytes. */
+static void out_string_value(const vizc_str* s) {
+    static const char hex[] = "0123456789abcdef";
+    if (s->size > 0 && !insp_readable(s->data, (u64)s->size)) {
+        out_text("<unreadable>");
+        return;
+    }
+    i32 n = s->size < INSP_TEXT ? s->size : INSP_TEXT;
+    out_text("\"");
+    for (i32 i = 0; i < n; ++i) {
+        u8 c = (u8)s->data[i];
+        if (c == '"' || c == '\\') {
+            char e[2] = {'\\', (char)c};
+            out_bytes(e, 2);
+        } else if (c == '\n') out_text("\\n");
+        else if (c == '\t') out_text("\\t");
+        else if (c == '\r') out_text("\\r");
+        else if (c < 32 || c == 127) {
+            char e[4] = {'\\', 'x', hex[c >> 4], hex[c & 15]};
+            out_bytes(e, 4);
+        } else out_bytes((const char*)&c, 1);
+    }
+    out_text("\"");
+    if (n < s->size) {
+        out_text(" (");
+        out_int(s->size);
+        out_text(" bytes)");
+    }
+}
+
+/* ------------------------------------------------------------------ the value tree */
+
+static void insp_node(i32 depth, i32 maxDepth, const char* name, i32 nameLen, const u8* p, const vizc_reflect_type* t,
+                      i32 isRef);
+
+/* The start of a node's line: depth, kind, name, type ("&T" for a reference). */
+static void node_head(i32 depth, char kind, const char* name, i32 nameLen, const vizc_reflect_type* t, i32 isRef) {
+    out_int(depth);
+    out_tab();
+    out_bytes(&kind, 1);
+    out_tab();
+    out_safe(name, nameLen);
+    out_tab();
+    if (isRef) out_text("&");
+    if (t) {
+        if (t->type == RK_UNION) out_text("union ");
+        out_str(&t->name);
+    }
+    out_tab();
+}
+
+/* "[i]" as a child's name. */
+static i32 item_name(char* buf, i32 i) {
+    char digits[12];
+    i32 d = 0, n = 0;
+    u32 v = (u32)i;
+    do digits[d++] = (char)('0' + v % 10); while ((v /= 10) != 0);
+    buf[n++] = '[';
+    while (d) buf[n++] = digits[--d];
+    buf[n++] = ']';
+    return n;
+}
+
+static void insp_items(i32 depth, i32 maxDepth, const u8* p, i32 n, const vizc_reflect_type* item) {
+    if (!item || n <= 0) return;
+    i32 shown = n < INSP_ITEMS ? n : INSP_ITEMS;
+    if (!insp_readable(p, (u64)shown * (u64)item->size)) return;
+    for (i32 i = 0; i < shown; ++i) {
+        char name[16];
+        insp_node(depth, maxDepth, name, item_name(name, i), p + (u64)i * (u64)item->size, item, 0);
+    }
+    if (shown < n) {
+        out_int(depth);
+        out_text("\t-\t...\t\t");
+        out_int(n - shown);
+        out_text(" more\n");
+    }
+}
+
+static void insp_node(i32 depth, i32 maxDepth, const char* name, i32 nameLen, const u8* p, const vizc_reflect_type* t,
+                      i32 isRef) {
+    if (insp_d->out.size > INSP_OUT_STOP) {
+        insp_truncated = 1;
+        return;
+    }
+    if (!p || !t) {
+        node_head(depth, '-', name, nameLen, t, isRef);
+        out_text(p ? "?" : "null");
+        out_nl();
+        return;
+    }
+    if (!insp_readable(p, (u64)t->size)) {
+        node_head(depth, '-', name, nameLen, t, isRef);
+        out_text("<unreadable>");
+        out_nl();
+        return;
+    }
+    if (dump_is_inline(t)) {
+        node_head(depth, '-', name, nameLen, t, isRef);
+        if (t->type == RK_STRING) out_string_value((const vizc_str*)p);
+        else if (t->type == RK_FUNCTION) {
+            const vizc_fn* f = (const vizc_fn*)p;
+            out_text(!f->action || f->action == (void*)vizc_fn_empty ? "(empty)" : "(set)");
+        } else if (t->type == RK_THREAD && *(void* const*)p && !insp_readable(*(void* const*)p, sizeof(vizc_thread_rec)))
+            out_text("<unreadable>");
+        else dump_value(insp_d, p, t, 0);
+        out_nl();
+        return;
+    }
+    /* Something reached through a reference or pointer for the second time: shown once. */
+    if (isRef) {
+        for (i32 i = 0; i < insp_d->count; ++i)
+            if (insp_d->seen[i] == p && insp_d->seenType[i] == t) {
+                node_head(depth, '-', name, nameLen, t, isRef);
+                out_text("<shown above>\n");
+                return;
+            }
+        if (insp_d->count < DUMP_SEEN) {
+            insp_d->seen[insp_d->count] = p;
+            insp_d->seenType[insp_d->count] = t;
+            ++insp_d->count;
+        }
+    }
+    i32 deeper = depth + 1 < maxDepth;
+    node_head(depth, deeper ? 'c' : '-', name, nameLen, t, isRef);
+    switch (t->type) {
+    case RK_STRUCT:
+    case RK_UNION: {
+        out_text(deeper ? "" : "{...}");
+        out_nl();
+        if (!deeper) return;
+        const vizc_reflect_member* m = (const vizc_reflect_member*)t->members.data;
+        for (i32 i = 0; i < t->members.size; ++i) {
+            const u8* f = p + m[i].offset;
+            if (m[i].isRef) f = *(const u8* const*)f;
+            insp_node(depth + 1, maxDepth, m[i].name.data, m[i].name.size, f, m[i].type, m[i].isRef);
+        }
+        return;
+    }
+    case RK_ARRAY:
+        out_text("[");
+        out_int(t->count);
+        out_text("]\n");
+        if (deeper) insp_items(depth + 1, maxDepth, p, t->count, t->itemType);
+        return;
+    case RK_DYNARRAY: {
+        const vizc_arr* a = (const vizc_arr*)p;
+        out_text("[");
+        out_int(a->size);
+        out_text("]\n");
+        if (deeper) insp_items(depth + 1, maxDepth, (const u8*)a->data, a->size, t->itemType);
+        return;
+    }
+    case RK_HASHTABLE: {
+        const vizc_ht* h = (const vizc_ht*)p;
+        out_text("{");
+        out_int(h->size);
+        out_text("}\n");
+        if (!deeper || h->size <= 0 || !t->itemType) return;
+        u32 size = t->itemIsRef ? 8 : (u32)t->itemType->size; /* the slot layout, as dump() reads it */
+        u32 align = t->itemIsRef ? 8 : rt_align_of(t->itemType);
+        u32 itemOffset = (9 + align - 1) / align * align;
+        u32 slotAlign = align > 8 ? align : 8;
+        u32 slotSize = (itemOffset + size + slotAlign - 1) / slotAlign * slotAlign;
+        if (!insp_readable(h->data, (u64)h->capacity * slotSize)) return;
+        i32 shown = 0;
+        for (i32 i = 0; i < h->capacity && shown < INSP_ITEMS; ++i) {
+            const u8* slot = h->data + (u64)i * slotSize;
+            if (!slot[8]) continue;
+            vizc_fmtspec hexSpec = rt_plain;
+            hexSpec.type = 'x';
+            hexSpec.alt = '#';
+            char buf[24];
+            vizc_str tmp = {0, (i32)sizeof buf, buf}; /* formatted into a stack buffer: no heap block */
+            vizc_fmt_int(&tmp, *(const u64*)slot, 0, &hexSpec);
+            const u8* item = slot + itemOffset;
+            if (t->itemIsRef) item = *(const u8* const*)item;
+            insp_node(depth + 1, maxDepth, tmp.data, tmp.size, item, t->itemType, t->itemIsRef);
+            ++shown;
+        }
+        return;
+    }
+    case RK_POINTER: {
+        const vizc_pointer* ptr = (const vizc_pointer*)p;
+        if (!ptr->object) {
+            out_text("(empty)\n");
+            return;
+        }
+        const vizc_reflect_type* pt = (const vizc_reflect_type*)ptr->type;
+        out_text("-> ");
+        if (pt && insp_readable(pt, sizeof *pt)) out_str(&pt->name);
+        out_nl();
+        if (deeper) insp_node(depth + 1, maxDepth, "*", 1, (const u8*)ptr->object, pt, 1);
+        return;
+    }
+    default: out_nl(); return;
+    }
+}
+
+/* ------------------------------------------------------------------ the requests */
+
+static void insp_status(void) {
+    out_text("program ");
+    out_text(insp_program);
+    out_text("\npid ");
+    out_int(GetCurrentProcessId());
+    out_text("\nframe ");
+    out_int((i64)__atomic_load_n(&vizc_frames, __ATOMIC_RELAXED));
+    out_text("\npaused ");
+    out_int(__atomic_load_n(&vizc_inspect_pause, __ATOMIC_RELAXED));
+    i32 threads = 0;
+    AcquireSRWLockExclusive(&rt_ctx_lock);
+    for (vizc_thread_ctx* c = rt_ctx_list; c; c = c->nextCtx) ++threads;
+    ReleaseSRWLockExclusive(&rt_ctx_lock);
+    out_text("\nthreads ");
+    out_int(threads);
+    i32 objects = 0;
+    AcquireSRWLockExclusive(&rt_new_lock);
+    for (vizc_new_hdr* h = rt_new_live; h; h = h->next) ++objects;
+    ReleaseSRWLockExclusive(&rt_new_lock);
+    out_text("\nheap ");
+    out_int(objects);
+    out_text("\nheat ");
+    out_int(vizc_heat_map.size);
+    out_text("\nprofile ");
+    out_int(vizc_profile_map.size);
+    out_text("\ntps ");
+    out_int(timer_ticks_per_second());
+    out_nl();
+}
+
+static void insp_threads(void) {
+    AcquireSRWLockExclusive(&rt_ctx_lock);
+    for (vizc_thread_ctx* c = rt_ctx_list; c; c = c->nextCtx) {
+        out_int(c->index);
+        out_tab();
+        out_int(c->os_id);
+        out_tab();
+        const char* wait = __atomic_load_n(&c->wait, __ATOMIC_ACQUIRE);
+        if (c->finished) out_text("finished");
+        else if (!wait) out_text("running");
+        else {
+            out_text(wait);
+            if (wait[0] == 'm' && wait[1] == 'u') { /* "mutex": who holds it */
+                const vizc_mutex* m = (const vizc_mutex*)c->waitOn;
+                i32 owner = m ? __atomic_load_n(&m->owner, __ATOMIC_RELAXED) : 0;
+                if (owner) {
+                    out_text(" held by thread ");
+                    out_int(owner - 1);
+                }
+            } else if (wait[0] == 'j') { /* "join": which thread */
+                const vizc_thread_rec* r = (const vizc_thread_rec*)c->waitOn;
+                if (r) {
+                    out_text(" thread ");
+                    out_int(r->ctx.index);
+                }
+            }
+        }
+        out_tab();
+        out_safe(c->name.data, c->name.size);
+        out_nl();
+    }
+    ReleaseSRWLockExclusive(&rt_ctx_lock);
+}
+
+static void insp_funcs(void) {
+    if (!insp_types) return;
+    const vizc_reflect_type* types = (const vizc_reflect_type*)insp_types->data;
+    for (i32 i = 0; i < insp_types->size; ++i) {
+        const vizc_reflect_type* t = &types[i];
+        if (t->type != RK_STRUCT) continue;
+        const vizc_reflect_method* m = (const vizc_reflect_method*)t->methods.data;
+        for (i32 j = 0; j < t->methods.size; ++j) {
+            if (m[j].id < 0) continue;
+            out_int(m[j].id);
+            out_tab();
+            if (t != insp_globals_type) {
+                out_str(&t->name);
+                out_text(".");
+            }
+            out_str(&m[j].name);
+            out_nl();
+        }
+    }
+}
+
+static void insp_heat(void) {
+    static const char hex[] = "0123456789abcdef";
+    const u8* h = (const u8*)vizc_heat_map.data;
+    for (i32 i = 0; i < vizc_heat_map.size; ++i) {
+        char two[2] = {hex[h[i] >> 4], hex[h[i] & 15]};
+        out_bytes(two, 2);
+    }
+    out_nl();
+}
+
+static void insp_profile(void) {
+    const i64* p = (const i64*)vizc_profile_map.data;
+    for (i32 i = 0; i < vizc_profile_map.size; ++i) {
+        if (i) out_text(" ");
+        out_int(p[i]);
+    }
+    out_nl();
+}
+
+typedef struct insp_group {
+    const vizc_reflect_type* type;
+    i32 count;
+    u64 bytes;
+} insp_group;
+
+/* The live new objects by type, in the order first met. Called holding rt_new_lock. */
+static i32 insp_heap_groups(insp_group* g) {
+    i32 n = 0;
+    for (vizc_new_hdr* h = rt_new_live; h; h = h->next) {
+        const vizc_reflect_type* t = (const vizc_reflect_type*)h->type;
+        i32 at = 0;
+        while (at < n && g[at].type != t) ++at;
+        if (at == n) {
+            if (n == INSP_HEAP_TYPES) continue;
+            g[n].type = t;
+            g[n].count = 0;
+            g[n].bytes = 0;
+            ++n;
+        }
+        ++g[at].count;
+        g[at].bytes += h->size;
+    }
+    return n;
+}
+
+static void insp_heap(void) {
+    static insp_group groups[INSP_HEAP_TYPES];
+    AcquireSRWLockExclusive(&rt_new_lock);
+    i32 n = insp_heap_groups(groups);
+    ReleaseSRWLockExclusive(&rt_new_lock);
+    for (i32 i = 0; i < n; ++i) {
+        out_int(groups[i].count);
+        out_tab();
+        out_int((i64)groups[i].bytes);
+        out_tab();
+        if (groups[i].type) out_str(&groups[i].type->name);
+        else out_text("?");
+        out_nl();
+    }
+}
+
+static void insp_section(const char* name, const char* value) {
+    out_text("0\tc\t");
+    out_text(name);
+    out_text("\t\t");
+    out_text(value);
+    out_nl();
+}
+
+static void insp_values(i32 maxDepth) {
+    insp_truncated = 0;
+    if (maxDepth < 1) maxDepth = 1;
+    if (maxDepth > 32) maxDepth = 32;
+    /* globals: the globals struct's members are references to the globals */
+    insp_d->count = 0;
+    insp_section("globals", "");
+    if (insp_globals && insp_globals_type) {
+        const vizc_reflect_member* m = (const vizc_reflect_member*)insp_globals_type->members.data;
+        for (i32 i = 0; i < insp_globals_type->members.size; ++i)
+            insp_node(1, maxDepth, m[i].name.data, m[i].name.size, *(const u8* const*)(insp_globals + m[i].offset),
+                      m[i].type, 0);
+    }
+    /* watched: inspect(x) */
+    insp_d->count = 0;
+    insp_section("watched", "");
+    AcquireSRWLockExclusive(&insp_watch_lock);
+    for (i32 i = 0; i < insp_watch_count; ++i) {
+        i32 n = 0;
+        while (insp_watches[i].name[n]) ++n;
+        insp_node(1, maxDepth, insp_watches[i].name, n, (const u8*)insp_watches[i].addr, insp_watches[i].type, 0);
+    }
+    ReleaseSRWLockExclusive(&insp_watch_lock);
+    /* heap: new objects by type, the first few of each */
+    static insp_group groups[INSP_HEAP_TYPES];
+    insp_d->count = 0;
+    AcquireSRWLockExclusive(&rt_new_lock);
+    i32 n = insp_heap_groups(groups);
+    insp_section("heap", "");
+    for (i32 g = 0; g < n && insp_d->out.size <= INSP_OUT_STOP; ++g) {
+        const vizc_reflect_type* t = groups[g].type;
+        out_text("1\tc\t");
+        if (t) out_str(&t->name);
+        else out_text("?");
+        out_text("\t\t");
+        out_int(groups[g].count);
+        out_text(groups[g].count == 1 ? " object\n" : " objects\n");
+        i32 shown = 0;
+        for (vizc_new_hdr* h = rt_new_live; h && shown < INSP_HEAP_SHOWN; h = h->next) {
+            if (h->type != t) continue;
+            char name[16];
+            i32 len = item_name(name, shown);
+            name[0] = '#';
+            --len; /* "#k" */
+            insp_node(2, maxDepth, name, len, (const u8*)(h + 1), t, 0);
+            ++shown;
+        }
+        if (shown < groups[g].count) {
+            out_text("2\t-\t...\t\t");
+            out_int(groups[g].count - shown);
+            out_text(" more\n");
+        }
+    }
+    ReleaseSRWLockExclusive(&rt_new_lock);
+    if (insp_truncated) out_text("0\t-\t...\t\t(cut short: too much to send)\n");
+}
+
+/* Pausing: vizc_frame() calls this while vizc_inspect_pause is set, on the thread that called it. */
+static void rt_inspect_paused(void) {
+    rt_wait_mark("paused", 0);
+    while (__atomic_load_n(&vizc_inspect_pause, __ATOMIC_ACQUIRE)) {
+        i32 s = __atomic_load_n(&insp_steps, __ATOMIC_ACQUIRE);
+        if (s > 0 && __atomic_compare_exchange_n(&insp_steps, &s, s - 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) break;
+        Sleep(2);
+    }
+    rt_wait_mark(0, 0);
+}
+
+static i32 word_is(const char* line, i32 n, const char* word) {
+    i32 i = 0;
+    for (; word[i]; ++i)
+        if (i >= n || line[i] != word[i]) return 0;
+    return i == n || line[i] == ' ';
+}
+
+static void insp_request(const char* line, i32 n) {
+    insp_d->out.size = 0;
+    if (word_is(line, n, "status")) insp_status();
+    else if (word_is(line, n, "threads")) insp_threads();
+    else if (word_is(line, n, "funcs")) insp_funcs();
+    else if (word_is(line, n, "heat")) insp_heat();
+    else if (word_is(line, n, "profile")) insp_profile();
+    else if (word_is(line, n, "heap")) insp_heap();
+    else if (word_is(line, n, "values")) {
+        i32 depth = 0;
+        for (i32 i = 6; i < n; ++i)
+            if (line[i] >= '0' && line[i] <= '9') depth = depth * 10 + (line[i] - '0');
+        insp_values(depth ? depth : 8);
+    } else if (word_is(line, n, "pause")) {
+        __atomic_store_n(&insp_steps, 0, __ATOMIC_RELEASE);
+        __atomic_store_n(&vizc_inspect_pause, 1, __ATOMIC_RELEASE);
+        out_text("ok\n");
+    } else if (word_is(line, n, "resume")) {
+        __atomic_store_n(&vizc_inspect_pause, 0, __ATOMIC_RELEASE);
+        out_text("ok\n");
+    } else if (word_is(line, n, "step")) {
+        __atomic_fetch_add(&insp_steps, 1, __ATOMIC_ACQ_REL);
+        out_text("ok\n");
+    } else {
+        out_text("error unknown request '");
+        out_safe(line, n);
+        out_text("'\n");
+    }
+    out_text(".\n");
+}
+
+static i32 insp_send(HANDLE pipe) {
+    i32 total = 0, size = insp_d->out.size;
+    while (total < size) {
+        u32 put = 0;
+        if (!WriteFile(pipe, insp_d->out.data + total, (u32)(size - total), &put, 0) || put == 0) return 0;
+        total += (i32)put;
+    }
+    return 1;
+}
+
+/* One client: requests until it goes. */
+static void insp_serve(HANDLE pipe) {
+    char line[1024];
+    i32 used = 0;
+    for (;;) {
+        char buf[512];
+        u32 got = 0;
+        if (!ReadFile(pipe, buf, sizeof buf, &got, 0) || got == 0) return;
+        for (u32 i = 0; i < got; ++i) {
+            char c = buf[i];
+            if (c == '\n') {
+                if (used > 0 && line[used - 1] == '\r') --used;
+                insp_request(line, used);
+                if (!insp_send(pipe)) return;
+                used = 0;
+            } else if (used < (i32)sizeof line) line[used++] = c;
+        }
+    }
+}
+
+static u32 __stdcall insp_main(void* unused) {
+    (void)unused;
+    for (;;) {
+        HANDLE pipe = CreateNamedPipeW(insp_pipe, 3 /* PIPE_ACCESS_DUPLEX */,
+                                       8 /* PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS */,
+                                       1, 65536, 65536, 0, 0);
+        if (pipe == FS_INVALID_HANDLE) return 0;
+        if (ConnectNamedPipe(pipe, 0) || GetLastError() == FS_ERROR_PIPE_CONNECTED) insp_serve(pipe);
+        DisconnectNamedPipe(pipe);
+        CloseHandle(pipe);
+        __atomic_store_n(&vizc_inspect_pause, 0, __ATOMIC_RELEASE); /* the inspector went: don't stay paused */
+    }
+}
+
+static void insp_add_wide(i32* n, const char* s) {
+    while (*s && *n < 300) insp_pipe[(*n)++] = (u16)*s++;
+}
+
+/* Before main, with --inspect: remembers the reflection data and starts the inspector thread. */
+void vizc_inspect_start(const void* globals, const vizc_reflect_type* globalsType, const vizc_arr_view* types) {
+    vizc_threads_init(); /* the main thread's context, for the thread list */
+    insp_globals = (const u8*)globals;
+    insp_globals_type = globalsType;
+    insp_types = types;
+    insp_d = (rt_dump*)HeapAlloc(GetProcessHeap(), 8 /* HEAP_ZERO_MEMORY */, sizeof(rt_dump));
+    if (!insp_d) return;
+    /* The reply buffer: one block, never grown or freed, and not counted by heapAllocations(). */
+    insp_d->out.data = (char*)HeapAlloc(GetProcessHeap(), 0, INSP_OUT_CAP);
+    if (!insp_d->out.data) return;
+    insp_d->out.capacity = INSP_OUT_CAP;
+    /* The program's name, from its exe: "C:\x\bouncing_quad.exe" -> "bouncing_quad". */
+    u16 path[260];
+    u32 len = GetModuleFileNameW(0, path, 260);
+    u32 start = 0, end = len;
+    for (u32 i = 0; i < len; ++i)
+        if (path[i] == '\\' || path[i] == '/') start = i + 1;
+    if (end >= start + 4 && path[end - 4] == '.') end -= 4;
+    i32 bytes = WideCharToMultiByte(FS_CP_UTF8, 0, path + start, (int)(end - start), insp_program,
+                                    (int)sizeof insp_program - 1, 0, 0);
+    insp_program[bytes > 0 ? bytes : 0] = 0;
+    /* \\.\pipe\vizc-<pid>-<program> */
+    i32 n = 0;
+    insp_add_wide(&n, "\\\\.\\pipe\\vizc-");
+    char digits[12];
+    i32 d = 0;
+    u32 pid = GetCurrentProcessId();
+    do digits[d++] = (char)('0' + pid % 10); while ((pid /= 10) != 0);
+    while (d) insp_pipe[n++] = (u16)digits[--d];
+    insp_pipe[n++] = '-';
+    for (u32 i = start; i < end && n < 310; ++i) insp_pipe[n++] = path[i];
+    insp_pipe[n] = 0;
+    u32 id = 0;
+    HANDLE t = CreateThread(0, 0, insp_main, 0, 0, &id);
+    if (t) CloseHandle(t);
+}

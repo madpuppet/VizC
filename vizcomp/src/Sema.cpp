@@ -92,6 +92,13 @@ void Sema::run(Module& m) {
         if (!fn->isExtern) checkFunction(*fn);
     for (auto& s : m.structs)
         for (auto& meth : s->methods) checkFunction(*meth);
+    // --inspect: the inspector reads the globals through the globals struct, so a program's entry file has one.
+    if (inspect_)
+        for (auto& fn : m.funcs)
+            if (fn->name == "main" && !fn->isExtern) {
+                seeType(makeGlobalsStruct());
+                m.usesReflection = m.usesStrings = m.usesArrays = true;
+            }
     if (m.usesReflection) assignReflectIds(m);
 }
 
@@ -634,6 +641,8 @@ bool Sema::checkDebugBuiltin(CallExpr& c) {
     if (c.callee == "breakpoint") c.builtin = B::Breakpoint;
     else if (c.callee == "assert") c.builtin = B::Assert;
     else if (c.callee == "dump") c.builtin = B::Dump;
+    else if (c.callee == "inspect") c.builtin = B::Inspect;
+    else if (c.callee == "uninspect") c.builtin = B::Uninspect;
     else if (c.callee == "stacktrace") c.builtin = B::Stacktrace;
     else return false;
     if (!curFn_) {
@@ -680,6 +689,27 @@ bool Sema::checkDebugBuiltin(CallExpr& c) {
                                    "'; store the value in a variable first");
             break;
         }
+        c.label = exprLabel(x);
+        seeType(x.type);
+        module_->usesReflection = module_->usesStrings = module_->usesArrays = true;
+        break;
+    }
+    case B::Inspect:
+    case B::Uninspect: {
+        c.type = Type::voidTy();
+        bool add = c.builtin == B::Inspect;
+        if (!count(1, add ? 2 : 1, add ? "a value and an optional name: inspect(x); or inspect(x, \"name\");"
+                                       : "one value: uninspect(x);"))
+            break;
+        Expr& x = *c.args[0];
+        if (!x.type) break;
+        if (x.type->isVoid() || !x.addressable()) {
+            diag_.error(x.loc, c.callee + " needs a variable, field or element: the inspector reads it while the "
+                                          "program runs, so it can't be a temporary value");
+            break;
+        }
+        if (c.args.size() == 2 && c.args[1]->type && !c.args[1]->type->isString())
+            diag_.error(c.args[1]->loc, "inspect's name must be a string, not '" + c.args[1]->type->name + "'");
         c.label = exprLabel(x);
         seeType(x.type);
         module_->usesReflection = module_->usesStrings = module_->usesArrays = true;
@@ -1141,6 +1171,15 @@ void Sema::collect(Module& m) {
         {"dir_getnext", fileError,
          {{Type::dir(), "folder", true}, {Type::string(), "name", true}, {entryType, "type", true}}},
         {"dir_close", fileError, {{Type::dir(), "folder", true}}},
+        // Named pipes (\\.\pipe\name): a pipe end is a file, so file_write, fprint and file_close work on it too.
+        {"pipe_create", fileError, {{Type::string(), "name", true}, {Type::file(), "pipe", true}}},
+        {"pipe_accept", fileError, {{Type::file(), "pipe", true}}},
+        {"pipe_disconnect", fileError, {{Type::file(), "pipe", true}}},
+        {"pipe_connect", fileError, {{Type::string(), "name", true}, {Type::i32(), "ms"}, {Type::file(), "pipe", true}}},
+        {"pipe_available", fileError, {{Type::file(), "pipe", true}, {Type::i64(), "bytes", true}}},
+        {"pipe_read", fileError,
+         {{Type::file(), "pipe", true}, {Type::i64(), "length"}, {Type::array(Type::u8(), 0, true), "memory", true},
+          {Type::i64(), "bytesRead", true}}},
         // fprint(f, s) with one string becomes a call to this.
         {".fprint_str", fileError, {{Type::file(), "f", true}, {Type::string(), "text", true}}},
     };
@@ -1359,6 +1398,7 @@ void Sema::checkFunction(FuncDecl& fn, std::vector<Capture>* captures) {
 
 std::string Sema::uniqueLocalName(const std::string& name) {
     int n = localNameCounts_[name]++;
+    if (n == 0 && name == "entry") n = localNameCounts_[name]++; // %entry is every function's first block
     return n == 0 ? "%" + name : "%" + name + "." + std::to_string(n);
 }
 
@@ -2308,6 +2348,10 @@ void Sema::checkExprKind(ExprPtr& e) {
         if (n.init && !checkInitList(n.init, n.target.type, "the new " + n.target.type->name)) break;
         module_->usesNew = true;
         n.type = n.target.type;
+        if (inspect_) { // each new object's header holds its reflect_type, for the inspector's heap view
+            seeType(n.type);
+            module_->usesReflection = module_->usesStrings = module_->usesArrays = true;
+        }
         break;
     }
 

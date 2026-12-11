@@ -8,7 +8,7 @@ Numbers match the list discussed on 2026-12-11.
 | 1 | [Native debug info (PDB + natvis)](1-native-debug-info.md) | being built |
 | 2 | [Crash reports](2-crash-reports.md) | planned |
 | 3 | [In-language helpers: breakpoint, assert, dump, stacktrace](3-language-helpers.md) | being built |
-| 4 | [Live inspector](4-live-inspector.md) | planned |
+| 4 | [Live inspector](4-live-inspector.md) | first version built (`--inspect`, `examples/inspector`) |
 | 5 | [Timeline tracing](5-timeline-tracing.md) | planned |
 
 Suggested order after 1 and 3: 2 (small, and shares the function/line table with `stacktrace()`), then 5

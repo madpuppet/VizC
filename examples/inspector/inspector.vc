@@ -1,0 +1,768 @@
+// The VIZC live inspector, written in VIZC: attaches to a running program built with vizcomp --inspect, through the
+// named pipe the program serves (\\.\pipe\vizc-<pid>-<program>, see lib/inspect_client.vc), and shows, live:
+//   - its threads, and what each is waiting in (a mutex and who holds it, a semaphore, a join, a sleep, a pause);
+//   - its values as a tree: every global, every value it passed to inspect(x), and its new objects by type;
+//     click a + to open a struct, array or hashtable, right-click a value to pin it in the watches;
+//   - its new objects counted by type;
+//   - its functions' heat (--heatmap) and time per frame in microseconds (--profile), hottest first.
+// Pause holds the program in its next vizc_frame() call, Step lets one frame run, Next switches program.
+// Keys: space pauses or resumes, s steps, n switches program, Escape quits.
+//
+//   inspector [pid]          attach to that program (default: the first one found), and follow the next if it ends
+//   inspector --dump [pid]   print one snapshot of every view to the console and exit (no window)
+//
+// Build with build.ps1 in this folder (it needs SDL3 and SDL3_ttf, like examples\sdl3).
+import "../sdl3/sdl3.vc";
+import "../sdl3/sdl3_ttf.vc";
+import "../../lib/inspect_client.vc";
+
+// ------------------------------------------------------------------ drawing
+
+struct Ui
+{
+    SDL_Renderer renderer;
+    TTF_TextEngine engine;
+    TTF_Font font;                       // monospaced, for everything but the title
+    TTF_Font titleFont;
+    hashtable<TTF_Text> &texts;          // every text drawn, by its hash, made once
+    hashtable<TTF_Text> &titles;         // the same for the title font
+    f32 charW;                           // the monospaced font's character width
+    f32 rowH;
+    f32 mouseX;
+    f32 mouseY;
+};
+
+SDL_Color rgb(u8 r, u8 g, u8 b)
+{
+    return { r, g, b, 255 };
+};
+
+bool fill(Ui &ui, f32 x, f32 y, f32 w, f32 h, SDL_Color c)
+{
+    SDL_FRect r = { x, y, w, h };
+    return SDL_SetRenderDrawColor(ui.renderer, c.r, c.g, c.b, c.a) && SDL_RenderFillRect(ui.renderer, r);
+};
+
+bool outline(Ui &ui, f32 x, f32 y, f32 w, f32 h, SDL_Color c)
+{
+    SDL_FRect r = { x, y, w, h };
+    return SDL_SetRenderDrawColor(ui.renderer, c.r, c.g, c.b, c.a) && SDL_RenderRect(ui.renderer, r);
+};
+
+// Draws s at (x, y), cut to maxChars characters (0: no limit), and gives its width.
+f32 text(Ui &ui, string &s, f32 x, f32 y, SDL_Color c, i32 maxChars)
+{
+    if (s.size() == 0) { return 0.0; };
+    if (maxChars > 0 && s.size() > maxChars)
+    {
+        if (maxChars < 2) { return 0.0; };
+        string cut;
+        slice_text(s, 0, maxChars - 1, cut);
+        cut += "~";
+        return text(ui, cut, x, y, c, 0);
+    };
+    i64 h = s.hash();
+    if (!ui.texts.contains(h))
+    {
+        TTF_Text made = ttf_create_text(ui.engine, ui.font, s);
+        if (!made.valid) { return 0.0; };
+        ui.texts.insert(h, made);
+    };
+    TTF_Text t = ui.texts.find(h);
+    TTF_SetTextColor(t, c.r, c.g, c.b, c.a);
+    TTF_DrawRendererText(t, x, y);
+    return cast<f32>(s.size()) * ui.charW;
+};
+
+void title(Ui &ui, string &s, f32 x, f32 y, SDL_Color c)
+{
+    i64 h = s.hash();
+    if (!ui.titles.contains(h))
+    {
+        TTF_Text made = ttf_create_text(ui.engine, ui.titleFont, s);
+        if (!made.valid) { return; };
+        ui.titles.insert(h, made);
+    };
+    TTF_Text t = ui.titles.find(h);
+    TTF_SetTextColor(t, c.r, c.g, c.b, c.a);
+    TTF_DrawRendererText(t, x, y);
+};
+
+// Texts that change every refresh pile up: start again once there are many.
+void trimTexts(Ui &ui)
+{
+    if (ui.texts.size() < 4000) { return; };
+    iterate<i, t&> ui.texts { TTF_DestroyText(t); };
+    ui.texts.clear();
+};
+
+void freeTexts(Ui &ui)
+{
+    iterate<i, t&> ui.texts { TTF_DestroyText(t); };
+    ui.texts.clear();
+    iterate<i, t&> ui.titles { TTF_DestroyText(t); };
+    ui.titles.clear();
+};
+
+// "12" right-aligned in width characters.
+void padLeft(string &s, i32 width, string &out)
+{
+    out.clear();
+    countup<i> s.size()..width - 1 { out.append(32); };
+    out += s;
+};
+
+// ------------------------------------------------------------------ clicks
+
+enum HitKind { node, pause, step, next, watch };
+
+// Somewhere the last frame drew that a click does something.
+struct Hit
+{
+    HitKind kind;
+    i32 index;
+    f32 x;
+    f32 y;
+    f32 w;
+    f32 h;
+};
+
+bool inside(f32 px, f32 py, f32 x, f32 y, f32 w, f32 h)
+{
+    return px >= x && px < x + w && py >= y && py < y + h;
+};
+
+bool button(Ui &ui, array<Hit> &hits, string &label, HitKind kind, f32 x, f32 y, f32 w)
+{
+    f32 h = 26.0;
+    bool hover = inside(ui.mouseX, ui.mouseY, x, y, w, h);
+    SDL_Color bg = rgb(40, 44, 72);
+    if (hover) { bg = rgb(62, 68, 110); };
+    bool ok = fill(ui, x, y, w, h, bg) && outline(ui, x, y, w, h, rgb(90, 98, 150));
+    f32 tw = cast<f32>(label.size()) * ui.charW;
+    text(ui, label, x + (w - tw) / 2.0, y + 4.0, rgb(225, 228, 245), 0);
+    hits.append({ kind, 0, x, y, w, h });
+    return ok;
+};
+
+// A panel's background and heading; gives the y where its rows start.
+f32 panel(Ui &ui, string &heading, string &note, f32 x, f32 y, f32 w, f32 h)
+{
+    fill(ui, x, y, w, h, rgb(20, 22, 36));
+    outline(ui, x, y, w, h, rgb(44, 48, 76));
+    f32 used = text(ui, heading, x + 10.0, y + 7.0, rgb(150, 200, 255), 0);
+    text(ui, note, x + 18.0 + used, y + 7.0, rgb(105, 112, 150), cast<i32>((w - used - 30.0) / ui.charW));
+    return y + 30.0;
+};
+
+// ------------------------------------------------------------------ what the inspector knows
+
+// The connection and the latest replies' scalars.
+struct State
+{
+    InspectClient client;
+    string program;
+    i64 pid;
+    i64 wantPid;                         // from the command line: attach to this one (0: any)
+    i64 frame;
+    bool paused;
+    i64 tps;                             // timer ticks per second, for profile_map
+    i32 heatCount;
+    i32 profileCount;
+    i32 heapObjects;
+    f64 fps;
+    i64 fpsFrame;
+    u64 fpsTime;
+    i32 targetIndex;                     // which found program to try next
+    i32 valueScroll;                     // rows scrolled off the top of the value tree
+    i32 valueRows;
+    i32 funcScroll;
+    i32 profileSamples;                  // refreshes added into Data.tickSums since the times were shown
+    u64 profileTime;
+};
+
+// The latest replies' lists.
+struct Data
+{
+    array<InspectTarget> &targets;
+    array<InspectThread> &threads;
+    array<InspectFunc> &funcs;
+    array<u8> &heat;
+    array<i64> &ticks;                   // the last frame's profile, by function id
+    array<i64> &tickSums;                // added up over the refreshes since the times were last shown
+    array<f64> &micros;                  // the time shown: microseconds per frame, by function id
+    array<InspectHeapGroup> &heap;
+    array<InspectNode> &nodes;
+    array<string> &watches;              // pinned value paths
+    hashtable<bool> &expanded;           // value paths opened or closed by a click
+    array<Hit> &hits;
+    array<string> &lines;
+};
+
+// Attaches to a program: the one asked for, else the next one found after the last.
+bool attach(State &s, Data &d)
+{
+    inspect_find_targets(d.targets);
+    if (d.targets.size() == 0) { return false; };
+    i32 pick = -1;
+    iterate<i, t&> d.targets
+    {
+        if (s.wantPid != 0 && t.pid == s.wantPid) { pick = i; };
+    };
+    if (pick < 0)
+    {
+        if (s.wantPid != 0 && s.targetIndex == 0) { return false; };   // waiting for that one
+        pick = s.targetIndex % d.targets.size();
+    };
+    s.targetIndex = pick + 1;
+    InspectTarget &t := d.targets[pick];
+    if (!s.client.open(t.pipe)) { return false; };
+    s.program = t.program;
+    s.pid = t.pid;
+    s.fpsFrame = -1;
+    s.valueScroll = 0;
+    s.funcScroll = 0;
+    s.client.request("funcs", d.lines);
+    inspect_parse_funcs(d.lines, d.funcs);
+    d.tickSums.clear();
+    d.micros.clear();
+    s.profileSamples = 0;
+    return true;
+};
+
+// Asks for everything again; false once the program has gone.
+bool refresh(State &s, Data &d, u64 now)
+{
+    if (!s.client.request("status", d.lines)) { return false; };
+    s.frame = inspect_status_number(d.lines, "frame");
+    s.paused = inspect_status_number(d.lines, "paused") == 1;
+    s.tps = inspect_status_number(d.lines, "tps");
+    s.heatCount = cast<i32>(inspect_status_number(d.lines, "heat"));
+    s.profileCount = cast<i32>(inspect_status_number(d.lines, "profile"));
+    s.heapObjects = cast<i32>(inspect_status_number(d.lines, "heap"));
+    if (s.fpsFrame < 0) { s.fpsFrame = s.frame; s.fpsTime = now; };
+    if (now - s.fpsTime >= 500)
+    {
+        s.fps = cast<f64>(s.frame - s.fpsFrame) * 1000.0 / cast<f64>(now - s.fpsTime);
+        s.fpsFrame = s.frame;
+        s.fpsTime = now;
+    };
+
+    if (!s.client.request("threads", d.lines)) { return false; };
+    inspect_parse_threads(d.lines, d.threads);
+    if (!s.client.request("heat", d.lines)) { return false; };
+    inspect_parse_heat(d.lines, d.heat);
+    if (!s.client.request("profile", d.lines)) { return false; };
+    inspect_parse_profile(d.lines, d.ticks);
+    if (d.tickSums.size() != d.ticks.size())
+    {
+        d.tickSums.set_size(d.ticks.size());
+        d.micros.set_size(d.ticks.size());
+    };
+    iterate<i, t> d.ticks { d.tickSums[i] += t; };
+    s.profileSamples += 1;
+    if (now - s.profileTime >= 500 && s.profileSamples > 0 && s.tps > 0)
+    {
+        f64 us = 1000000.0 / cast<f64>(s.tps) / cast<f64>(s.profileSamples);
+        iterate<i, sum&> d.tickSums
+        {
+            d.micros[i] = cast<f64>(sum) * us;
+            sum = 0;
+        };
+        s.profileSamples = 0;
+        s.profileTime = now;
+    };
+    if (!s.client.request("heap", d.lines)) { return false; };
+    inspect_parse_heap(d.lines, d.heap);
+    if (!s.client.request("values 8", d.lines)) { return false; };
+    inspect_parse_values(d.lines, d.nodes);
+    return true;
+};
+
+bool isOpen(Data &d, InspectNode &n)
+{
+    i64 h = n.path.hash();
+    if (d.expanded.contains(h)) { return d.expanded.find(h); };
+    return n.depth == 0;                 // the sections start open, everything else closed
+};
+
+i32 watchIndex(Data &d, string &path)
+{
+    i32 found = -1;
+    i64 h = path.hash();
+    iterate<i, w&> d.watches
+    {
+        if (w.hash() == h) { found = i; };
+    };
+    return found;
+};
+
+// ------------------------------------------------------------------ the panels
+
+void drawHeader(Ui &ui, State &s, Data &d, f32 width)
+{
+    fill(ui, 0.0, 0.0, width, 48.0, rgb(14, 15, 26));
+    title(ui, "VIZC inspector", 14.0, 9.0, rgb(240, 240, 255));
+    string line;
+    SDL_Color stateColour = rgb(130, 230, 160);
+    if (!s.client.connected())
+    {
+        line = "waiting for a program built with vizcomp --inspect";
+        stateColour = rgb(150, 155, 190);
+    }
+    else
+    {
+        string state = "running";
+        if (s.paused) { state = "PAUSED"; stateColour = rgb(255, 180, 90); };
+        line = string.format("{}   pid {}   frame {}   {:.0f} fps   {}", s.program, s.pid, s.frame, s.fps, state);
+    };
+    text(ui, line, 200.0, 15.0, stateColour, 0);
+    if (s.client.connected())
+    {
+        f32 x = width - 14.0 - 110.0 - 110.0 - 140.0;
+        string pauseLabel = "Pause";
+        if (s.paused) { pauseLabel = "Resume"; };
+        button(ui, d.hits, pauseLabel, HitKind.pause, x, 11.0, 100.0);
+        button(ui, d.hits, "Step", HitKind.step, x + 110.0, 11.0, 100.0);
+        button(ui, d.hits, "Next program", HitKind.next, x + 220.0, 11.0, 130.0);
+    };
+};
+
+void drawThreads(Ui &ui, Data &d, f32 x, f32 y, f32 w, f32 h)
+{
+    string note = string.format("{}", d.threads.size());
+    f32 top = panel(ui, "Threads", note, x, y, w, h);
+    i32 nameChars = 14;
+    iterate<i, t&> d.threads
+    {
+        f32 ry = top + cast<f32>(i) * ui.rowH;
+        if (ry + ui.rowH <= y + h)
+        {
+            SDL_Color c = rgb(130, 230, 160);                           // running
+            if (t.state.hash() == "finished".hash()) { c = rgb(100, 104, 130); }
+            elif (t.state.hash() == "paused".hash()) { c = rgb(255, 180, 90); }
+            elif (t.state.hash() == "sleep".hash()) { c = rgb(150, 160, 200); }
+            elif (t.state.hash() != "running".hash()) { c = rgb(255, 120, 120); };   // waiting on a mutex, semaphore or join
+            string name = string.format("#{} {}", t.index, t.name);
+            text(ui, name, x + 10.0, ry, rgb(215, 218, 240), nameChars + 4);
+            f32 sx = x + 10.0 + cast<f32>(nameChars + 6) * ui.charW;
+            text(ui, t.state, sx, ry, c, cast<i32>((x + w - sx - 8.0) / ui.charW));
+        };
+    };
+};
+
+void drawHeap(Ui &ui, State &s, Data &d, f32 x, f32 y, f32 w, f32 h)
+{
+    string note = string.format("{} new objects", s.heapObjects);
+    f32 top = panel(ui, "Heap", note, x, y, w, h);
+    i32 most = 1;
+    iterate<i, g&> d.heap
+    {
+        if (g.count > most) { most = g.count; };
+    };
+    iterate<i, g&> d.heap
+    {
+        f32 ry = top + cast<f32>(i) * ui.rowH;
+        if (ry + ui.rowH <= y + h)
+        {
+            f32 barW = 70.0 * cast<f32>(g.count) / cast<f32>(most);
+            fill(ui, x + 10.0, ry + 3.0, 70.0, ui.rowH - 6.0, rgb(30, 32, 52));
+            fill(ui, x + 10.0, ry + 3.0, barW, ui.rowH - 6.0, rgb(90, 120, 210));
+            string count = string.format("{}", g.count);
+            string padded;
+            padLeft(count, 6, padded);
+            f32 tx = x + 86.0;
+            tx += text(ui, padded, tx, ry, rgb(225, 228, 245), 0);
+            tx += text(ui, "  ", tx, ry, rgb(0, 0, 0), 0);
+            string bytes = string.format("{} bytes", g.bytes);
+            f32 bw = cast<f32>(bytes.size()) * ui.charW;
+            text(ui, g.type, tx, ry, rgb(150, 200, 255), cast<i32>((x + w - tx - bw - 16.0) / ui.charW));
+            text(ui, bytes, x + w - bw - 8.0, ry, rgb(105, 112, 150), 0);
+        };
+    };
+};
+
+void drawValues(Ui &ui, State &s, Data &d, f32 x, f32 y, f32 w, f32 h)
+{
+    f32 top = panel(ui, "Values", "click + to open, right-click to watch", x, y, w, h);
+    i32 maxChars = cast<i32>((w - 40.0) / ui.charW);
+    i32 rows = 0;                        // visible rows so far (before scrolling)
+    i32 hideBelow = -1;                  // inside a closed node of this depth: skip deeper nodes
+    iterate<i, n&> d.nodes
+    {
+        bool hidden = false;
+        if (hideBelow >= 0)
+        {
+            if (n.depth > hideBelow) { hidden = true; } else { hideBelow = -1; };
+        };
+        if (!hidden)
+        {
+            bool open = isOpen(d, n);
+            if (n.container && !open) { hideBelow = n.depth; };
+            i32 row = rows - s.valueScroll;
+            rows += 1;
+            f32 ry = top + cast<f32>(row) * ui.rowH;
+            if (row >= 0 && ry + ui.rowH <= y + h - 4.0)
+            {
+                if (inside(ui.mouseX, ui.mouseY, x + 2.0, ry, w - 4.0, ui.rowH)) { fill(ui, x + 2.0, ry, w - 4.0, ui.rowH, rgb(34, 37, 60)); };
+                d.hits.append({ HitKind.node, i, x + 2.0, ry, w - 4.0, ui.rowH });
+                f32 tx = x + 10.0 + cast<f32>(n.depth * 2) * ui.charW;
+                i32 left = maxChars - n.depth * 2;
+                string marker = "  ";
+                if (n.container) { if (open) { marker = "- "; } else { marker = "+ "; }; };
+                if (n.depth == 0)
+                {
+                    string heading = marker + n.name;
+                    tx += text(ui, heading, tx, ry, rgb(150, 200, 255), left);
+                    if (n.value.size() > 0) { text(ui, "  " + n.value, tx, ry, rgb(105, 112, 150), 0); };
+                }
+                else
+                {
+                    string label = marker + n.name;
+                    f32 used = text(ui, label, tx, ry, rgb(220, 222, 240), left);
+                    tx += used;
+                    left -= label.size();
+                    if (n.type.size() > 0 && left > 4)
+                    {
+                        string type = " " + n.type;
+                        tx += text(ui, type, tx, ry, rgb(110, 125, 175), left);
+                        left -= type.size();
+                    };
+                    if (n.value.size() > 0 && left > 4)
+                    {
+                        SDL_Color vc = rgb(140, 230, 170);
+                        if (n.container) { vc = rgb(150, 155, 190); };
+                        string value = " = " + n.value;
+                        if (n.container) { value = " " + n.value; };
+                        text(ui, value, tx, ry, vc, left);
+                    };
+                };
+                if (watchIndex(d, n.path) >= 0) { text(ui, "*", x + w - 18.0, ry, rgb(255, 210, 90), 0); };
+            };
+        };
+    };
+    s.valueRows = rows;
+};
+
+void drawWatches(Ui &ui, Data &d, f32 x, f32 y, f32 w, f32 h)
+{
+    f32 top = panel(ui, "Watches", "click to unpin", x, y, w, h);
+    i32 maxChars = cast<i32>((w - 20.0) / ui.charW);
+    if (d.watches.size() == 0)
+    {
+        text(ui, "(none)", x + 10.0, top, rgb(105, 112, 150), 0);
+        return;
+    };
+    iterate<i, path&> d.watches
+    {
+        f32 ry = top + cast<f32>(i) * ui.rowH;
+        if (ry + ui.rowH <= y + h)
+        {
+            if (inside(ui.mouseX, ui.mouseY, x + 2.0, ry, w - 4.0, ui.rowH)) { fill(ui, x + 2.0, ry, w - 4.0, ui.rowH, rgb(34, 37, 60)); };
+            d.hits.append({ HitKind.watch, i, x + 2.0, ry, w - 4.0, ui.rowH });
+            string value = "(not shown)";
+            i64 h2 = path.hash();
+            iterate<j, n&> d.nodes
+            {
+                if (n.path.hash() == h2) { value = n.value; };
+            };
+            f32 tx = x + 10.0;
+            tx += text(ui, path, tx, ry, rgb(220, 222, 240), maxChars / 2);
+            text(ui, " = " + value, tx, ry, rgb(255, 210, 90), maxChars - cast<i32>((tx - x - 10.0) / ui.charW));
+        };
+    };
+};
+
+// One row of the functions panel.
+struct FuncRow
+{
+    i32 id;
+    u8 heat;
+    f64 micros;
+};
+
+void drawFunctions(Ui &ui, State &s, Data &d, f32 x, f32 y, f32 w, f32 h)
+{
+    string note = "build with --heatmap and --profile";
+    if (s.heatCount > 0 || s.profileCount > 0) { note = string.format("{} functions; heat, us/frame", d.funcs.size()); };
+    f32 top = panel(ui, "Functions", note, x, y, w, h);
+    array<FuncRow> rows;
+    iterate<i, f&> d.funcs
+    {
+        FuncRow r = { i, 0, 0.0 };
+        if (f.id >= 0 && f.id < d.heat.size()) { r.heat = d.heat[f.id]; };
+        if (f.id >= 0 && f.id < d.micros.size()) { r.micros = d.micros[f.id]; };
+        rows.append(r);
+    };
+    // the slowest first, then the hottest
+    rows.sort([] (FuncRow a, FuncRow b) { return a.micros > b.micros || (a.micros == b.micros && a.heat > b.heat); });
+    f32 barW = 60.0;
+    i32 shown = 0;
+    iterate<i, r&> rows
+    {
+        i32 row = i - s.funcScroll;
+        f32 ry = top + cast<f32>(row) * ui.rowH;
+        if (row >= 0 && ry + ui.rowH <= y + h - 4.0)
+        {
+            i32 heat = cast<i32>(r.heat);
+            fill(ui, x + 10.0, ry + 2.0, barW, ui.rowH - 4.0, rgb(28, 30, 48));
+            fill(ui, x + 10.0, ry + 2.0, barW * cast<f32>(heat) / 255.0, ui.rowH - 4.0,
+                 rgb(cast<u8>(40 + heat * 215 / 255), cast<u8>(30 + heat * 150 / 255), cast<u8>(120 - heat * 80 / 255)));
+            string us = "-";
+            if (s.profileCount > 0) { us = string.format("{:.1f}", r.micros); };
+            string padded;
+            padLeft(us, 8, padded);
+            f32 tx = x + 16.0 + barW;
+            tx += text(ui, padded, tx, ry, rgb(130, 230, 160), 0);
+            tx += 2.0 * ui.charW;
+            text(ui, d.funcs[r.id].name, tx, ry, rgb(200, 205, 230), cast<i32>((x + w - tx - 8.0) / ui.charW));
+            shown += 1;
+        };
+    };
+};
+
+void drawWaiting(Ui &ui, Data &d, f32 x, f32 y)
+{
+    text(ui, "No program to inspect yet. Build one with --inspect and run it, e.g.", x, y, rgb(200, 205, 230), 0);
+    text(ui, "  vizcomp app.vc --inspect --heatmap --profile --run", x, y + ui.rowH * 1.5, rgb(130, 230, 160), 0);
+    text(ui, "This window attaches as soon as one is running.", x, y + ui.rowH * 3.0, rgb(150, 155, 190), 0);
+};
+
+// ------------------------------------------------------------------ input
+
+// A click at (px, py) with button 1 (left) or 3 (right): what the last frame drew there.
+void click(State &s, Data &d, f32 px, f32 py, u8 which)
+{
+    HitKind kind = HitKind.node;
+    i32 index = -1;
+    iterate<i, h&> d.hits
+    {
+        if (inside(px, py, h.x, h.y, h.w, h.h)) { kind = h.kind; index = h.index; };
+    };
+    if (index < 0) { return; };
+    if (kind == HitKind.pause)
+    {
+        if (s.paused) { s.client.request("resume", d.lines); } else { s.client.request("pause", d.lines); };
+    }
+    elif (kind == HitKind.step) { s.client.request("step", d.lines); }
+    elif (kind == HitKind.next)
+    {
+        s.client.close();
+        s.wantPid = 0;
+    }
+    elif (kind == HitKind.watch) { d.watches.remove(index); }
+    elif (kind == HitKind.node && index < d.nodes.size())
+    {
+        InspectNode &n := d.nodes[index];
+        if (which == 3)
+        {
+            i32 at = watchIndex(d, n.path);
+            if (at >= 0) { d.watches.remove(at); } else { d.watches.append(n.path); };
+        }
+        elif (n.container) { d.expanded.insert(n.path.hash(), !isOpen(d, n)); };
+    };
+};
+
+// ------------------------------------------------------------------ --dump
+
+// One snapshot of every view, as text.
+i32 dump(State &s, Data &d)
+{
+    if (!attach(s, d)) { print("no program built with --inspect is running\n"); return 1; };
+    refresh(s, d, 0);
+    print("{} (pid {}), frame {}, paused {}\n", s.program, s.pid, s.frame, s.paused);
+    print("threads:\n");
+    iterate<i, t&> d.threads { print("  #{} {}: {}\n", t.index, t.name, t.state); };
+    print("heap:\n");
+    iterate<i, g&> d.heap { print("  {} {} ({} bytes)\n", g.count, g.type, g.bytes); };
+    print("functions (heat, ticks last frame):\n");
+    iterate<i, f&> d.funcs
+    {
+        i32 heat = 0;
+        i64 ticks = 0;
+        if (f.id < d.heat.size()) { heat = cast<i32>(d.heat[f.id]); };
+        if (f.id < d.ticks.size()) { ticks = d.ticks[f.id]; };
+        print("  {:>3} {:>10} {}\n", heat, ticks, f.name);
+    };
+    print("values:\n");
+    iterate<i, n&> d.nodes
+    {
+        string indent;
+        countup<k> 0..n.depth { indent += "  "; };
+        print("{}{} {} {}\n", indent, n.name, n.type, n.value);
+    };
+    s.client.close();
+    return 0;
+};
+
+// ------------------------------------------------------------------ main
+
+i32 main(array<string> args)
+{
+    array<InspectTarget> targets;
+    array<InspectThread> threads;
+    array<InspectFunc> funcs;
+    array<u8> heat;
+    array<i64> ticks;
+    array<i64> tickSums;
+    array<f64> micros;
+    array<InspectHeapGroup> heap;
+    array<InspectNode> nodes;
+    array<string> watches;
+    hashtable<bool> expanded;
+    array<Hit> hits;
+    array<string> lines;
+    Data d;
+    d.targets := targets;
+    d.threads := threads;
+    d.funcs := funcs;
+    d.heat := heat;
+    d.ticks := ticks;
+    d.tickSums := tickSums;
+    d.micros := micros;
+    d.heap := heap;
+    d.nodes := nodes;
+    d.watches := watches;
+    d.expanded := expanded;
+    d.hits := hits;
+    d.lines := lines;
+    State s;
+
+    bool dumpOnly = false;
+    iterate<i, a&> args
+    {
+        if (i > 0)
+        {
+            if (a.hash() == "--dump".hash()) { dumpOnly = true; } else { s.wantPid = parse_i64(a); };
+        };
+    };
+    if (dumpOnly) { return dump(s, d); };
+
+    if (!SDL_Init(SDL_InitFlags.video)) { sdl_report("SDL_Init"); return 1; };
+    if (!TTF_Init()) { sdl_report("TTF_Init"); SDL_Quit(); return 1; };
+    SDL_Window window = sdl_create_window("VIZC inspector", 1400, 860, SDL_WindowFlags.resizable);
+    SDL_Renderer renderer = SDL_CreateRenderer(window, nullptr);
+    if (!window.valid || !renderer.valid) { sdl_report("SDL_CreateWindow"); TTF_Quit(); SDL_Quit(); return 1; };
+    hashtable<TTF_Text> texts;
+    hashtable<TTF_Text> titles;
+    Ui ui;
+    ui.renderer = renderer;
+    ui.texts := texts;
+    ui.titles := titles;
+    ui.engine = TTF_CreateRendererTextEngine(renderer);
+    ui.font = ttf_open_font("C:\\Windows\\Fonts\\consola.ttf", 14.0);
+    ui.titleFont = ttf_open_font("C:\\Windows\\Fonts\\segoeuib.ttf", 20.0);
+    if (!ui.engine.valid || !ui.font.valid || !ui.titleFont.valid) { sdl_report("fonts"); return 1; };
+    TTF_Text probe = ttf_create_text(ui.engine, ui.font, "0000000000");
+    i32 probeW = 80;
+    i32 probeH = 16;
+    TTF_GetTextSize(probe, probeW, probeH);
+    TTF_DestroyText(probe);
+    ui.charW = cast<f32>(probeW) / 10.0;
+    ui.rowH = cast<f32>(probeH) + 3.0;
+    SDL_WindowID windowId = SDL_GetWindowID(window);
+
+    SDL_Event event;
+    bool running = true;
+    u64 lastRefresh = 0;
+    u64 lastAttach = 0;
+    while (running)
+    {
+        u64 now = SDL_GetTicks();
+        i32 width = 1400;
+        i32 height = 860;
+        SDL_GetRenderOutputSize(renderer, width, height);
+        f32 w = cast<f32>(width);
+        f32 h = cast<f32>(height);
+        f32 leftW = 340.0;
+        f32 rightW = 430.0;
+        f32 midX = 12.0 + leftW + 10.0;
+        f32 midW = w - midX - rightW - 22.0;
+
+        while (SDL_PollEvent(event))
+        {
+            if (event.type == cast<u32>(SDL_EventType.quit)) { running = false; }
+            elif (event.type == cast<u32>(SDL_EventType.key_down) && event.key.windowID == windowId)
+            {
+                if (event.key.key == SDL_Keycode.escape) { running = false; }
+                elif (event.key.key == SDL_Keycode.space && s.client.connected())
+                {
+                    if (s.paused) { s.client.request("resume", lines); } else { s.client.request("pause", lines); };
+                }
+                elif (event.key.key == SDL_Keycode.s && s.client.connected()) { s.client.request("step", lines); }
+                elif (event.key.key == SDL_Keycode.n) { s.client.close(); s.wantPid = 0; };
+                lastRefresh = 0;
+            }
+            elif (event.type == cast<u32>(SDL_EventType.mouse_motion))
+            {
+                ui.mouseX = event.motion.x;
+                ui.mouseY = event.motion.y;
+            }
+            elif (event.type == cast<u32>(SDL_EventType.mouse_button_down))
+            {
+                click(s, d, event.button.x, event.button.y, event.button.button);
+                lastRefresh = 0;
+            }
+            elif (event.type == cast<u32>(SDL_EventType.mouse_wheel))
+            {
+                i32 by = -3;
+                if (event.wheel.y < 0.0) { by = 3; };
+                if (ui.mouseX >= midX && ui.mouseX < midX + midW) { s.valueScroll += by; }
+                elif (ui.mouseX >= midX + midW) { s.funcScroll += by; };
+            };
+        };
+        if (s.valueScroll > s.valueRows - 5) { s.valueScroll = s.valueRows - 5; };
+        if (s.valueScroll < 0) { s.valueScroll = 0; };
+        if (s.funcScroll > funcs.size() - 5) { s.funcScroll = funcs.size() - 5; };
+        if (s.funcScroll < 0) { s.funcScroll = 0; };
+
+        // Attach when there's nothing attached (once a second), refresh ten times a second.
+        if (!s.client.connected() && now - lastAttach >= 1000)
+        {
+            lastAttach = now;
+            if (attach(s, d)) { lastRefresh = 0; };
+        };
+        if (s.client.connected() && now - lastRefresh >= 100)
+        {
+            lastRefresh = now;
+            if (!refresh(s, d, now))
+            {
+                s.client.close();          // it ended: look for another
+                threads.clear();
+                nodes.clear();
+                heap.clear();
+            };
+        };
+
+        trimTexts(ui);
+        hits.clear();
+        SDL_SetRenderDrawColor(renderer, 10, 11, 20, 255);
+        SDL_RenderClear(renderer);
+        drawHeader(ui, s, d, w);
+        if (s.client.connected())
+        {
+            f32 top = 58.0;
+            f32 avail = h - top - 12.0;
+            drawThreads(ui, d, 12.0, top, leftW, avail * 0.45 - 5.0);
+            drawHeap(ui, s, d, 12.0, top + avail * 0.45 + 5.0, leftW, avail * 0.55 - 5.0);
+            drawValues(ui, s, d, midX, top, midW, avail);
+            f32 rightX = midX + midW + 10.0;
+            drawWatches(ui, d, rightX, top, rightW, avail * 0.3 - 5.0);
+            drawFunctions(ui, s, d, rightX, top + avail * 0.3 + 5.0, rightW, avail * 0.7 - 5.0);
+        }
+        else { drawWaiting(ui, d, 40.0, 90.0); };
+        SDL_RenderPresent(renderer);
+        SDL_Delay(15);
+    };
+
+    s.client.close();
+    freeTexts(ui);
+    TTF_CloseFont(ui.titleFont);
+    TTF_CloseFont(ui.font);
+    TTF_DestroyRendererTextEngine(ui.engine);
+    TTF_Quit();
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroyWindow(window);
+    SDL_Quit();
+    return 0;
+};

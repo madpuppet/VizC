@@ -1,0 +1,99 @@
+// Named pipes: pipe_create and pipe_accept make a server end, pipe_connect a client end, and both are files, so
+// fprint, file_write and file_close work on them; pipe_read takes what has arrived, pipe_available peeks, and
+// dir_open("\\\\.\\pipe\\") lists the machine's pipes. Must print exactly pipes.expected.
+
+extern u32 GetCurrentProcessId();
+
+// Reads one line (without its newline) from a pipe; false if the other end closed first.
+bool readLine(file &pipe, string &line)
+{
+    line.clear();
+    array<u8> one;
+    i64 got = 0;
+    while (pipe_read(pipe, 1, one, got) == file_error_code.Success)
+    {
+        if (one[0] == 10) { return true; };
+        line.append(one[0]);
+    };
+    return false;
+};
+
+// The server: answers each line with its length until the client closes, then waits for the next client.
+struct Server
+{
+    file pipe;
+    i32 clients;
+    i32 lines;
+
+    void run()
+    {
+        countup<k> 1..2
+        {
+            if (pipe_accept(pipe) == file_error_code.Success)
+            {
+                clients += 1;
+                string line;
+                while (readLine(pipe, line))
+                {
+                    lines += 1;
+                    fprint(pipe, "{} bytes: {}\n", line.size(), line);
+                };
+                pipe_disconnect(pipe);
+            };
+        };
+    };
+};
+
+i32 main()
+{
+    {
+        i32 entry = 1;                       // a local called entry (every function's first block is %entry)
+        print("entry {}\n", entry);
+    };
+    string name = string.format("vizc-test-pipes-{}", GetCurrentProcessId());
+    file missing;
+    print("connect to a missing pipe: {}\n", pipe_connect(name, 0, missing));
+
+    Server server;
+    print("create: {}\n", pipe_create(name, server.pipe));
+
+    // The new pipe is listed under \\.\pipe\.
+    dir pipes;
+    string entry;
+    dir_entry_type type;
+    bool listed = false;
+    if (dir_open("\\\\.\\pipe\\", pipes) == file_error_code.Success)
+    {
+        while (dir_getnext(pipes, entry, type) == file_error_code.Success)
+        {
+            if (entry.hash() == name.hash()) { listed = true; };
+        };
+        dir_close(pipes);
+    };
+    print("listed: {}\n", listed);
+
+    thread t;
+    t.start(server.run, "server");
+
+    countup<k> 1..2
+    {
+        file client;
+        print("connect {}: {}\n", k, pipe_connect(name, 2000, client));   // a bare name means \\.\pipe\name
+        fprint(client, "hello pipe {}\n", k);
+        string reply;
+        readLine(client, reply);
+        print("reply: {}\n", reply);
+        array<u8> bytes = { 97, 98, 99, 10 };   // "abc\n"
+        file_write(client, bytes);
+        readLine(client, reply);
+        print("reply: {}\n", reply);
+        i64 waiting = -1;
+        pipe_available(client, waiting);
+        print("waiting: {}\n", waiting);
+        file_close(client);
+    };
+    t.join();
+    file_close(server.pipe);
+    print("server: {} clients, {} lines\n", server.clients, server.lines);
+    return 0;
+};

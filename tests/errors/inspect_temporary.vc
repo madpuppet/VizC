@@ -1,0 +1,2 @@
+// expect: inspect needs a variable, field or element
+i32 main() { i32 a = 1; inspect(a + 2); return 0; };

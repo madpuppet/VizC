@@ -980,7 +980,7 @@ typedef struct vizc_new_hdr {
     const char* what;
     struct vizc_new_hdr* prev;
     struct vizc_new_hdr* next;
-    u64 pad;
+    const void* type; /* its reflect_type, with --inspect (the inspector's heap view); else null */
 } vizc_new_hdr;
 
 #define NEW_LIVE 0x4c5649435a4956ull /* "VIZCIVL" */
@@ -998,12 +998,13 @@ static void rt_say(const char* s) {
     rt_write(s, n);
 }
 
-void* vizc_new_dbg(u64 size, const char* what) {
+void* vizc_new_dbg(u64 size, const char* what, const void* type) {
     vizc_new_hdr* h = (vizc_new_hdr*)rt_alloc(sizeof(vizc_new_hdr) + size);
     memset(h, 0, sizeof(vizc_new_hdr) + (usize)size);
     h->magic = NEW_LIVE;
     h->size = size;
     h->what = what;
+    h->type = type;
     AcquireSRWLockExclusive(&rt_new_lock);
     h->next = rt_new_live;
     if (rt_new_live) rt_new_live->prev = h;
@@ -1124,6 +1125,8 @@ void vizc_fn_assign(vizc_fn* dst, const vizc_fn* src) {
  */
 
 
+static void rt_wait_mark(const char* what, const void* obj); /* the inspector's view of waits, below */
+
 typedef struct vizc_sem {
     void* lock;
     void* cv;
@@ -1146,12 +1149,14 @@ void vizc_sem_signal(vizc_sem* s, i32 n) {
 i32 vizc_sem_wait(vizc_sem* s, i32 ms) {
     u64 start = ms >= 0 ? GetTickCount64() : 0;
     AcquireSRWLockExclusive(&s->lock);
+    if (s->count <= 0) rt_wait_mark("semaphore", s);
     while (s->count <= 0) {
         u32 wait = INFINITE;
         if (ms >= 0) {
             u64 gone = GetTickCount64() - start;
             if (gone >= (u64)ms) {
                 ReleaseSRWLockExclusive(&s->lock);
+                rt_wait_mark(0, 0);
                 return 0;
             }
             wait = (u32)((u64)ms - gone);
@@ -1160,6 +1165,7 @@ i32 vizc_sem_wait(vizc_sem* s, i32 ms) {
     }
     --s->count;
     ReleaseSRWLockExclusive(&s->lock);
+    rt_wait_mark(0, 0);
     return 1;
 }
 
@@ -1168,12 +1174,18 @@ typedef struct vizc_pointer {
     const void* type;
 } vizc_pointer;
 
-/* Laid out like VIZC's thread_context: i32 index; u32 os_id; string name; pointer user; */
+/* Starts laid out like VIZC's thread_context: i32 index; u32 os_id; string name; pointer user; VIZC only ever
+   has a reference to one, so the runtime's own fields can follow: what the thread is waiting in, for the live
+   inspector, and the link in the list of every context. */
 typedef struct vizc_thread_ctx {
     i32 index;
     u32 os_id;
     vizc_str name;
     vizc_pointer user;
+    const char* wait;       /* "mutex", "semaphore", "join", "sleep", "paused" while blocked there, else 0 */
+    const void* waitOn;     /* the mutex, semaphore or thread record waited on */
+    i32 finished;           /* a thread VIZC started that has returned */
+    struct vizc_thread_ctx* nextCtx;
 } vizc_thread_ctx;
 
 typedef struct vizc_thread_rec {
@@ -1189,13 +1201,49 @@ static u32 rt_tls = INFINITE;   /* the TLS slot holding each thread's vizc_threa
 static i32 rt_next_index = 1;
 static i32 rt_running;          /* threads started and not yet finished */
 static vizc_thread_ctx rt_main_ctx;
+/* Every thread context (main, threads VIZC started, C threads that asked for one), newest first, for the live
+   inspector. A context is unlinked before it's freed. Guarded by rt_ctx_lock (an SRWLOCK). */
+static vizc_thread_ctx* rt_ctx_list;
+static void* rt_ctx_lock;
 
-/* Before main: the TLS slot and the main thread's context. */
+static void rt_ctx_link(vizc_thread_ctx* c) {
+    AcquireSRWLockExclusive(&rt_ctx_lock);
+    c->nextCtx = rt_ctx_list;
+    rt_ctx_list = c;
+    ReleaseSRWLockExclusive(&rt_ctx_lock);
+}
+
+static void rt_ctx_unlink(vizc_thread_ctx* c) {
+    AcquireSRWLockExclusive(&rt_ctx_lock);
+    for (vizc_thread_ctx** at = &rt_ctx_list; *at; at = &(*at)->nextCtx)
+        if (*at == c) {
+            *at = c->nextCtx;
+            break;
+        }
+    ReleaseSRWLockExclusive(&rt_ctx_lock);
+}
+
+/* Before main: the TLS slot and the main thread's context. (Also called by the inspector, so only once.) */
 void vizc_threads_init(void) {
+    if (rt_tls != INFINITE) return;
     rt_tls = TlsAlloc();
     rt_main_ctx.os_id = GetCurrentThreadId();
     vizc_str_set(&rt_main_ctx.name, "main", 4);
     TlsSetValue(rt_tls, &rt_main_ctx);
+    rt_ctx_link(&rt_main_ctx);
+}
+
+/* The running thread's context if it has one already (never makes one): for marking waits. */
+static vizc_thread_ctx* rt_ctx_peek(void) {
+    return rt_tls == INFINITE ? 0 : (vizc_thread_ctx*)TlsGetValue(rt_tls);
+}
+
+/* Marks the running thread as blocked in `what` on obj (what 0: running again), for the inspector. */
+static void rt_wait_mark(const char* what, const void* obj) {
+    vizc_thread_ctx* c = rt_ctx_peek();
+    if (!c) return;
+    c->waitOn = obj;
+    __atomic_store_n(&c->wait, what, __ATOMIC_RELEASE);
 }
 
 /* The running thread's context. A thread VIZC didn't start (one a C library made) gets one of its own the first
@@ -1209,6 +1257,7 @@ vizc_thread_ctx* vizc_thread_current(void) {
     c->index = __atomic_fetch_add(&rt_next_index, 1, __ATOMIC_SEQ_CST);
     c->os_id = GetCurrentThreadId();
     TlsSetValue(rt_tls, c);
+    rt_ctx_link(c);
     return c;
 }
 
@@ -1225,6 +1274,7 @@ static u32 __stdcall rt_thread_main(void* p) {
         else ((void (*)(void*))t->method)(t->self);
     }
     t->result = r;
+    t->ctx.finished = 1;
     __atomic_store_n(&t->done, 1, __ATOMIC_SEQ_CST);
     __atomic_fetch_sub(&rt_running, 1, __ATOMIC_SEQ_CST);
     return 0;
@@ -1249,6 +1299,7 @@ static vizc_thread_rec* rt_thread_new(vizc_thread_rec** slot, i32 returnsI32, co
         while (d) buf[n++] = digits[--d];
         vizc_str_set(&t->ctx.name, buf, n);
     }
+    rt_ctx_link(&t->ctx);
     *slot = t;
     return t;
 }
@@ -1282,7 +1333,10 @@ void vizc_thread_start_fn(vizc_thread_rec** slot, const vizc_fn* fn, i32 returns
 i32 vizc_thread_join(vizc_thread_rec** slot, i32 ms) {
     vizc_thread_rec* t = *slot;
     if (!t) return 1;
-    return WaitForSingleObject(t->handle, ms < 0 ? INFINITE : (u32)ms) == 0;
+    rt_wait_mark("join", t);
+    i32 r = WaitForSingleObject(t->handle, ms < 0 ? INFINITE : (u32)ms) == 0;
+    rt_wait_mark(0, 0);
+    return r;
 }
 
 i32 vizc_thread_result(vizc_thread_rec** slot) { return *slot ? (*slot)->result : 0; }
@@ -1293,7 +1347,10 @@ i32 vizc_thread_running(vizc_thread_rec** slot) { return *slot && !__atomic_load
 void vizc_thread_drop(vizc_thread_rec** slot) {
     vizc_thread_rec* t = *slot;
     if (!t) return;
+    rt_wait_mark("join", t);
     WaitForSingleObject(t->handle, INFINITE);
+    rt_wait_mark(0, 0);
+    rt_ctx_unlink(&t->ctx);
     CloseHandle(t->handle);
     vizc_str_release(&t->ctx.name);
     if (t->isFn) vizc_fn_release(&t->fn);
@@ -1318,7 +1375,11 @@ void vizc_mutex_lock(vizc_mutex* m) {
         ++m->count;
         return;
     }
-    AcquireSRWLockExclusive(&m->lock);
+    if (!TryAcquireSRWLockExclusive(&m->lock)) { /* held by another thread: show the wait */
+        rt_wait_mark("mutex", m);
+        AcquireSRWLockExclusive(&m->lock);
+        rt_wait_mark(0, 0);
+    }
     __atomic_store_n(&m->owner, me, __ATOMIC_RELAXED);
     m->count = 1;
 }
@@ -1367,7 +1428,11 @@ i32 cpu_count(void) {
 
 void cpu_pause(void) { __builtin_ia32_pause(); }
 void thread_yield(void) { SwitchToThread(); }
-void sleep_ms(i32 ms) { Sleep(ms < 0 ? 0 : (u32)ms); }
+void sleep_ms(i32 ms) {
+    rt_wait_mark("sleep", 0);
+    Sleep(ms < 0 ? 0 : (u32)ms);
+    rt_wait_mark(0, 0);
+}
 
 /* ----------------------------------------------------------------------- heat map */
 /*
@@ -1408,7 +1473,14 @@ void vizc_profile_init(i32 count) {
     vizc_profile_work = work;
 }
 
+/* The frame count, and the live inspector's pause: while paused, vizc_frame() waits (see vizrt_inspect.c). */
+u64 vizc_frames;
+i32 vizc_inspect_pause;
+static void rt_inspect_paused(void);
+
 void vizc_frame(void) {
+    __atomic_fetch_add(&vizc_frames, 1, __ATOMIC_RELAXED);
+    if (__atomic_load_n(&vizc_inspect_pause, __ATOMIC_ACQUIRE)) rt_inspect_paused();
     u8* h = (u8*)vizc_heat_map.data;
     for (i32 i = 0; i < vizc_heat_map.size; ++i)
         if (h[i]) --h[i];
@@ -1537,3 +1609,4 @@ static void args_drop(void* s) { vizc_str_release((vizc_str*)s); }
 void vizc_args_free(vizc_arr* args) { vizc_arr_release(args, sizeof(vizc_str), args_drop); }
 
 #include "vizrt_debug.c"
+#include "vizrt_inspect.c"

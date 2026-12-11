@@ -138,8 +138,10 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
                 "declare i32 @vizc_thread_running(ptr)\ndeclare void @vizc_thread_drop(ptr)\ndeclare void @vizc_threads_wait()\n"
                 "declare void @vizc_threads_init()\n";
     if (usesNew_ && debug_)
-        out_ << "declare ptr @vizc_new_dbg(i64, ptr)\ndeclare void @vizc_delete_check(ptr, ptr)\n"
+        out_ << "declare ptr @vizc_new_dbg(i64, ptr, ptr)\ndeclare void @vizc_delete_check(ptr, ptr)\n"
                 "declare void @vizc_delete_dbg(ptr)\ndeclare void @vizc_new_report()\n";
+    else if (usesNew_ && inspect_) // a header on each object, for the inspector's heap view, without debug's checks
+        out_ << "declare ptr @vizc_new_dbg(i64, ptr, ptr)\ndeclare void @vizc_delete_dbg(ptr)\n";
     else if (usesNew_)
         out_ << "declare ptr @vizc_new(i64)\ndeclare void @vizc_delete(ptr)\n";
     out_ << "\n";
@@ -168,7 +170,8 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
     // The debugging built-ins: breakpoint(), assert(...), dump(x), stacktrace().
     out_ << "declare i32 @vizc_debugger_present()\ndeclare void @llvm.debugtrap()\n"
             "declare void @vizc_assert_fail(ptr, ptr) noreturn\ndeclare void @vizc_dump(ptr, ptr, ptr)\n"
-            "declare void @vizc_stacktrace(ptr)\n";
+            "declare void @vizc_stacktrace(ptr)\n"
+            "declare void @vizc_inspect_add(ptr, ptr, ptr, ptr)\ndeclare void @vizc_inspect_remove(ptr, ptr)\n";
     out_ << "declare void @vizc_each_drop(ptr, i64, i64, ptr)\n"
             "declare void @vizc_each_clone(ptr, ptr, i64, i64, ptr)\n"
             "declare void @vizc_sort(ptr, i64, i64, ptr, ptr)\n"
@@ -210,6 +213,7 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
     }
 
     if (m.usesReflection) emitReflection(m);
+    globalsType_ = m.globalsStruct ? &m.globalsStruct->type : nullptr;
 
     // Function values and the capture blocks of lambdas.
     if (!m.funcTypes.empty() || !m.hiddenFuncTypes.empty()) {
@@ -285,6 +289,7 @@ void IrGen::emitEntryPoint(bool takesArgs) {
     if (takesArgs) out_ << "declare void @vizc_args_init(ptr)\ndeclare void @vizc_args_free(ptr)\n";
     if (heat_) out_ << "declare void @vizc_heat_init(i32)\n";
     if (profile_) out_ << "declare void @vizc_profile_init(i32)\n";
+    if (inspect_) out_ << "declare void @vizc_inspect_start(ptr, ptr, ptr)\n";
     out_ << "\n";
     out_ << "define dso_local void @mainCRTStartup() noreturn nounwind {\n"
             "entry:\n"
@@ -292,6 +297,9 @@ void IrGen::emitEntryPoint(bool takesArgs) {
     if (usesSync_) out_ << "  call void @vizc_threads_init()\n"; // the TLS slot and the main thread's context
     if (heat_) out_ << "  call void @vizc_heat_init(i32 " << kHeatCountPlaceholder << ")\n"; // one byte per function
     if (profile_) out_ << "  call void @vizc_profile_init(i32 " << kHeatCountPlaceholder << ")\n"; // one i64 per function
+    if (inspect_ && globalsType_) // the live inspector's thread, serving \\.\pipe\vizc-<pid>-<program>
+        out_ << "  call void @vizc_inspect_start(ptr @vizc.globals, ptr " << reflectName(globalsType_)
+             << ", ptr @vizc.reflect_types)\n";
     if (takesArgs)
         out_ << "  %args = alloca %vizc.arr, align 8\n"
                 "  call void @vizc_args_init(ptr %args)\n"
@@ -1136,9 +1144,10 @@ std::string IrGen::emitNew(const NewExpr& n) {
     const Type* t = n.type;
     unsigned size = std::max(typeSize(t), 1u);
     std::string p = tmp();
-    if (debug_)
+    if (debug_ || inspect_)
         body_ << "  " << p << " = call ptr @vizc_new_dbg(i64 " << size << ", ptr "
-              << message(t->name + " made with new at " + where(n.loc)) << ")\n";
+              << message(t->name + " made with new at " + where(n.loc)) << ", ptr "
+              << (inspect_ ? reflectName(t) : std::string("null")) << ")\n";
     else
         body_ << "  " << p << " = call ptr @vizc_new(i64 " << size << ")\n";
     if (n.init) emitValueInto(*n.init, p);
@@ -1200,7 +1209,7 @@ void IrGen::emitDelete(const DeleteStmt& d) {
         body_ << "  br label %" << end << "\n";
         startBlock(end);
     }
-    body_ << "  call void " << (debug_ ? "@vizc_delete_dbg" : "@vizc_delete") << "(ptr " << obj << ")\n";
+    body_ << "  call void " << (debug_ || inspect_ ? "@vizc_delete_dbg" : "@vizc_delete") << "(ptr " << obj << ")\n";
     if (isPointer) body_ << "  store %vizc.ptr zeroinitializer, ptr " << slot << ", align 8\n";
     else body_ << "  store ptr null, ptr " << slot << ", align 8\n";
 }
@@ -1378,6 +1387,22 @@ std::string IrGen::emitDebugBuiltin(const CallExpr& c) {
         }
         std::string label = c.label.empty() ? "null" : message(c.label);
         body_ << "  call void @vizc_dump(ptr " << addr << ", ptr " << reflectName(x.type) << ", ptr " << label << ")\n";
+        for (auto& t : temps) body_ << "  call void @vizc_str_release(ptr " << t << ")\n";
+        return "";
+    }
+    case B::Inspect:
+    case B::Uninspect: {
+        const Expr& x = *c.args[0];
+        std::string addr = addrNoRefCheck(x);
+        if (c.builtin == B::Uninspect) {
+            body_ << "  call void @vizc_inspect_remove(ptr " << addr << ", ptr " << reflectName(x.type) << ")\n";
+            return "";
+        }
+        std::vector<std::string> temps;
+        std::string name = c.args.size() == 2 ? stringPtr(*c.args[1], temps) : "null";
+        std::string label = c.label.empty() ? "null" : message(c.label);
+        body_ << "  call void @vizc_inspect_add(ptr " << addr << ", ptr " << reflectName(x.type) << ", ptr " << label
+              << ", ptr " << name << ")\n";
         for (auto& t : temps) body_ << "  call void @vizc_str_release(ptr " << t << ")\n";
         return "";
     }

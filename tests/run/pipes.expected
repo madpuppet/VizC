@@ -1,0 +1,13 @@
+entry 1
+connect to a missing pipe: UnknownPath
+create: Success
+listed: true
+connect 1: Success
+reply: 12 bytes: hello pipe 1
+reply: 3 bytes: abc
+waiting: 0
+connect 2: Success
+reply: 12 bytes: hello pipe 2
+reply: 3 bytes: abc
+waiting: 0
+server: 2 clients, 4 lines

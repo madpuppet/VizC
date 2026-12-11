@@ -14,6 +14,8 @@ bool isRefField(const Expr& e); // node.next: a struct's reference field
 class Sema {
 public:
     explicit Sema(Diagnostics& diag) : diag_(diag) {}
+    // --inspect: the program serves the live inspector, which reads its globals and new objects through reflection.
+    void setInspect(bool on) { inspect_ = on; }
     void run(Module& m);
 
 private:
@@ -29,6 +31,7 @@ private:
     void checkSyncMethod(ExprPtr& e); // a method of atomic<T>, atomic_flag, mutex, semaphore or thread
     void addThreadTypes(Module& m);   // thread_context, thread_function and thread_context.current()
     StructDecl* threadContext_ = nullptr;
+    bool inspect_ = false;
     void makeReflectionTypes(Module& m);
     void assignReflectIds(Module& m);
     bool isReflectionPart(const Expr& e) const;
