@@ -22,6 +22,11 @@ public:
     // A module that defines main also gets the exe's entry point, mainCRTStartup,
     // which calls main and passes its result to ExitProcess (VIZC never uses the C runtime).
     std::string generate(const Module& m, const std::string& sourceName, const std::string& triple);
+    // --heatmap: ids shared by every file of the build, keyed by the function's LLVM name, so a function imported by
+    // several files has one id. Each function sets heat_map[id] to 255 when it's called. The entry point sizes
+    // heat_map with kHeatCountPlaceholder, which vizcomp replaces with the final count once every file is compiled.
+    void setHeatMap(std::unordered_map<std::string, int>* ids) { heatIds_ = ids; }
+    static constexpr const char* kHeatCountPlaceholder = "@@VIZC_HEAT_COUNT@@";
 
 private:
     void emitStructType(const StructDecl& s);
@@ -32,6 +37,9 @@ private:
     void emitFunction(const FuncDecl& fn);
     void emitDeclaration(const FuncDecl& fn);
     void emitEntryPoint(bool takesArgs);
+    std::unordered_map<std::string, int>* heatIds_ = nullptr;
+    int heatId(const FuncDecl& fn) const; // -1 without --heatmap
+    size_t rtCount_ = 0; // the number of reflect_types in the table
     std::string signature(const FuncDecl& fn, bool withNames);
     std::string paramIrType(const TypeRef& t); // a parameter's LLVM type, following the C convention for structs
 

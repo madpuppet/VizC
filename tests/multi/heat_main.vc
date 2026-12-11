@@ -1,0 +1,15 @@
+// Built with second.vc and --heatmap (see run_tests.ps1): tally, imported by both files, has one heat_map id,
+// so the call second.vc makes shows up through this file's reflection.
+import "shared.vc";
+extern i32 fromSecond();
+i32 main()
+{
+    fromSecond();
+    i32 id = -1;
+    iterate<i, m&> globals.reflect.methods
+    {
+        if (m.name.hash() == "tally".hash()) { id = m.id; };
+    };
+    print("{} {} {}\n", heat_map.size(), id >= 0, heat_map[id]);   // 3 true 255: main, tally and fromSecond
+    return 0;
+};

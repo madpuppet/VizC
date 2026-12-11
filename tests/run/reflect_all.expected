@@ -1,0 +1,22 @@
+struct reflect_type (0 methods)
+struct reflect_member (0 methods)
+struct reflect_enum_entry (0 methods)
+struct reflect_param (0 methods)
+struct reflect_method (0 methods)
+struct globals (4 methods)
+struct Vec2 (2 methods)
+struct Empty (0 methods)
+enum Colour
+8 structs, i32 is i32
+  f32 dot(Vec2& o) id -1
+  void scale(f32 by) id -1
+Empty has 0 methods
+globals struct
+global i32 gCount true
+global Vec2 gOrigin true
+22 22 5.0
+  i32 twice(i32 v) id -1
+  Vec2& origin() id -1
+  void showMethods(reflect_type& t) id -1
+  i32 main() id -1
+heat_map 0

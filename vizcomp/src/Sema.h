@@ -63,6 +63,9 @@ private:
     std::unordered_map<std::string, TypedefDecl*> typedefs_;
     const Type* reflectType_ = nullptr;   // reflect_type
     const Type* reflectMember_ = nullptr; // reflect_member
+    // The compiler's other read-only data: reflect_types(), globals and heat_map (see ReflectExpr).
+    bool builtinData(ExprPtr& e, const std::string& name, bool isCall);
+    const Type* makeGlobalsStruct();
     const Type* compoundTarget_ = nullptr; // while checking x op= v: x's type
     const Type* fileErrorType_ = nullptr; // file_error_code, which fprint gives
     bool bindingForRuntime_ = false;      // checking the arguments of a runtime function (e.g. file_open)

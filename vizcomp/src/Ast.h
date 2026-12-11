@@ -115,8 +115,12 @@ struct EnumValueExpr : Expr {
 };
 
 // x.reflect or MyStruct.reflect: the read-only reflect_type of a type (x itself is not evaluated).
+// Also the other read-only data the compiler builds, named by `symbol` (an LLVM global) with `type` set:
+// reflect_types() (every reflect_type, as an array<reflect_type>), globals (a struct of references to every
+// global) and heat_map (the runtime's array<u8>, one byte per function).
 struct ReflectExpr : Expr {
     const Type* target;
+    std::string symbol;
     ReflectExpr(SourceLoc l, const Type* t, const Type* reflectType) : Expr(ExprKind::Reflect, l), target(t) {
         type = reflectType;
     }
@@ -413,7 +417,7 @@ struct FuncDecl {
     std::vector<Param> params;
     std::unique_ptr<BlockStmt> body; // null for extern declarations
     bool isExtern = false;
-    bool mainTakesArgs = false; // main(array<string> args): the entry point builds the arguments
+    bool mainTakesArgs = false;
     // From an imported file: every file that imports it gets its own copy, so it's emitted linkonce_odr in a
     // COMDAT and the linker keeps one.
     bool imported = false;
@@ -522,6 +526,11 @@ struct Module {
     // Reflection: the built-in ReflectionType enum and reflect_type / reflect_member structs, made by Sema.
     std::vector<std::unique_ptr<StructDecl>> builtinStructs;
     std::vector<std::unique_ptr<EnumDecl>> builtinEnums;
+    // The implicit 'globals' struct (made by Sema the first time it's used): a reference field for each global
+    // the file knows, and the file's functions as its methods in reflection. globalsVars are the globals in field order.
+    StructDecl* globalsStruct = nullptr;
+    std::vector<const GlobalVarDecl*> globalsVars;
+    bool usesHeatMap = false; // heat_map or vizc_frame() appear
     // file_open_mode, file_seek_mode, file_error_code and dir_entry_type, used by the filesystem functions.
     // Like any enum, they get reflection data only when a program uses it (printing one by name, .reflect).
     std::vector<std::unique_ptr<EnumDecl>> systemEnums;

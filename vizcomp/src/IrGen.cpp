@@ -102,6 +102,17 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
     if (!triple.empty()) out_ << "target triple = \"" << triple << "\"\n";
     out_ << "\n";
 
+    // --heatmap: an id for every function and method (lambdas aren't named, so they have none).
+    if (heatIds_) {
+        auto give = [&](const FuncDecl& fn) {
+            if (fn.isExtern || fn.isLambda) return;
+            heatIds_->emplace(fn.irName, static_cast<int>(heatIds_->size()));
+        };
+        for (auto& fn : m.funcs) give(*fn);
+        for (auto& s : m.structs)
+            for (auto& meth : s->methods) give(*meth);
+    }
+
     for (auto& s : m.structs) emitStructType(*s);
     if (m.usesReflection)
         for (auto& s : m.builtinStructs) emitStructType(*s);
@@ -109,6 +120,8 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
     out_ << "%vizc.ptr = type { ptr, ptr } ; object, its reflect_type\n";
     out_ << "declare void @vizc_loop_step_fail(i64, i32) noreturn\n";
     if (debug_) out_ << "declare void @vizc_ref_fail(ptr) noreturn\n";
+    if (heatIds_ || m.usesHeatMap) // the runtime's heat_map: size, capacity, data
+        out_ << "@vizc_heat_map = external global { i32, i32, ptr }, align 8\n";
     usesNew_ = m.usesNew;
     usesSync_ = m.usesSync;
     if (usesSync_)
@@ -264,11 +277,13 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
 void IrGen::emitEntryPoint(bool takesArgs) {
     out_ << "declare dllimport void @ExitProcess(i32) noreturn nounwind\n";
     if (takesArgs) out_ << "declare void @vizc_args_init(ptr)\ndeclare void @vizc_args_free(ptr)\n";
+    if (heatIds_) out_ << "declare void @vizc_heat_init(i32)\n";
     out_ << "\n";
     out_ << "define dso_local void @mainCRTStartup() noreturn nounwind {\n"
             "entry:\n"
             "";
     if (usesSync_) out_ << "  call void @vizc_threads_init()\n"; // the TLS slot and the main thread's context
+    if (heatIds_) out_ << "  call void @vizc_heat_init(i32 " << kHeatCountPlaceholder << ")\n"; // one byte per function
     if (takesArgs)
         out_ << "  %args = alloca %vizc.arr, align 8\n"
                 "  call void @vizc_args_init(ptr %args)\n"
@@ -287,7 +302,15 @@ void IrGen::emitEntryPoint(bool takesArgs) {
 std::string IrGen::reflectName(const Type* t) const {
     if (!t) return "null"; // an empty reference
     auto it = reflectIds_.find(t);
-    return "@vizc.rt." + std::to_string(it == reflectIds_.end() ? 0 : it->second);
+    // Every reflect_type is an element of one table, @vizc.rtall, so reflect_types() can list them.
+    return "getelementptr inbounds ([" + std::to_string(rtCount_) + " x %reflect_type], ptr @vizc.rtall, i64 0, i64 " +
+           std::to_string(it == reflectIds_.end() ? 0 : it->second) + ")";
+}
+
+int IrGen::heatId(const FuncDecl& fn) const {
+    if (!heatIds_) return -1;
+    auto it = heatIds_->find(fn.irName);
+    return it == heatIds_->end() ? -1 : it->second;
 }
 
 // ReflectionType's value for a type (see Sema::makeReflectionTypes).
@@ -330,12 +353,31 @@ static int reflectKind(const Type* t) {
 // One constant reflect_type per known type, with its name and (for structs) its members.
 void IrGen::emitReflection(const Module& m) {
     for (size_t i = 0; i < m.reflectTypes.size(); ++i) reflectIds_[m.reflectTypes[i]] = i;
+    rtCount_ = m.reflectTypes.size();
+    std::vector<std::string> table; // each reflect_type's initialiser, in id order
     auto cstr = [&](const std::string& global, const std::string& text) -> std::string {
         if (text.empty()) return "%vizc.arr zeroinitializer"; // the empty string: size 0, no buffer
         out_ << global << " = private unnamed_addr constant [" << text.size() + 1 << " x i8] c\"" << text
              << "\\00\", align 1\n";
         return "%vizc.arr { i32 " + std::to_string(text.size()) + ", i32 " + std::to_string(text.size()) + ", ptr " + global + " }";
     };
+    // A function's parameters, as an array<reflect_param> constant named prefix.
+    auto paramList = [&](const std::vector<Param>& ps, const std::string& prefix) -> std::string {
+        if (ps.empty()) return "%vizc.arr zeroinitializer";
+        std::string items;
+        for (size_t i = 0; i < ps.size(); ++i) {
+            const Param& p = ps[i];
+            items += (i ? ", " : "") + std::string("%reflect_param { ") + cstr(prefix + "n." + std::to_string(i), p.name) +
+                     ", ptr " + reflectName(p.type.type) + ", i1 " + (p.type.isRef ? "true" : "false") + " }";
+        }
+        std::string n = std::to_string(ps.size());
+        out_ << prefix << " = private constant [" << n << " x %reflect_param] [" << items << "], align 8\n";
+        return "%vizc.arr { i32 " + n + ", i32 " + n + ", ptr " + prefix + " }";
+    };
+    // The globals struct's methods are the file's own and imported functions.
+    std::vector<const FuncDecl*> freeFns;
+    for (auto& fn : m.funcs)
+        if (!fn->isExtern && !fn->isRuntime) freeFns.push_back(fn.get());
     for (size_t id = 0; id < m.reflectTypes.size(); ++id) {
         const Type* t = m.reflectTypes[id];
         std::string sid = std::to_string(id);
@@ -389,12 +431,48 @@ void IrGen::emitReflection(const Module& m) {
                 params = "%vizc.arr { i32 " + n + ", i32 " + n + ", ptr @vizc.rtp." + sid + " }";
             }
         }
+        // Structs: their methods (name, heat_map id, return type, parameters); globals: the functions.
+        std::string methods = "%vizc.arr zeroinitializer";
+        if (t->isStruct()) {
+            std::vector<const FuncDecl*> list;
+            if (t->structDecl == m.globalsStruct) list = freeFns;
+            else
+                for (auto& meth : t->structDecl->methods) list.push_back(meth.get());
+            if (!list.empty()) {
+                std::string items;
+                for (size_t i = 0; i < list.size(); ++i) {
+                    const FuncDecl& fn = *list[i];
+                    std::string mid = sid + "." + std::to_string(i);
+                    items += (i ? ", " : "") + std::string("%reflect_method { ") + cstr("@vizc.rtfn." + mid, fn.name) +
+                             ", i32 " + std::to_string(heatId(fn)) + ", ptr " +
+                             reflectName(fn.ret.type ? fn.ret.type : Type::voidTy()) + ", i1 " +
+                             (fn.ret.isRef ? "true" : "false") + ", " + paramList(fn.params, "@vizc.rtfp." + mid) + " }";
+                }
+                std::string n = std::to_string(list.size());
+                out_ << "@vizc.rtf." << sid << " = private constant [" << n << " x %reflect_method] [" << items
+                     << "], align 8\n";
+                methods = "%vizc.arr { i32 " + n + ", i32 " + n + ", ptr @vizc.rtf." + sid + " }";
+            }
+        }
         // Arrays and hashtables: their item type; atomic<T>: T.
         const Type* item = (t->isArray() || t->isDynArray() || t->isHashTable() || t->isAtomic()) ? t->elem : nullptr;
-        out_ << "@vizc.rt." << sid << " = private constant %reflect_type { i32 " << sid << ", " << name << ", i32 "
-             << reflectKind(t) << ", i32 " << typeSize(t) << ", i32 " << (t->isArray() ? t->count : 0) << ", ptr "
-             << reflectName(item) << ", " << members << ", " << entries << ", ptr " << reflectName(ret) << ", "
-             << params << ", i1 " << (t->isHashTable() && t->elemIsRef ? "true" : "false") << " }, align 8\n";
+        table.push_back("%reflect_type { i32 " + sid + ", " + name + ", i32 " + std::to_string(reflectKind(t)) + ", i32 " +
+                        std::to_string(typeSize(t)) + ", i32 " + std::to_string(t->isArray() ? t->count : 0) + ", ptr " +
+                        reflectName(item) + ", " + members + ", " + entries + ", ptr " + reflectName(ret) + ", " + params +
+                        ", i1 " + (t->isHashTable() && t->elemIsRef ? "true" : "false") + ", " + methods + " }");
+    }
+    std::string n = std::to_string(table.size());
+    out_ << "@vizc.rtall = private constant [" << n << " x %reflect_type] [";
+    for (size_t i = 0; i < table.size(); ++i) out_ << (i ? ",\n    " : "\n    ") << table[i];
+    out_ << "\n], align 8\n";
+    // reflect_types(): the table as an array<reflect_type>.
+    out_ << "@vizc.reflect_types = private constant %vizc.arr { i32 " << n << ", i32 " << n
+         << ", ptr @vizc.rtall }, align 8\n";
+    // globals: a reference to each global, in field order.
+    if (m.globalsStruct) {
+        out_ << "@vizc.globals = private constant %vizc.globals { ";
+        for (size_t i = 0; i < m.globalsVars.size(); ++i) out_ << (i ? ", " : "") << "ptr " << m.globalsVars[i]->sym.irName;
+        out_ << (m.globalsVars.empty() ? "}" : " }") << ", align 8\n";
     }
     out_ << "\n";
 }
@@ -568,6 +646,13 @@ void IrGen::emitFunction(const FuncDecl& fn) {
             std::string pt = meta("!DIDerivedType(tag: DW_TAG_pointer_type, baseType: " + sid + ", size: 64)");
             dbgDeclare("%env.dbg", "captures", pt, fn.loc, 1, "DIFlagArtificial");
         }
+    }
+    // --heatmap: heat_map[id] = 255, through the runtime's buffer pointer.
+    if (int id = heatId(fn); id >= 0) {
+        std::string buf = tmp(), slot = tmp();
+        body_ << "  " << buf << " = load ptr, ptr getelementptr inbounds ({ i32, i32, ptr }, ptr @vizc_heat_map, i32 0, i32 2), align 8\n"
+              << "  " << slot << " = getelementptr inbounds i8, ptr " << buf << ", i64 " << id << "\n"
+              << "  store i8 -1, ptr " << slot << ", align 1\n";
     }
     // Parameters live in stack slots like any local; LLVM's mem2reg cleans this up.
     owned_.emplace_back(); // the parameters' scope: a struct passed by value is this function's to free
@@ -1361,7 +1446,10 @@ std::string IrGen::emitAddr(const Expr& e) {
         }
         return t;
     }
-    case ExprKind::Reflect: return reflectName(static_cast<const ReflectExpr&>(e).target);
+    case ExprKind::Reflect: {
+        auto& r = static_cast<const ReflectExpr&>(e);
+        return r.symbol.empty() ? reflectName(r.target) : r.symbol;
+    }
     case ExprKind::PtrDeref: { // T &r := p; p's object if its reflect_type is T's, otherwise empty
         auto& d = static_cast<const PtrDerefExpr&>(e);
         std::string v = emitExpr(*d.pointer);

@@ -29,7 +29,7 @@ f64 Mixer(c:Colour&, amount:f64, :i32)
 void Callback(:i32)
 0false
 29
-reflect_type size 112 struct
+reflect_type size 128 struct
   name: string at 0
   type: reflect_type at 16
   offset: i32 at 24

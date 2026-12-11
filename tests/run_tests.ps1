@@ -111,6 +111,17 @@ else {
     else { Write-Host "ok   multi (two files importing one file link and share it)" }
 }
 
+# --heatmap across two files: a function both import has one id, shared by both files' heat_map writes.
+$heat = Invoke-Captured $VizComp @("$PSScriptRoot\multi\heat_main.vc", "$PSScriptRoot\multi\second.vc", "-o", "$out\multi\heat.exe", "--heatmap")
+$heatLib = Invoke-Captured $VizComp @("$PSScriptRoot\lib\mathlib.vc", "-o", "$out\lib\heat.lib", "--heatmap")
+if ($heat.ExitCode -ne 0) { Write-Host "FAIL multi heatmap (build):`n$($heat.Out)$($heat.Err)"; $fail = $true }
+elseif ($heatLib.ExitCode -eq 0) { Write-Host "FAIL multi heatmap: -o heat.lib --heatmap was accepted"; $fail = $true }
+else {
+    $run = Invoke-Captured "$out\multi\heat.exe" @()
+    if (($run.Out -replace "`r`n", "`n") -ne "3 true 255`n") { Write-Host "FAIL multi heatmap: got:`n$($run.Out)"; $fail = $true }
+    else { Write-Host "ok   multi heatmap (one id per function across files)" }
+}
+
 # -o name.lib builds a static library; an exe links it and calls its functions through extern declarations.
 # (The library carries the runtime too; the exe uses its own copy, so nothing is defined twice.)
 $lib = Invoke-Captured $VizComp @("$PSScriptRoot\lib\mathlib.vc", "-o", "$out\lib\mathlib.lib")

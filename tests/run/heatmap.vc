@@ -1,0 +1,61 @@
+// exit: 3
+// flags: --heatmap
+// --heatmap: each function sets its heat_map byte (heat_map[method.id]) to 255 when called, and vizc_frame()
+// counts every non-zero byte down by one. Must print exactly heatmap.expected.
+
+struct Counter
+{
+    i32 n;
+    void bump() { n += 1; };
+    i32 get() { return n; };
+};
+
+i32 gCalls;
+
+void every() { gCalls += 1; };
+void once() { gCalls += 100; };
+void never() { };
+
+// The heat of the function or method called name, looked up through reflection.
+u8 heat(reflect_type &t, string &name)
+{
+    iterate<i, m&> t.methods
+    {
+        if (m.name.hash() == name.hash()) { return heat_map[m.id]; };
+    };
+    return 0;
+};
+
+void show(string &label)
+{
+    Counter c;
+    print("{}: every {} once {} never {} bump {} get {} main {}\n", label, heat(globals.reflect, "every"),
+          heat(globals.reflect, "once"), heat(globals.reflect, "never"), heat(c.reflect, "bump"),
+          heat(c.reflect, "get"), heat(globals.reflect, "main"));
+};
+
+i32 main()
+{
+    // One id per function and method: main, every, once, never, heat, show, bump, get.
+    print("{} functions\n", heat_map.size());
+    bool unique = true;
+    iterate<i, a&> globals.reflect.methods
+    {
+        if (a.id < 0 || a.id >= heat_map.size()) { unique = false; };
+        iterate<j, b&> Counter.reflect.methods { if (a.id == b.id) { unique = false; }; };
+    };
+    print("ids unique: {}\n", unique);
+
+    Counter c;
+    once();
+    countup<frame> 1..3
+    {
+        every();
+        c.bump();
+        vizc_frame();
+    };
+    show("after 3 frames");
+    countup<frame> 1..300 { vizc_frame(); };
+    show("after 300 more");
+    return c.get();
+};

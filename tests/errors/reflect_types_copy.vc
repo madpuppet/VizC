@@ -1,0 +1,2 @@
+// expect: reflect_type is read-only reflection data and can only be used by reference
+i32 main() { array<reflect_type> types; return 0; };

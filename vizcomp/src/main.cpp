@@ -19,6 +19,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <unordered_map>
 #include <random>
 #include <sstream>
 #include <string>
@@ -50,6 +51,8 @@ static void usage() {
         "  --debug             debug build: checks every use of a reference and reports an empty one\n"
         "                      by name and line (exit code 3); optimises with -O0 unless -O is given\n"
         "  --release           release build, the default: no checks, -O2\n"
+        "  --heatmap           give every function an id (reflect_method.id) and have it set heat_map[id] to\n"
+        "                      255 when called; vizc_frame() counts every non-zero entry down by one\n"
         "  -g                  debug information (a PDB beside the exe), for Visual Studio, VS Code and WinDbg;\n"
         "                      on by default in --debug builds (-g0 turns it off)\n"
         "  -O0 -O1 -O2 -O3     optimisation level clang uses to compile the code (default -O2)\n"
@@ -149,6 +152,9 @@ static Timings* gTimings; // set in main; lives until main returns
 static bool gDebug = false; // --debug: check every use of a reference
 static int gDebugInfo = -1;  // -g (1) / -g0 (0): debug information for debuggers; -1: only in --debug builds
 static bool gOptimized = true;
+// --heatmap: every function gets an id, shared across the build's files, and marks heat_map[id] when called.
+static bool gHeatMap = false;
+static std::unordered_map<std::string, int> gHeatIds;
 static std::vector<fs::path> gImportDirs; // -I<dir>: where import "x.vc" looks after the importing file's folder
 
 // A path as a key for "already imported": absolute and normalised (and lower case on Windows, where names
@@ -242,6 +248,12 @@ static void loadImports(Module& root, const std::string& rootPath, Diagnostics& 
     }
 }
 
+// --heatmap: the entry point sizes heat_map to the number of functions in the whole build.
+static void fillHeatCount(std::string& ir) {
+    const std::string mark = IrGen::kHeatCountPlaceholder;
+    for (size_t at; (at = ir.find(mark)) != std::string::npos;) ir.replace(at, mark.size(), std::to_string(gHeatIds.size()));
+}
+
 static bool compileToIr(const std::string& input, std::string& ir) {
     Timings& t = *gTimings;
     std::string src;
@@ -261,6 +273,7 @@ static bool compileToIr(const std::string& input, std::string& ir) {
         return false;
     }
     IrGen gen(diag, gDebug, gDebugInfo == 1, gOptimized);
+    if (gHeatMap) gen.setHeatMap(&gHeatIds);
     ir = t.time(IrGen_, [&] { return gen.generate(module, fs::path(input).filename().string(), kTriple); });
     return true;
 }
@@ -432,6 +445,7 @@ int main(int argc, char** argv) {
             for (++i; i < argc; ++i) runArgs.push_back(argv[i]);
         }
         else if (a == "--debug") gDebug = true;
+        else if (a == "--heatmap") gHeatMap = true;
         else if (a == "--release") gDebug = false;
         else if (a == "-g") gDebugInfo = 1;
         else if (a == "-g0") gDebugInfo = 0;
@@ -483,14 +497,16 @@ int main(int argc, char** argv) {
         }
         std::string ir;
         if (!compileToIr(vcFiles[0], ir)) return 1;
+        fillHeatCount(ir);
         return timings.time(WriteIr, [&] { return writeFile(output, ir); }) ? 0 : 2;
     }
 
     // ---- static library: the same objects as an exe (each .vc file and the runtime), archived instead of linked.
     bool buildLib = endsWith(output, ".lib");
     if (buildLib) {
-        if (run || map) {
-            std::fprintf(stderr, "vizcomp: %s needs an exe; -o <file>.lib builds a static library\n", run ? "--run" : "--map");
+        if (run || map || gHeatMap) {
+            std::fprintf(stderr, "vizcomp: %s needs an exe; -o <file>.lib builds a static library\n",
+                         run ? "--run" : map ? "--map" : "--heatmap");
             return 2;
         }
         for (auto& in : linkInputs) {
@@ -529,17 +545,21 @@ int main(int argc, char** argv) {
 
     std::vector<fs::path> llFiles;
     bool ok = true;
+    std::vector<std::string> irs; // written once every file is compiled: --heatmap needs the final function count
     for (auto& vc : vcFiles) {
         std::string ir;
         if (!compileToIr(vc, ir)) {
             ok = false;
             continue;
         }
-        fs::path ll = llDir / fs::path(vc).filename().replace_extension(".ll");
-        if (!timings.time(WriteIr, [&] { return writeFile(ll.string(), ir); })) return 2;
-        llFiles.push_back(ll);
+        irs.push_back(std::move(ir));
+        llFiles.push_back(llDir / fs::path(vc).filename().replace_extension(".ll"));
     }
     if (!ok) return 1;
+    for (size_t i = 0; i < irs.size(); ++i) {
+        fillHeatCount(irs[i]);
+        if (!timings.time(WriteIr, [&] { return writeFile(llFiles[i].string(), irs[i]); })) return 2;
+    }
 
     std::string runtime = findRuntime(runtimePath);
     if (runtime.empty() || !fs::exists(runtime)) {

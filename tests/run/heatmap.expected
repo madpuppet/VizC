@@ -1,0 +1,4 @@
+8 functions
+ids unique: true
+after 3 frames: every 254 once 252 never 0 bump 254 get 0 main 252
+after 300 more: every 0 once 0 never 0 bump 0 get 0 main 0

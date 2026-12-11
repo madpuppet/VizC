@@ -99,7 +99,7 @@ void demo()
     print("{}\n", ReflectionType.reflect.entries.size());   // 24
 
     // reflection of the reflection types
-    showType(t.reflect);                          // reflect_type size 56 struct
+    showType(t.reflect);                          // reflect_type size 128 struct
     showMembers(reflect_member.reflect);
 };
 

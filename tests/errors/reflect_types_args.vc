@@ -1,0 +1,2 @@
+// expect: reflect_types takes no arguments: reflect_types()
+i32 main() { return reflect_types(3).size(); };

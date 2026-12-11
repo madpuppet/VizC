@@ -466,6 +466,7 @@ typedef struct vizc_reflect_type {
     void* returnType;
     vizc_arr_view params;
     u8 itemIsRef;
+    vizc_arr_view methods;
 } vizc_reflect_type;
 typedef struct vizc_reflect_member {
     vizc_str name;
@@ -1320,6 +1321,30 @@ i32 cpu_count(void) {
 void cpu_pause(void) { __builtin_ia32_pause(); }
 void thread_yield(void) { SwitchToThread(); }
 void sleep_ms(i32 ms) { Sleep(ms < 0 ? 0 : (u32)ms); }
+
+/* ----------------------------------------------------------------------- heat map */
+/*
+ * heat_map: an array<u8> with one byte per function, indexed by reflect_method.id. Programs built with --heatmap
+ * set their function's byte to 255 each time it's called, and vizc_frame() counts every non-zero byte down by
+ * one, so a byte says how many frames ago (255 - value) the function last ran, or 0 for not in the last 255.
+ * Without --heatmap it stays empty. The buffer isn't counted by heapAllocations() and lives as long as the
+ * program. Threads write their bytes without locks: a call that races with vizc_frame() may be counted down once.
+ */
+vizc_arr vizc_heat_map;
+
+/* Before main, with --heatmap: count zeroed bytes. */
+void vizc_heat_init(i32 count) {
+    if (count <= 0) return;
+    vizc_heat_map.data = HeapAlloc(GetProcessHeap(), 8 /* HEAP_ZERO_MEMORY */, (usize)count);
+    if (!vizc_heat_map.data) return;
+    vizc_heat_map.size = vizc_heat_map.capacity = count;
+}
+
+void vizc_frame(void) {
+    u8* h = (u8*)vizc_heat_map.data;
+    for (i32 i = 0; i < vizc_heat_map.size; ++i)
+        if (h[i]) --h[i];
+}
 
 /* ------------------------------------------------------------------ command line */
 /*

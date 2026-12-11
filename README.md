@@ -41,6 +41,7 @@ with the VIZC runtime (`runtime\vizrt.c`) and link them against `kernel32.lib` o
 | `--map` | Write the linker's map file, `<exe>.map`: every section in the exe with its size, and every function and data symbol with its address. The object column shows where each came from: `<source>.obj` for VIZC code, `vizc_runtime.obj` for the runtime, `kernel32` for imports. |
 | `--debug` | Debug build: checks every use of a reference and reports an empty one by name and line (exit code 3). Optimises with `-O0` unless an `-O` option is given. |
 | `--release` | Release build, the default: no checks, `-O2`. |
+| `--heatmap` | Give every function and method an id (`reflect_method.id`) and have each one set `heat_map[id]` to 255 when it's called (see *Heat map* under Reflection). Not with `-o file.lib`. |
 | `-g` | Debug information: a PDB next to the exe, for source-level debugging (see [Debugging](#debugging)). On by default in `--debug` builds; `-g0` turns it off. |
 | `-O0`…`-O3`, `-Os`, `-Oz` | Optimisation level clang uses to compile your code and the runtime (default `-O2`). `-Os` and `-Oz` optimise for size. |
 | `-l<lib>`, `-L<dir>` | Extra libraries to link; `.lib` and `.obj` files work too. |
@@ -228,6 +229,7 @@ These are available in every VIZC program without an `extern` declaration. All o
 | `print(fmt, args...)` | Print a formatted string, like C++'s `std::format` (see *Formatting* below). `print(s)` with a string variable prints it as is |
 | `string.format(fmt, args...)` | The same text as a new `string` |
 | `exitProcess(i32)` | Exit immediately with a code |
+| `vizc_frame()` | A frame has passed: count every non-zero byte of `heat_map` down by one (see *Heat map*; does nothing without `--heatmap`) |
 | `heapAllocations()` | Number of heap blocks (string, array and hashtable buffers and lambda captures) currently allocated (returns `i32`; `0` when all are freed) |
 | `file_...`, `dir_...` | Files and folders (see *Filesystem* below) |
 
@@ -777,6 +779,8 @@ i32 useIt()
                                                        // isRef: a reference field (8 bytes: the address), type is its target's
   struct reflect_enum_entry { string name; i64 value; };   // value: any enum type's value fits
   struct reflect_param      { string name; reflect_type &type; bool isRef; };   // name is "" if unnamed
+  struct reflect_method     { string name; i32 id; reflect_type &returnType; bool returnsRef;
+                              array<reflect_param> params; };   // id: heat_map index (--heatmap), else -1
 
   struct reflect_type
   {
@@ -791,6 +795,7 @@ i32 useIt()
       reflect_type &returnType;      // function types: the return type (void too); otherwise empty
       array<reflect_param> params;   // function types: the parameters, in order
       bool itemIsRef;                // hashtable<T&>: the items are references
+      array<reflect_method> methods; // structs: their methods, in order; globals: the functions
   };
 
   Particle p;
@@ -805,6 +810,41 @@ i32 useIt()
   * Ids: void and the built-in types first, then the reflection types, then structs, enums and function
     types in declaration order, then array types. The table is only built into programs that use
     reflection, so other programs stay the same size.
+  * **Every type:** `reflect_types()` is the whole table as an `array<reflect_type>`, in id order (so
+    `reflect_types()[t.id]` is `t`). Use it by reference: `array<reflect_type> &all := reflect_types();` or
+    `iterate<i, t&> reflect_types() { if (t.type == ReflectionType.struct) { ... }; };`. It holds the types
+    this file knows: the built-in ones, the reflection structs, `globals`, every struct, enum and function type
+    declared or imported, and the arrays the file uses. In a program built from several `.vc` files, each file
+    has its own table.
+  * **Methods:** a struct's `methods` lists each method's name, return type and parameters (`this` isn't
+    one of them), and its `id`.
+  * **Globals:** `globals` is an implicit struct with a reference field for each global the file knows, its
+    own and imported ones, in order (globals that are references themselves are left out). `globals.count`
+    is the global `count` itself, so it can be read, assigned or bound (`i32 &c := globals.count;`), and
+    `dump(globals)` prints every global. `globals.reflect.members` lists them, and `globals.reflect.methods`
+    lists the file's functions (not `extern`s, runtime functions or lambdas). The struct itself is read-only:
+    its fields can't be re-pointed with `:=` or deleted. A variable, global or function named `globals`,
+    `heat_map` or `reflect_types` hides the built-in one.
+
+    ```c
+    iterate<i, m&> globals.reflect.members { print("{} {}\n", m.type.name, m.name); };
+    iterate<i, f&> globals.reflect.methods { print("{}() returns {}\n", f.name, f.returnType.name); };
+    ```
+  * **Heat map:** `vizcomp app.vc --heatmap` gives every function and method an id, the same in every file
+    of the build, and each one sets its byte of `heat_map`, a read-only `array<u8>` with one byte per id, to
+    255 whenever it's called. `vizc_frame()` counts every non-zero byte down by one, so a program that calls
+    it once per frame can tell how recently each function ran: `heat_map[m.id]` is 255 if `m` ran this frame,
+    `255 - n` if it last ran n frames ago, and 0 if it hasn't run in the last 255. Without `--heatmap`,
+    `heat_map` is empty, every `id` is -1 and `vizc_frame()` does nothing. Lambdas have no id. The bytes are
+    written without locks, so a call on another thread that races with `vizc_frame()` may lose one count.
+
+    ```c
+    iterate<i, f&> globals.reflect.methods
+    {
+        if (f.id >= 0 && heat_map[f.id] != 0) { print("{} ran {} frames ago\n", f.name, 255 - cast<i32>(heat_map[f.id])); };
+    };
+    vizc_frame();
+    ```
   * `ReflectionType.struct`: keywords can be used as member names after `.`. Fields and enum entries
     can't be called `reflect`.
 * **While loops:** `while (condition) { ... };` tests the condition before every pass, so the body may run

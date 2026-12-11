@@ -1,0 +1,4 @@
+// expect: field 'count' is part of read-only data built by the compiler and can't be re-pointed
+i32 count;
+i32 other;
+i32 main() { globals.count := other; return 0; };

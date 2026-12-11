@@ -329,6 +329,13 @@ thread_context &ctx := thread_context.current();   // index (0 = main), os_id, n
   - Structs: `members`, each with `name`, `type` and `offset`. Unions too (`ReflectionType.union`), with every offset 0.
   - Enums: `entries`, each with `name` and `value`.
   - Function types: `returnType` and `params`, each with `name`, `type` and `isRef`.
+  - Structs: `methods`, each with `name`, `id`, `returnType`, `returnsRef` and `params`.
+- `reflect_types()` is every type the file knows, as an `array<reflect_type>` in id order
+  (`iterate<i, t&> reflect_types() { ... };` or `array<reflect_type> &all := reflect_types();`).
+- `globals` is an implicit struct with a reference field per global (`globals.count = 3;`, `dump(globals);`);
+  `globals.reflect.members` lists the globals and `globals.reflect.methods` the file's functions.
+- `vizcomp app.vc --heatmap`: each function sets `heat_map[m.id]` (a read-only `array<u8>`) to 255 when called, and
+  `vizc_frame()` counts every non-zero byte down by one. Without `--heatmap`, `heat_map` is empty and ids are -1.
 - Use reflection structs only by reference, as in `reflect_type &t := x.reflect;` and `iterate<i, m&> t.members`.
   - Copy a name before passing it to your own `string&` parameter. `print` can read it directly.
   - Fields and enum entries can't be called `reflect` or `valid`.

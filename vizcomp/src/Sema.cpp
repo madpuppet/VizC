@@ -126,7 +126,11 @@ bool Sema::resolveType(TypeRef& t, const char* context, bool allowVoid, bool all
         module_->usesArrays = true;
     }
     if (!t.type && t.elem) { // array<T,N> or array<T>
-        if (!resolveType(*t.elem, "an array element type", false, true)) return false;
+        // array<reflect_type> &all := reflect_types(); a reference to reflection data, which is read-only
+        auto bt = t.elem->type || t.elem->elem ? structs_.end() : structs_.find(t.elem->name);
+        if (t.isRef && t.arrayCount == 0 && !t.elem->isRef && bt != structs_.end() && bt->second->builtin)
+            t.elem->type = &bt->second->type;
+        else if (!resolveType(*t.elem, "an array element type", false, true)) return false;
         if (!t.countEnum.empty()) { // array<T, MyEnum.count>
             auto en = enums_.find(t.countEnum);
             if (en == enums_.end()) {
@@ -416,10 +420,11 @@ std::string containerMethodList(const Type* t) {
 // struct reflect_member     { string name; reflect_type &type; i32 offset; bool isRef; };
 // struct reflect_enum_entry { string name; i64 value; };
 // struct reflect_param      { string name; reflect_type &type; bool isRef; };
+// struct reflect_method     { string name; i32 id; reflect_type &returnType; bool returnsRef; array<reflect_param> params; };
 // struct reflect_type       { i32 id; string name; ReflectionType type; i32 size; i32 count;
 //                             reflect_type &itemType; array<reflect_member> members;
 //                             array<reflect_enum_entry> entries; reflect_type &returnType; array<reflect_param> params;
-//                             bool itemIsRef; };
+//                             bool itemIsRef; array<reflect_method> methods; };
 // The compiler emits one constant reflect_type per known type; x.reflect refers to it. All of it is read-only.
 void Sema::makeReflectionTypes(Module& m) {
     static const char* kinds[] = {"i8", "i16", "i32", "f32", "f64", "struct", "enum", "string", "array",
@@ -463,6 +468,7 @@ void Sema::makeReflectionTypes(Module& m) {
     StructDecl* rm = makeStruct("reflect_member");
     StructDecl* re = makeStruct("reflect_enum_entry");
     StructDecl* rp = makeStruct("reflect_param");
+    StructDecl* rf = makeStruct("reflect_method");
     reflectType_ = &rt->type;
     reflectMember_ = &rm->type;
     auto field = [](StructDecl* sd, const char* name, const Type* t, bool isRef = false) {
@@ -491,6 +497,12 @@ void Sema::makeReflectionTypes(Module& m) {
     field(rt, "returnType", reflectType_, true);
     field(rt, "params", Type::array(&rp->type, 0, true));
     field(rt, "itemIsRef", Type::boolean());
+    field(rt, "methods", Type::array(&rf->type, 0, true));
+    field(rf, "name", Type::string());
+    field(rf, "id", Type::i32());
+    field(rf, "returnType", reflectType_, true);
+    field(rf, "returnsRef", Type::boolean());
+    field(rf, "params", Type::array(&rp->type, 0, true));
 }
 
 void Sema::seeType(const Type* t) {
@@ -525,12 +537,74 @@ void Sema::assignReflectIds(Module& m) {
     for (const Type* t : seenTypes_) add(t);
 }
 
+// reflect_type and the other reflection structs, and an array of them (reflect_types()): read-only data.
+static bool isReflectionType(const Type* t) {
+    if (t->isDynArray() && t->elem) t = t->elem;
+    return t->isStruct() && t->structDecl->builtin;
+}
+
 // True if e is reflection data or part of it: a reflect_type / reflect_member, or a field or element of one.
 bool Sema::isReflectionPart(const Expr& e) const {
-    if (e.type && e.type->isStruct() && e.type->structDecl->builtin) return true;
+    if (e.type && isReflectionType(e.type)) return true;
     if (e.kind == ExprKind::Member) return isReflectionPart(*static_cast<const MemberExpr&>(e).object);
     if (e.kind == ExprKind::Index) return isReflectionPart(*static_cast<const IndexExpr&>(e).object);
     return false;
+}
+
+// ------------------------------------------------------------------- the compiler's data
+
+// The implicit 'globals' struct: a reference field for every global this file knows (its own and imported ones),
+// in declaration order. Reference globals are left out: a field can only hold a fixed address. In reflection, its
+// methods are the file's functions.
+const Type* Sema::makeGlobalsStruct() {
+    Module& m = *module_;
+    if (m.globalsStruct) return &m.globalsStruct->type;
+    auto sd = std::make_unique<StructDecl>();
+    sd->name = "globals";
+    sd->type.kind = TypeKind::Struct;
+    sd->type.name = "globals";
+    sd->type.llvmName = "%vizc.globals";
+    sd->type.structDecl = sd.get();
+    for (auto& g : m.globals) {
+        if (g->type.isRef || !g->sym.type) continue;
+        FieldDecl f;
+        f.name = g->name;
+        f.type = typeRefOf(g->sym.type, g->loc, true);
+        sd->fields.push_back(std::move(f));
+        m.globalsVars.push_back(g.get());
+        seeType(g->sym.type);
+    }
+    m.globalsStruct = sd.get();
+    m.builtinStructs.push_back(std::move(sd));
+    return &m.globalsStruct->type;
+}
+
+// reflect_types(), globals and heat_map, when the program has nothing else by that name.
+bool Sema::builtinData(ExprPtr& e, const std::string& name, bool isCall) {
+    SourceLoc loc = e->loc;
+    std::unique_ptr<ReflectExpr> r;
+    if (isCall && name == "reflect_types") {
+        const Type* t = Type::array(reflectType_, 0, true);
+        seeType(t);
+        r = std::make_unique<ReflectExpr>(loc, nullptr, t);
+        r->symbol = "@vizc.reflect_types";
+        module_->usesReflection = module_->usesStrings = module_->usesArrays = true;
+    } else if (!isCall && name == "globals") {
+        const Type* t = makeGlobalsStruct();
+        seeType(t);
+        r = std::make_unique<ReflectExpr>(loc, nullptr, t);
+        r->symbol = "@vizc.globals";
+        module_->usesReflection = module_->usesStrings = module_->usesArrays = true;
+    } else if (!isCall && name == "heat_map") {
+        const Type* t = Type::array(Type::u8(), 0, true);
+        seeType(t);
+        r = std::make_unique<ReflectExpr>(loc, nullptr, t);
+        r->symbol = "@vizc_heat_map";
+        module_->usesArrays = module_->usesHeatMap = true;
+    } else
+        return false;
+    e = std::move(r);
+    return true;
 }
 
 // ------------------------------------------------------------------- debugging built-ins
@@ -1031,6 +1105,8 @@ void Sema::collect(Module& m) {
     const RuntimeFn runtimeFns[] = {
         {"exitProcess", Type::voidTy(), {{Type::i32(), "code"}}},
         {"heapAllocations", Type::i32(), {}},
+        // --heatmap: a frame has passed; every non-zero byte of heat_map goes down by one.
+        {"vizc_frame", Type::voidTy(), {}},
         // Threads: the number of logical processors, a spin-wait hint, giving up the time slice, and sleeping.
         {"cpu_count", Type::i32(), {}},
         {"cpu_pause", Type::voidTy(), {}},
@@ -1372,6 +1448,11 @@ void Sema::checkStmt(Stmt& s) {
             break;
         }
         if (a.isBind && isRefField(*a.target)) { // node.next := other; re-points a reference field
+            if (static_cast<MemberExpr&>(*a.target).object->cat == ValueCat::ReadOnly) {
+                diag_.error(a.loc, "field '" + static_cast<MemberExpr&>(*a.target).member +
+                                       "' is part of read-only data built by the compiler and can't be re-pointed");
+                break;
+            }
             bindReference(a.value, a.target->type, "field '" + static_cast<MemberExpr&>(*a.target).member + "'");
             break;
         }
@@ -1422,6 +1503,10 @@ void Sema::checkStmt(Stmt& s) {
                       static_cast<const VarRefExpr&>(t).sym->isRef &&
                       static_cast<const VarRefExpr&>(t).sym->storage != VarSymbol::Storage::Capture;
         bool pointerVar = t.type->isPointer() && isLValue(t) && t.cat != ValueCat::ReadOnly && !refVar;
+        if (isRefField(t) && static_cast<const MemberExpr&>(t).object->cat == ValueCat::ReadOnly) {
+            diag_.error(t.loc, "delete can't take a field of read-only data built by the compiler");
+            break;
+        }
         if (!refVar && !isRefField(t) && !pointerVar) {
             diag_.error(t.loc, "delete takes a reference variable, a reference field or a pointer (made with new), which "
                                "it empties; bind anything else to one first, as in T &r := ...; delete r;");
@@ -1875,7 +1960,14 @@ ValueCat Sema::category(const Expr& e) const {
         if (m.pointerType) return ValueCat::ReadOnly; // p.type is reflection data
         if (m.arrayProp >= 0) return ValueCat::Value; // a.size() and a.capacity()
         c = m.object->cat == ValueCat::Value ? ValueCat::Value : ValueCat::LValue;
-        if (m.object->cat == ValueCat::ReadOnly) return ValueCat::ReadOnly;
+        if (m.object->cat == ValueCat::ReadOnly) {
+            // A reference field leads out of the read-only data (globals.count is the global itself), unless it
+            // leads to more reflection data (t.itemType), which the check below catches.
+            const Type* ot = m.object->type;
+            bool refField = ot && ot->isStruct() && m.fieldIndex < ot->structDecl->fields.size() &&
+                            ot->structDecl->fields[m.fieldIndex].type.isRef;
+            if (!refField) return ValueCat::ReadOnly;
+        }
         break;
     }
     case ExprKind::PtrDeref: return ValueCat::Ref; // a pointer bound to a reference: empty if the type differs
@@ -2098,7 +2190,7 @@ bool Sema::bindReference(ExprPtr& e, const Type* to, const std::string& context)
     }
     // Reflection data is read-only. A reflect_type& or reflect_member& can't change it, and runtime functions
     // such as file_open only read; any other reference could.
-    if (e->cat == ValueCat::ReadOnly && !(to->isStruct() && to->structDecl->builtin) && !bindingForRuntime_) {
+    if (e->cat == ValueCat::ReadOnly && !isReflectionType(to) && !bindingForRuntime_) {
         diag_.error(e->loc, context + " would refer to reflection data, which is read-only; copy it first, as in "
                                       "string name = t.name;");
         return false;
@@ -2244,6 +2336,7 @@ void Sema::checkExprKind(ExprPtr& e) {
             v.type = g->second->type;
             break;
         }
+        if (curFn_ && builtinData(e, v.name, false)) break;
         if (!curFn_) {
             diag_.error(v.loc, "initialisers outside functions must be constants; '" + v.name + "' is not allowed here");
             break;
@@ -2595,6 +2688,12 @@ void Sema::checkExprKind(ExprPtr& e) {
             break;
         }
         if (!funcs_.count(c.callee) && checkDebugBuiltin(c)) break;
+        if (!funcs_.count(c.callee) && curFn_ && c.callee == "reflect_types") {
+            if (!c.args.empty()) diag_.error(c.loc, "reflect_types takes no arguments: reflect_types()");
+            std::string name = c.callee;
+            builtinData(e, name, true);
+            break;
+        }
         auto it = funcs_.find(c.callee);
         if (it == funcs_.end()) {
             if (!curFn_)

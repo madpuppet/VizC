@@ -1,0 +1,75 @@
+// reflect_types() lists every type the program knows, methods are part of a struct's reflection, and the
+// implicit 'globals' struct refers to every global, with the program's functions as its methods.
+// Without --heatmap every method's id is -1 and heat_map is empty. Must print exactly reflect_all.expected.
+
+struct Vec2
+{
+    f32 x;
+    f32 y;
+    f32 dot(Vec2 &o) { return x * o.x + y * o.y; };
+    void scale(f32 by) { x *= by; y *= by; };
+};
+
+struct Empty { i32 n; };
+
+enum Colour { red, green };
+
+i32 gCount = 3;
+Vec2 gOrigin = { 1.0, 2.0 };
+
+i32 twice(i32 v) { return v * 2; };
+Vec2 &origin() { return gOrigin; };
+
+void showMethods(reflect_type &t)
+{
+    iterate<j, m&> t.methods
+    {
+        print("  {}", m.returnType.name);
+        if (m.returnsRef) { print("&"); };
+        print(" {}(", m.name);
+        iterate<k, p&> m.params
+        {
+            if (k > 0) { print(", "); };
+            print("{}", p.type.name);
+            if (p.isRef) { print("&"); };
+            print(" {}", p.name);
+        };
+        print(") id {}\n", m.id);
+    };
+};
+
+i32 main()
+{
+    // Every struct and enum, in id order: the reflection structs first, then the program's.
+    array<reflect_type> &all := reflect_types();
+    i32 structs = 0;
+    iterate<i, t&> all
+    {
+        if (t.id != i) { print("id {} at {}\n", t.id, i); };
+        if (t.type == ReflectionType.struct)
+        {
+            structs += 1;
+            print("struct {} ({} methods)\n", t.name, t.methods.size());
+        };
+    };
+    iterate<i, t&> reflect_types() { if (t.type == ReflectionType.enum && t.name.size() < 7) { print("enum {}\n", t.name); }; };
+    print("{} structs, i32 is {}\n", structs, all[gCount.reflect.id].name);
+
+    showMethods(Vec2.reflect);
+    print("Empty has {} methods\n", Empty.reflect.methods.size());
+
+    // globals: a reference field for each global; its methods are the functions.
+    reflect_type &g := globals.reflect;
+    print("{} {}\n", g.name, g.type);
+    iterate<i, m&> g.members { print("global {} {} {}\n", m.type.name, m.name, m.isRef); };
+    globals.gCount = 10;
+    globals.gCount += 1;
+    globals.gOrigin.x = 5.0;
+    i32 &c := globals.gCount;
+    c *= 2;
+    print("{} {} {}\n", gCount, globals.gCount, gOrigin.x);
+    showMethods(g);
+    print("heat_map {}\n", heat_map.size());
+    vizc_frame();
+    return twice(0);
+};
