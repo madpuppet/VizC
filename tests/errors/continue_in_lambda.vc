@@ -1,0 +1,3 @@
+// expect: continue outside a loop
+function void Fn();
+i32 main() { while (true) { Fn f = [] () { continue; }; f(); }; return 0; };

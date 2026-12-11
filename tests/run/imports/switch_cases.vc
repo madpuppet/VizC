@@ -155,3 +155,50 @@ void loops()
     lock (m) { print("tries {}, the lock was released\n", tries); };
 };
 
+
+void continues()
+{
+    // continue goes on to the innermost loop's next pass
+    i32 n = 0;
+    while (n < 8)
+    {
+        n += 1;
+        if (n % 2 == 0) { continue; };
+        print("{} ", n);
+    };
+    print("\n");                                     // 1 3 5 7
+
+    countup<i> 1..10 step 3 { if (i == 4) { continue; }; print("{} ", i); };
+    countdown<i> 5..1 { if (i == 3) { continue; }; print("{} ", i); };
+    print("\n");                                     // 1 7 10 5 4 2 1
+
+    // a copied string item and the pass's own strings are freed when continue skips the rest
+    array<string> words = { "keep", "skip", "keep2" };
+    iterate<i, w> words
+    {
+        string loud = w + "!";
+        if (w.ends_with("skip")) { continue; };
+        print("{} ", loud);
+    };
+    print("\n");
+
+    // inside a switch, continue leaves the switch and goes on with the loop
+    countup<i> 1..5
+    {
+        switch (i)
+        {
+            case 2, 4: continue;
+            case 3:
+                countup<j> 1..3 { if (j == 2) { continue; }; print("j{} ", j); };
+            default:
+        };
+        print("{} ", i);
+    };
+    print("\n");                                     // 1 j1 j3 3 5
+
+    // continue out of a lock unlocks it
+    mutex m;
+    i32 passes = 0;
+    countup<i> 1..3 { lock (m) { passes += 1; if (i != 3) { continue; }; }; };
+    lock (m) { print("passes {}, the lock was released\n", passes); };
+};

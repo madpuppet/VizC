@@ -177,7 +177,8 @@ private:
     const TypeRef* curRet_ = nullptr; // the return type of the function being emitted
     // The open switches and loops break; can leave, innermost last: the label after it, the number of owned_
     // scopes open outside it (break releases the rest), and whether a break went there.
-    struct BreakTarget { std::string label; size_t depth; bool used = false; };
+    // A loop's continueLabel starts its next pass (empty for a switch).
+    struct BreakTarget { std::string label; size_t depth; bool used = false; std::string continueLabel; };
     std::vector<BreakTarget> breakTargets_;
     void emitSwitch(const SwitchStmt& sw);
     bool terminated_ = false;

@@ -397,6 +397,11 @@ StmtPtr Parser::parseStmt() {
         expect(Tok::Semi, "after break");
         return std::make_unique<BreakStmt>(loc);
     }
+    if (t.kind == Tok::KwContinue) {
+        SourceLoc loc = advance().loc;
+        expect(Tok::Semi, "after continue");
+        return std::make_unique<BreakStmt>(loc, true);
+    }
     if (t.kind == Tok::KwElif || t.kind == Tok::KwElse)
         fail(t.loc, "'" + t.text + "' without an 'if' (did a ';' end the if statement early?)");
     if (t.kind == Tok::Semi) {

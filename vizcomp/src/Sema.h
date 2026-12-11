@@ -86,7 +86,7 @@ private:
     const char* stopWord_ = "return"; // what made it so, for the unreachable-code warning
     bool warnedUnreachable_ = false;
     // The open switches and loops that break; can leave, innermost last; broken: a break left this one.
-    struct BreakTarget { bool broken = false; };
+    struct BreakTarget { bool broken = false; bool isLoop = false; };
     std::vector<BreakTarget> breakTargets_;
 
     // While a lambda body is checked, the enclosing functions' state waits here.

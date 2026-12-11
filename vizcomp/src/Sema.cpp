@@ -1620,6 +1620,14 @@ void Sema::checkStmt(Stmt& s) {
         stopWord_ = "break";
         break;
     }
+    case StmtKind::Continue: {
+        bool inLoop = false;
+        for (auto& t : breakTargets_) inLoop = inLoop || t.isLoop;
+        if (!inLoop) diag_.error(s.loc, "continue outside a loop");
+        afterReturn_ = true; // the next pass, not the code after it (nor after a switch it's in)
+        stopWord_ = "continue";
+        break;
+    }
     case StmtKind::Switch: checkSwitch(static_cast<SwitchStmt&>(s)); break;
     case StmtKind::If: {
         auto& is = static_cast<IfStmt&>(s);
@@ -1715,7 +1723,7 @@ void Sema::checkStmt(Stmt& s) {
         if (it.indexName != it.itemName) scopes_.back()[it.itemName] = &it.itemSym;
         bool before = afterReturn_;
         afterReturn_ = false;
-        breakTargets_.emplace_back();
+        breakTargets_.push_back({false, true});
         checkBlock(*it.body, false);
         breakTargets_.pop_back();
         afterReturn_ = before; // the body may run zero times
@@ -1778,7 +1786,7 @@ void Sema::checkStmt(Stmt& s) {
         scopes_.back()[lp.indexName] = &lp.indexSym;
         bool before = afterReturn_;
         afterReturn_ = false;
-        breakTargets_.emplace_back();
+        breakTargets_.push_back({false, true});
         checkBlock(*lp.body, false);
         breakTargets_.pop_back();
         afterReturn_ = before; // the body may run zero times
@@ -1792,7 +1800,7 @@ void Sema::checkStmt(Stmt& s) {
             diag_.error(w.cond->loc, "a condition must be a bool, not " + w.cond->type->name + "; compare it, e.g. (x != 0)");
         bool before = afterReturn_;
         afterReturn_ = false;
-        breakTargets_.emplace_back();
+        breakTargets_.push_back({false, true});
         checkBlock(*w.body, true);
         breakTargets_.pop_back();
         afterReturn_ = before; // the body may run zero times

@@ -13,6 +13,7 @@ void run()
     strings();
     small();
     loops();
+    continues();
 };
 
 i32 main()

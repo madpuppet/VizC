@@ -287,7 +287,7 @@ struct LambdaExpr : Expr {
 
 // ----------------------------------------------------------------- statements
 
-enum class StmtKind { VarDecl, Assign, Return, Expr, Block, If, Iterate, Loop, While, Delete, Lock, Switch, Break };
+enum class StmtKind { VarDecl, Assign, Return, Expr, Block, If, Iterate, Loop, While, Delete, Lock, Switch, Break, Continue };
 
 struct Stmt {
     StmtKind kind;
@@ -420,8 +420,9 @@ struct SwitchStmt : Stmt {
 };
 
 // break; leaves the innermost switch, while, countup, countdown or iterate.
+// continue; (isContinue) goes on to the innermost loop's next pass; a switch in between is left.
 struct BreakStmt : Stmt {
-    explicit BreakStmt(SourceLoc l) : Stmt(StmtKind::Break, l) {}
+    explicit BreakStmt(SourceLoc l, bool cont = false) : Stmt(cont ? StmtKind::Continue : StmtKind::Break, l) {}
 };
 
 // --------------------------------------------------------------- declarations

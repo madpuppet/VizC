@@ -40,8 +40,8 @@ and `tests/run/*.vc` are working examples. Check them when this skill doesn't co
    which frees what it owns and empties `n`. `new` can only be bound (reference, reference field, `pointer`,
    `T&` argument, returned reference). `delete` takes a reference variable, reference field or `pointer`.
    `--debug` catches double deletes and deletes of non-new objects (exit 3) and lists leaks at exit.
-7. **The language is missing several C features.** There are no pointers, `for` or `continue`.
-   Use `countup`/`countdown`/`while`/`iterate`, with `break;` to leave early.
+7. **The language is missing several C features.** There are no pointers or `for`.
+   Use `countup`/`countdown`/`while`/`iterate`, with `break;` and `continue;`.
    `switch` has no fall-through: each case ends at the next label (see Statements).
 8. **Declaration order doesn't matter, and there are no headers.** `import "other.vc";` (top level, path
    relative to the importing file, then `-I<dir>` folders) brings in another file's structs, enums, function
@@ -138,6 +138,7 @@ i32 main()
   optional. Stacked labels (`case a: case b: ...`) share a body, and `case x: break;` does nothing. Ends with `};`.
 - `break;` leaves the innermost `switch`, `while`, `countup`, `countdown` or `iterate`. Inside a switch it leaves
   the switch, not the loop around it.
+- `continue;` goes on to the innermost loop's next pass (from inside a switch too, leaving the switch).
 - `countup<i> first..last step n { };` counts up while `i <= last`; `n > 0`, default 1.
   `countdown<i> first..last step n { };` counts down while `i >= last`; `n < 0`, default -1.
   - The index takes the bounds' integer type, and the bounds and step are read once.

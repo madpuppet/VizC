@@ -1,0 +1,2 @@
+// expect: continue outside a loop
+i32 main() { continue; return 0; };

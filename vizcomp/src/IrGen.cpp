@@ -829,6 +829,15 @@ void IrGen::emitStmt(const Stmt& s) {
     }
     case StmtKind::Delete: emitDelete(static_cast<const DeleteStmt&>(s)); break;
     case StmtKind::Switch: emitSwitch(static_cast<const SwitchStmt&>(s)); break;
+    case StmtKind::Continue: { // like break, but to the innermost loop's next pass
+        size_t k = breakTargets_.size();
+        while (breakTargets_[k - 1].continueLabel.empty()) --k;
+        BreakTarget& t = breakTargets_[k - 1];
+        releaseScopes(t.depth);
+        body_ << "  br label %" << t.continueLabel << "\n";
+        terminated_ = true;
+        break;
+    }
     case StmtKind::Break: { // releases what the scopes inside the switch or loop own, then jumps past its end
         BreakTarget& t = breakTargets_.back();
         releaseScopes(t.depth);
@@ -992,7 +1001,7 @@ void IrGen::emitStmt(const Stmt& s) {
             body_ << "  " << p << " = getelementptr inbounds " << et->llvmName << ", ptr " << data << ", i64 " << i << "\n";
         }
         // A copied item that owns heap memory is the pass's own, freed when the pass ends (or a break leaves).
-        breakTargets_.push_back({end, owned_.size()});
+        breakTargets_.push_back({end, owned_.size(), false, next});
         owned_.emplace_back();
         if (it.itemSym.isRef) {
             body_ << "  store ptr " << p << ", ptr " << it.itemSym.irName << ", align 8\n";
@@ -1059,7 +1068,7 @@ void IrGen::emitStmt(const Stmt& s) {
         std::string i = tmp();
         body_ << "  " << i << " = load " << ty << ", ptr " << ctr << al << "\n";
         body_ << "  store " << ty << " " << i << ", ptr " << lp.indexSym.irName << al << "\n";
-        breakTargets_.push_back({end, owned_.size()});
+        breakTargets_.push_back({end, owned_.size(), false, next});
         emitStmt(*lp.body);
         breakTargets_.pop_back();
         if (!terminated_) body_ << "  br label %" << next << "\n";
@@ -1087,7 +1096,7 @@ void IrGen::emitStmt(const Stmt& s) {
         std::string c = emitExpr(*w.cond);
         body_ << "  br i1 " << c << ", label %" << bodyL << ", label %" << end << "\n";
         startBlock(bodyL);
-        breakTargets_.push_back({end, owned_.size()});
+        breakTargets_.push_back({end, owned_.size(), false, cond});
         emitStmt(*w.body);
         breakTargets_.pop_back();
         if (!terminated_) body_ << "  br label %" << cond << "\n";
