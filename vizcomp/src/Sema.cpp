@@ -380,6 +380,7 @@ const ContainerMethod kContainerMethods[] = {
     {"append",              1, false, true,  true,  false},
     {"remove",              1, false, true,  true,  true},
     {"remove_unordered",    1, false, true,  true,  false},
+    {"sort",                1, true,  true,  true,  false},
     {"find",                1, false, false, false, true},
     {"contains",            1, false, false, false, true},
     {"clear",               0, false, true,  true,  true},
@@ -2797,7 +2798,7 @@ void Sema::checkExprKind(ExprPtr& e) {
             static const struct { const char* name; AM m; int args; } methods[] = {
                 {"set_size", AM::SetSize, 1}, {"set_capacity", AM::SetCapacity, 1}, {"insert", AM::Insert, 2},
                 {"append", AM::Append, 1},   {"remove", AM::Remove, 1},           {"remove_unordered", AM::RemoveUnordered, 1},
-                {"clear", AM::Clear, 0},     {"free", AM::Free, 0},
+                {"clear", AM::Clear, 0},     {"free", AM::Free, 0},                   {"sort", AM::Sort, 1},
             };
             const Type* at = c.object->type;
             int nargs = -1;
@@ -2807,16 +2808,16 @@ void Sema::checkExprKind(ExprPtr& e) {
                     nargs = m.args;
                 }
             for (size_t i = 0; i < c.args.size(); ++i)
-                if (c.args[i]->kind != ExprKind::InitList) checkExpr(c.args[i]);
+                if (c.args[i]->kind != ExprKind::InitList && c.args[i]->kind != ExprKind::Lambda) checkExpr(c.args[i]);
             if (c.arrayMethod == AM::None) {
                 diag_.error(c.loc, c.method.empty() ? "an array can't be called like a function"
                                                     : "arrays have no method '" + c.method + "'; " +
-                                                          (at->isArray() ? "a static array has size(), and dynamic arrays have "
+                                                          (at->isArray() ? "a static array has size() and sort(...), and dynamic arrays have "
                                                                          : "they have ") +
                                                           containerMethodList(Type::array(at->elem, 0, true)));
                 break;
             }
-            if (at->isArray()) {
+            if (at->isArray() && c.arrayMethod != AM::Sort) {
                 diag_.error(c.loc, "'." + c.method + "()' only works on dynamic arrays (array<T>), and this is a " + at->name);
                 break;
             }
@@ -2830,7 +2831,15 @@ void Sema::checkExprKind(ExprPtr& e) {
                                        std::to_string(c.args.size()));
                 break;
             }
+            if (c.arrayMethod == AM::Sort) {
+                if (checkSortCompare(c.args[0], at->elem)) c.type = Type::voidTy();
+                break;
+            }
             for (size_t i = 0; i < c.args.size(); ++i) {
+                if (c.args[i]->kind == ExprKind::Lambda) {
+                    diag_.error(c.args[i]->loc, "a lambda can't be argument " + std::to_string(i + 1) + " of '." + c.method + "()'");
+                    continue;
+                }
                 bool isValue = (c.arrayMethod == AM::Insert && i == 1) || c.arrayMethod == AM::Append;
                 std::string what = "argument " + std::to_string(i + 1) + " of '." + c.method + "()'";
                 if (c.args[i]->kind == ExprKind::InitList) {
@@ -3145,6 +3154,85 @@ bool Sema::checkInitList(ExprPtr& e, const Type* to, const std::string& target) 
 }
 
 // "Callback cb = [x] (i32 p) { ... };" or "cb = [x] ...;"
+// a.sort(less): less(x, y) returns true when x belongs before y. It's a function value or a lambda taking two
+// elements, each as T &item or T item (T is the element type), and returning bool. A lambda passed straight in
+// gets a function type made to match its parameters. Returns true if the comparison is usable.
+bool Sema::checkSortCompare(ExprPtr& e, const Type* elem) {
+    auto spellRef = [](const TypeRef& t) { return (t.type ? t.type->name : t.name) + (t.isRef ? " &" : ""); };
+    const std::string want = "(" + elem->name + " &a, " + elem->name + " &b) or (" + elem->name + " a, " + elem->name +
+                             " b), returning bool";
+    if (e->kind == ExprKind::Lambda) {
+        auto& l = static_cast<LambdaExpr&>(*e);
+        if (l.fn->params.size() != 2) {
+            diag_.error(l.loc, "sort's lambda compares two elements, so it takes " + want + "; this one takes " +
+                                   std::to_string(l.fn->params.size()) + " parameter(s)");
+            return false;
+        }
+        bool refA = l.fn->params[0].type.isRef, refB = l.fn->params[1].type.isRef;
+        if ((!refA || !refB) && (needsDrop(elem) || noCopy(elem))) {
+            diag_.error(l.loc, "sort's lambda must take " + elem->name + " by reference (" + elem->name + " &a, " +
+                                   elem->name + " &b): " + elem->name + " isn't copied for each comparison");
+            return false;
+        }
+        const Type* ft = nullptr;
+        for (auto& h : module_->hiddenFuncTypes) {
+            auto& ps = h->sig.params;
+            if (ps[0].type.type == elem && ps[0].type.isRef == refA && ps[1].type.isRef == refB) ft = &h->type;
+        }
+        if (!ft) {
+            auto f = std::make_unique<FuncTypeDecl>();
+            f->name = "sort comparison";
+            f->loc = l.loc;
+            f->sig.name = f->name;
+            f->sig.ret = typeRefOf(Type::boolean());
+            for (bool r : {refA, refB}) {
+                Param p;
+                p.type = typeRefOf(elem);
+                p.type.isRef = r;
+                f->sig.params.push_back(std::move(p));
+            }
+            f->type.kind = TypeKind::Function;
+            f->type.name = "function bool(" + spellRef(f->sig.params[0].type) + ", " + spellRef(f->sig.params[1].type) + ")";
+            f->type.llvmName = "%vizc.fn";
+            f->type.bits = 256;
+            f->type.align = 8;
+            f->type.funcDecl = f.get();
+            ft = &f->type;
+            module_->hiddenFuncTypes.push_back(std::move(f));
+        }
+        storeLambda(e, ft, "sort's comparison");
+    } else {
+        checkExpr(e);
+        if (!e->type) return false;
+        if (!e->type->isFunction()) {
+            diag_.error(e->loc, "sort takes a lambda or function value that compares two elements, " + want + ", not " +
+                                    e->type->name);
+            return false;
+        }
+        if (!isLValue(*e)) {
+            diag_.error(e->loc, "sort needs a function value stored in a variable or field, or a lambda");
+            return false;
+        }
+    }
+    const FuncDecl& sig = e->type->funcDecl->sig;
+    bool ok = sig.params.size() == 2 && sig.ret.type == Type::boolean() && !sig.ret.isRef;
+    for (auto& p : sig.params) ok = ok && p.type.type == elem;
+    if (!ok) {
+        std::string got;
+        for (size_t i = 0; i < sig.params.size(); ++i) got += (i ? ", " : "") + spellRef(sig.params[i].type);
+        diag_.error(e->loc, "sort calls '" + sig.name + "' to compare two elements, so it must take " + want + ", but it takes (" +
+                                got + ") and returns " + spellRef(sig.ret));
+        return false;
+    }
+    for (auto& p : sig.params)
+        if (!p.type.isRef && (needsDrop(elem) || noCopy(elem))) {
+            diag_.error(e->loc, "sort's comparison must take " + elem->name + " by reference (" + elem->name +
+                                    " &a, " + elem->name + " &b): " + elem->name + " isn't copied for each comparison");
+            return false;
+        }
+    return true;
+}
+
 bool Sema::storeLambda(ExprPtr& e, const Type* to, const std::string& target) {
     if (!to) return false;
     if (!to->isFunction()) {

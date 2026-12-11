@@ -1,0 +1,2 @@
+// expect: lambda parameter 'x' is f32 but 'sort comparison' expects i32
+i32 f() { array<i32> a = { 2, 1 }; a.sort([] (f32 x, f32 y) { return x < y; }); return 0; };

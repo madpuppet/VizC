@@ -1,0 +1,3 @@
+// expect: sort calls 'Cmp' to compare two elements, so it must take (i32 &a, i32 &b) or (i32 a, i32 b), returning bool, but it takes (i32, i32) and returns i32
+function i32 Cmp(i32, i32);
+i32 f() { array<i32> a = { 2, 1 }; Cmp c = [] (i32 x, i32 y) { return x - y; }; a.sort(c); return 0; };

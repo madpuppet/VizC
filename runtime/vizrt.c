@@ -647,6 +647,53 @@ void vizc_arr_clear(vizc_arr* a, u64 elemSize, vizc_drop_fn drop) {
     a->size = 0;
 }
 
+/* a.sort(less), for dynamic arrays, strings and static arrays: a stable merge sort of count elements at data.
+   less(fn, x, y) is the compiler's thunk for the function value at fn, and returns 1 when x belongs before y.
+   Runs of 16 are insertion sorted in place, then merged back and forth between data and a scratch buffer.
+   Elements are moved as bytes, never copied, so nothing they own is cloned or dropped. */
+typedef i32 (*vizc_less_fn)(void* fn, const void* x, const void* y);
+
+void vizc_sort(void* data, i64 count, u64 elemSize, void* fn, vizc_less_fn less) {
+    if (count < 2 || elemSize == 0) return;
+    const u64 n = (u64)count, es = elemSize, run = 16;
+    u8* buf = (u8*)rt_alloc(n * es);
+    u8* src = (u8*)data;
+    u8* dst = buf;
+    for (u64 lo = 0; lo < n; lo += run) {
+        u64 hi = lo + run < n ? lo + run : n;
+        for (u64 i = lo + 1; i < hi; ++i) {
+            u8* x = src + i * es;
+            u64 j = i;
+            while (j > lo && less(fn, x, src + (j - 1) * es)) --j;
+            if (j < i) { /* buf is free until the merges start */
+                memcpy(buf, x, (usize)es);
+                memmove(src + (j + 1) * es, src + j * es, (usize)((i - j) * es));
+                memcpy(src + j * es, buf, (usize)es);
+            }
+        }
+    }
+    for (u64 w = run; w < n; w *= 2) {
+        for (u64 lo = 0; lo < n; lo += 2 * w) {
+            u64 mid = lo + w < n ? lo + w : n, hi = lo + 2 * w < n ? lo + 2 * w : n;
+            u64 i = lo, j = mid, k = lo;
+            while (i < mid && j < hi) {
+                /* take from the right only when it's strictly before the left: equal elements keep their order */
+                if (less(fn, src + j * es, src + i * es)) memcpy(dst + k * es, src + j++ * es, (usize)es);
+                else memcpy(dst + k * es, src + i++ * es, (usize)es);
+                ++k;
+            }
+            if (i < mid) memcpy(dst + k * es, src + i * es, (usize)((mid - i) * es));
+            k += mid - i;
+            if (j < hi) memcpy(dst + k * es, src + j * es, (usize)((hi - j) * es));
+        }
+        u8* t = src;
+        src = dst;
+        dst = t;
+    }
+    if (src != (u8*)data) memcpy(data, src, (usize)(n * es));
+    rt_free(buf);
+}
+
 /* ------------------------------------------------------------------- hash tables */
 /*
  * A hashtable<T> is 16 bytes like an array: bytes 0..3 the number of items, 4..7 the capacity (0 or a

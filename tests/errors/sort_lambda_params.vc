@@ -1,0 +1,2 @@
+// expect: sort's lambda compares two elements, so it takes (i32 &a, i32 &b) or (i32 a, i32 b), returning bool; this one takes 1 parameter(s)
+i32 f() { array<i32> a = { 2, 1 }; a.sort([] (i32 x) { return x > 0; }); return 0; };

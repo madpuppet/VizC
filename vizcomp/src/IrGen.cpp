@@ -167,6 +167,7 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
             "declare void @vizc_stacktrace(ptr)\n";
     out_ << "declare void @vizc_each_drop(ptr, i64, i64, ptr)\n"
             "declare void @vizc_each_clone(ptr, ptr, i64, i64, ptr)\n"
+            "declare void @vizc_sort(ptr, i64, i64, ptr, ptr)\n"
             "declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)\n\n";
 
     // String literals: a constant holds the bytes (plus a 0 that is never counted in a string's size).
@@ -207,7 +208,7 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
     if (m.usesReflection) emitReflection(m);
 
     // Function values and the capture blocks of lambdas.
-    if (!m.funcTypes.empty()) {
+    if (!m.funcTypes.empty() || !m.hiddenFuncTypes.empty()) {
         out_ << "%vizc.fn = type { [16 x i8], ptr, ptr } ; captures (or heap ptr + size), destroy, action\n";
         for (auto* l : m.lambdas) {
             if (l->envType.empty()) continue;
@@ -247,6 +248,7 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
     }
     if (mainFn) emitEntryPoint(mainFn->mainTakesArgs);
     emitHelpers();
+    emitSortThunks();
     for (size_t i = 0; i < fmtSpecs_.size(); ++i) {
         const FormatSpec& s = fmtSpecs_[i];
         out_ << "@.fmtspec." << i << " = private unnamed_addr constant %vizc.fmtspec { i32 " << s.width << ", i32 "
@@ -1946,7 +1948,81 @@ void IrGen::emitArrayMethod(const MethodCallExpr& c) {
               << ", i64 " << es << ", ptr " << dropFn(et) << ")\n";
         return;
     }
+    case AM::Sort: {
+        // vizc_sort(data, count, elemSize, &less, thunk): the runtime compares through the thunk, which calls less.
+        const Expr& cmp = *c.args[0];
+        bool temp = cmp.kind == ExprKind::Lambda; // a lambda passed straight in: a function value made for the call
+        std::string fn;
+        if (temp) {
+            fn = tempSlot(cmp.type);
+            emitValueInto(cmp, fn);
+        } else
+            fn = emitAddr(cmp);
+        std::string data, count;
+        if (c.object->type->isArray()) {
+            data = emitAddr(*c.object);
+            count = std::to_string(c.object->type->count);
+        } else {
+            std::string arr = emitAddr(*c.object), size = tmp(), dataPtr = bytePtr(arr, 8);
+            body_ << "  " << size << " = load i32, ptr " << arr << ", align 8\n";
+            count = tmp();
+            body_ << "  " << count << " = sext i32 " << size << " to i64\n";
+            data = tmp();
+            body_ << "  " << data << " = load ptr, ptr " << dataPtr << ", align 8\n";
+        }
+        body_ << "  call void @vizc_sort(ptr " << data << ", i64 " << count << ", i64 " << es << ", ptr " << fn << ", ptr "
+              << sortThunk(cmp.type) << ")\n";
+        if (temp) body_ << "  call void @vizc_fn_release(ptr " << fn << ")\n";
+        return;
+    }
     case AM::None: return;
+    }
+}
+
+// The runtime's sort calls thunk(&less, &x, &y), which returns 1 if less(x, y): it finds the function value's
+// captures and action, and passes x and y as less takes them (by reference, or loaded as values).
+std::string IrGen::sortThunk(const Type* fnType) {
+    auto it = sortThunkNames_.find(fnType);
+    if (it != sortThunkNames_.end()) return it->second;
+    std::string name = "@vizc.less." + std::to_string(sortThunkNames_.size());
+    sortThunkNames_[fnType] = name;
+    sortThunks_.push_back({fnType, name});
+    return name;
+}
+
+void IrGen::emitSortThunks() {
+    for (auto& [ft, name] : sortThunks_) {
+        const FuncDecl& sig = ft->funcDecl->sig;
+        std::ostringstream b;
+        b << "define internal i32 " << name << "(ptr %f, ptr %a, ptr %b) {\nentry:\n";
+        b << "  %marker.p = getelementptr inbounds i8, ptr %f, i64 15\n"
+             "  %marker = load i8, ptr %marker.p, align 1\n"
+             "  %inline = icmp eq i8 %marker, -1\n"
+             "  %heap = load ptr, ptr %f, align 8\n"
+             "  %env = select i1 %inline, ptr %f, ptr %heap\n"
+             "  %action.p = getelementptr inbounds i8, ptr %f, i64 24\n"
+             "  %action = load ptr, ptr %action.p, align 8\n";
+        std::string ops = "ptr noundef %env";
+        const char* src[2] = {"%a", "%b"};
+        for (size_t i = 0; i < 2; ++i) {
+            const TypeRef& p = sig.params[i].type;
+            const Type* t = p.type;
+            std::string v = std::string("%v") + char('a' + i);
+            if (p.isRef) {
+                v = src[i];
+            } else if (isStructValue(p) && structRegister(t).empty()) { // passed as a pointer to a copy of plain data
+                b << "  " << v << " = alloca " << t->llvmName << alignSuffix(t) << "\n";
+                b << "  call void @llvm.memcpy.p0.p0.i64(ptr " << v << ", ptr " << src[i] << ", i64 " << typeSize(t)
+                  << ", i1 false)\n";
+            } else {
+                std::string lt = isStructValue(p) ? structRegister(t) : t->llvmName;
+                b << "  " << v << " = load " << lt << ", ptr " << src[i] << alignSuffix(t) << "\n";
+            }
+            ops += ", " + paramIrType(p) + " " + v;
+        }
+        b << "  %r = call " << retIrType(sig.ret) << " %action(" << ops << ")\n"
+          << "  %z = zext i1 %r to i32\n  ret i32 %z\n}\n\n";
+        out_ << b.str();
     }
 }
 

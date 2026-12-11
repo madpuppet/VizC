@@ -653,7 +653,7 @@ i32 useIt()
     buffer. `a.size()` and `a.capacity()` give `i32`s.
   * Containers (arrays, hashtables and strings) have methods, not properties, so sizes always take `()`:
     `a.size()`, never `a.size`. Writing `a.size` is an error that says to add `()`. A static array has
-    `size()` only.
+    `size()` and `sort(less)` only.
     Built-in method names put `_` between words: `set_size`, `set_capacity`, `remove_unordered`, `ends_with`.
   * `a[i]` reads and writes elements, with any integer index. Every index is checked: a constant index into
     a static array at compile time, anything else when it runs, which reports the index and size and exits
@@ -670,9 +670,30 @@ i32 useIt()
     | `a.remove_unordered(i)` | Removes element `i` and moves the last element into its place. Quicker, but the order changes. |
     | `a.clear()` | Sets the size to 0 and keeps the capacity and buffer. |
     | `a.free()` | Sets size and capacity to 0 and frees the buffer. |
+    | `a.sort(less)` | Sorts the elements so that `less(x, y)` is `false` for every later `x` and earlier `y`. Equal elements keep their order. Works on static arrays and strings too. |
 
     `a.append(a[0])` is safe: the value is read before the buffer can move. An `insert` index outside 0 to
     `a.size()`, a `remove` or `remove_unordered` index outside 0 to `a.size() - 1`, or a negative `set_size`/`set_capacity`, reports it and exits with code 3.
+  * `a.sort(less)` takes a lambda or a function value that compares two elements and returns `bool`: `true`
+    when its first argument belongs before its second. It takes them as `(T &a, T &b)` or `(T a, T b)`, where
+    `T` is the element type; elements that own memory (strings, dynamic arrays, structs holding them) must
+    be taken by reference. A lambda passed straight in needs no function type of its own:
+    ```
+    array<i32> v = { 5, 3, 9, 1 };
+    v.sort([] (i32 a, i32 b) { return a < b; });             // 1 3 5 9
+    v.sort([] (i32 a, i32 b) { return a > b; });             // 9 5 3 1
+
+    function bool PersonLess(Person &a, Person &b);
+    PersonLess byAge = [] (Person &a, Person &b) { return a.age < b.age; };
+    people.sort(byAge);                                         // a function value in a variable or field
+
+    string s = "sorting";
+    s.sort([] (u8 a, u8 b) { return a < b; });               // "ginorst": a string sorts its bytes
+    ```
+    The sort is a stable merge sort (`n log n` comparisons; runs of 16 are insertion sorted first). It moves
+    elements as bytes without copying them, and uses a scratch buffer of `a.size()` elements that it frees
+    before returning. `less` should be a strict ordering (`a < b`, never `a <= b`) for equal elements to keep
+    their order; any other answer still leaves every element in the array, just in an unspecified order.
   * `iterate` loops over every element of a static or dynamic array, in order:
     ```
     iterate<index, item> myArray  { print("{}:{}\n", index, item); };
@@ -881,7 +902,8 @@ i32 useIt()
     block ends or its function returns. Temporaries, like the middle of `"a" + s + "b"` or a string built for a
     `string&` argument, are freed straight away.
   * Strings have every dynamic array method, with bytes (`u8`) as the elements: `s.capacity()`,
-    `s.append(b)`, `s.insert(i, b)`, `s.set_size(n)`, `s.set_capacity(n)`, `s.clear()` and `s.free()`. These
+    `s.append(b)`, `s.insert(i, b)`, `s.set_size(n)`, `s.set_capacity(n)`, `s.clear()`, `s.free()` and
+    `s.sort(less)`. These
     work on string variables, fields, elements and references, as they do for arrays.
   * `string` and `array<u8>` are still different types, but a `string&` can refer to an `array<u8>` and an
     `array<u8>&` to a string, since they're laid out the same: `string &text := bytes;`, or pass a string to

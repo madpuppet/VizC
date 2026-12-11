@@ -56,6 +56,11 @@ private:
     void emitLambdaInto(const LambdaExpr& l, const std::string& dst);
     std::string emitFnCall(const MethodCallExpr& c, const std::string* dst = nullptr);
     void emitArrayMethod(const MethodCallExpr& c);
+    std::string sortThunk(const Type* fnType); // @vizc.less.N for a.sort(less), made once per function type
+    void emitSortThunks();
+    struct SortThunk { const Type* fnType; std::string name; };
+    std::vector<SortThunk> sortThunks_;
+    std::unordered_map<const Type*, std::string> sortThunkNames_;
     std::string emitHashMethod(const MethodCallExpr& c);
     void htLayout(const Type* t, unsigned& slotSize, unsigned& itemOffset) const;
     std::string emitStringMethod(const MethodCallExpr& c);

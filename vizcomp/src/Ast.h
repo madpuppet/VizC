@@ -235,7 +235,7 @@ struct MethodCallExpr : Expr {
     std::vector<ExprPtr> args;
     FuncDecl* fn = nullptr;
     // A dynamic array's built-in method: set_size, set_capacity, insert, append, clear, free.
-    enum class ArrayMethod { None, SetSize, SetCapacity, Insert, Append, Remove, RemoveUnordered, Clear, Free } arrayMethod = ArrayMethod::None;
+    enum class ArrayMethod { None, SetSize, SetCapacity, Insert, Append, Remove, RemoveUnordered, Clear, Free, Sort } arrayMethod = ArrayMethod::None;
     // A hashtable's built-in method. find(hash) is a reference to the item, empty if the hash isn't there.
     enum class HashMethod { None, Insert, Find, Contains, Remove, Clear, Free } hashMethod = HashMethod::None;
     // A string's built-in method: size() (bytes, i32), hash() (64-bit FNV-1a, i64), lower() (a new string,
@@ -521,6 +521,8 @@ struct Module {
     std::vector<Import> imports;
     std::vector<std::unique_ptr<StructDecl>> structs;
     std::vector<std::unique_ptr<FuncTypeDecl>> funcTypes;
+    // Function types the compiler makes for a lambda passed straight to a.sort(); not reflected.
+    std::vector<std::unique_ptr<FuncTypeDecl>> hiddenFuncTypes;
     std::vector<std::unique_ptr<EnumDecl>> enums;
     std::vector<std::unique_ptr<TypedefDecl>> typedefs;
     // Reflection: the built-in ReflectionType enum and reflect_type / reflect_member structs, made by Sema.

@@ -1,0 +1,2 @@
+// expect: sort's lambda must take string by reference (string &a, string &b): string isn't copied for each comparison
+i32 f() { array<string> a = { "b", "a" }; a.sort([] (string x, string y) { return x.size() < y.size(); }); return 0; };
