@@ -303,6 +303,23 @@ powershell -ExecutionPolicy Bypass -File examples\inspector\build.ps1 -Run      
 
 Keys: Left/Right or A/D move, Down or S drops faster, Up, X or W turns clockwise, Z turns back, Space drops at once.
 
+### Emberdeep (a roguelike)
+
+`examples\emberdeep\emberdeep.vc` is a turn-based dungeon crawl in VIZC + SDL3. Go down ten levels of generated
+labyrinth (rooms joined by a winding maze, the same each time you pass through), take the Dawnblade from the Cinder
+Wyrm on level 10, then climb back to the surface with it; the levels on the way back are busier. Monsters get tougher
+with depth; weapons and armour are worn at once when better, healing potions are kept (H), and elixirs of might and
+vigour work when picked up. Killing earns experience and levels. The map is lit by the hero's torch and remembered as
+it's explored; clicking a place walks there. The whole game state is one `Game` struct passed to `inspect(game)`.
+
+```
+powershell -ExecutionPolicy Bypass -File examples\emberdeep\build.ps1 -Inspect -Run
+powershell -ExecutionPolicy Bypass -File examples\emberdeep\build.ps1 -Run --selftest   # 3000 levels, then a bot plays it through
+```
+
+Keys: arrows, WASD or the numpad move and attack, Q/E/Z/C move diagonally, Space waits, Enter takes the stairs,
+H drinks a potion, R starts again after the game ends, Escape quits.
+
 ### Runtime functions
 
 These are available in every VIZC program without an `extern` declaration. All output goes through

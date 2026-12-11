@@ -47,6 +47,16 @@ enum SDL_WindowFlags : u64
     high_pixel_density = 0x2000,
 };
 
+// How drawing mixes with what's there: blend uses the colour's alpha.
+enum SDL_BlendMode : u32
+{
+    none = 0,
+    blend = 0x1,
+    add = 0x2,
+    mod = 0x4,
+    mul = 0x8,
+};
+
 // ------------------------------------------------------------------ events
 
 // SDL_EventType values. An event's type is read as a u32 (SDL_Event.type), since user events go beyond the list.
@@ -70,11 +80,16 @@ enum SDL_Keycode : u32
     return_key = 0x0d,
     escape = 0x1b,
     space = 0x20,
+    comma = 0x2c,
+    period = 0x2e,
     a = 0x61,
     c = 0x63,
     d = 0x64,
+    e = 0x65,
+    h = 0x68,
     n = 0x6e,
     p = 0x70,
+    q = 0x71,
     r = 0x72,
     s = 0x73,
     w = 0x77,
@@ -84,6 +99,16 @@ enum SDL_Keycode : u32
     left = 0x40000050,
     down = 0x40000051,
     up = 0x40000052,
+    kp_enter = 0x40000058,
+    kp_1 = 0x40000059,
+    kp_2 = 0x4000005a,
+    kp_3 = 0x4000005b,
+    kp_4 = 0x4000005c,
+    kp_5 = 0x4000005d,
+    kp_6 = 0x4000005e,
+    kp_7 = 0x4000005f,
+    kp_8 = 0x40000060,
+    kp_9 = 0x40000061,
 };
 
 struct SDL_CommonEvent
@@ -198,6 +223,7 @@ extern SDL_WindowID SDL_GetWindowID(SDL_Window window);
 extern SDL_Renderer SDL_CreateRenderer(SDL_Window window, rawptr name);    // name nullptr for the default
 extern void SDL_DestroyRenderer(SDL_Renderer renderer);
 extern bool SDL_SetRenderDrawColor(SDL_Renderer renderer, u8 r, u8 g, u8 b, u8 a);
+extern bool SDL_SetRenderDrawBlendMode(SDL_Renderer renderer, SDL_BlendMode mode);
 extern bool SDL_RenderClear(SDL_Renderer renderer);
 extern bool SDL_RenderFillRect(SDL_Renderer renderer, SDL_FRect &rect);
 extern bool SDL_RenderRect(SDL_Renderer renderer, SDL_FRect &rect);           // an outline

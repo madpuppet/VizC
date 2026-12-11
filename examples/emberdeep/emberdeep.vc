@@ -1,0 +1,1895 @@
+// Emberdeep: a turn-based dungeon crawl in VIZC, drawn with SDL3 and SDL3_ttf.
+//
+// Far below the village of Hollowmere lies the Dawnblade, a sword forged from the first light of morning. Go down ten
+// levels of winding labyrinth, take the blade from the Cinder Wyrm that sleeps beside it, and carry it back up to the
+// surface. Every level is a maze of rooms and twisting passages, made fresh for each game (and the same again when you
+// climb back through it). Monsters get tougher the deeper you go, and once the Dawnblade is taken the deep wakes up:
+// the levels on the way back are busier and nastier. Weapons and armour you find are worn at once if they're better
+// than yours, healing potions are kept for later, and elixirs of might and vigour work as soon as you drink them.
+//
+//   Arrows / WASD / numpad    move, or attack by moving into a monster      Q E Z C   move diagonally
+//   Space / . / numpad 5      wait a turn                                   Enter     take the stairs you stand on
+//   H                         drink a healing potion                        Click     walk to a place (or attack)
+//   R                         a new game, once this one is over             Escape    quit
+//
+// Build and run with build.ps1 here (it compiles with --heatmap and --profile; -Inspect adds --inspect so the live
+// inspector in examples\inspector can watch the game, which it registers with inspect(game) below).
+// `emberdeep.exe --selftest` checks 300 dungeons for reachable stairs, then lets a bot that can't die play a whole game
+// from the surface to the Dawnblade and back, and prints how it went (no window).
+import "../sdl3/sdl3.vc";
+import "../sdl3/sdl3_ttf.vc";
+
+// ------------------------------------------------------------------ sizes and rules
+
+i32 kMapW = 49;                          // the map, in tiles (odd, so the maze has walls all round)
+i32 kMapH = 31;
+i32 kMapCells = 1519;
+i32 kDeepest = 10;                       // the Dawnblade's level
+i32 kMaxRooms = 14;
+i32 kMaxMonsters = 48;
+i32 kMaxItems = 48;
+i32 kLogLines = 6;
+i32 kSight = 8;                          // how far the torch reaches
+i32 kBladeSight = 11;                    // ... and the Dawnblade's glow
+i32 kWyrm = 10;                          // the guardian's kind
+
+// The eight neighbours, and the four straight ones.
+array<i32, 8> kDirX = { -1, 0, 1, -1, 1, -1, 0, 1 };
+array<i32, 8> kDirY = { -1, -1, -1, 0, 0, 1, 1, 1 };
+array<i32, 4> kStepX = { 0, 1, 0, -1 };
+array<i32, 4> kStepY = { -1, 0, 1, 0 };
+
+i32 iabs(i32 v) { if (v < 0) { return -v; }; return v; };
+i32 imin(i32 a, i32 b) { if (a < b) { return a; }; return b; };
+i32 imax(i32 a, i32 b) { if (a > b) { return a; }; return b; };
+i32 clampi(i32 v, i32 lo, i32 hi) { return imax(lo, imin(hi, v)); };
+
+// xorshift64.
+struct Rng
+{
+    u64 state = 0x9E3779B97F4A7C15;
+
+    void seed(u64 s) { state = s ^ 0x9E3779B97F4A7C15; if (state == 0) { state = 1; }; next(); next(); };
+    u64 next()
+    {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        return state;
+    };
+    i32 below(i32 n) { return cast<i32>((next() >> 33) % cast<u64>(n)); };
+    i32 range(i32 lo, i32 hi) { return lo + below(hi - lo + 1); };
+    bool chance(i32 percent) { return below(100) < percent; };
+};
+
+// ------------------------------------------------------------------ what's in the dungeon
+
+enum Tile { wall, floor, stairsDown, stairsUp };
+
+enum ItemKind { none, gold, weapon, armour, healing, might, vigour, dawnblade };
+
+enum Phase { title, playing, dead, won };
+
+struct Room
+{
+    i32 x;
+    i32 y;
+    i32 w;
+    i32 h;
+};
+
+// One kind of monster.
+struct MonsterInfo
+{
+    string name;
+    string glyph;
+    SDL_Color colour;
+    i32 hp;
+    i32 hit;                             // better aim
+    i32 def;                             // harder to hit
+    i32 dmgMin;
+    i32 dmgMax;
+    i32 xp;
+    i32 minDepth;                        // the levels it lives on
+    i32 maxDepth;
+    bool fast;                           // moves twice a turn
+    bool regen;                          // heals a point a turn
+};
+
+struct Monster
+{
+    i32 kind = -1;                       // -1: an empty slot
+    i32 x;
+    i32 y;
+    i32 hp;
+    bool awake;
+    i32 lostTurns;                       // turns since it last saw the hero
+    u64 hitAt;                           // when it was last hit, for the flash
+    bool boss;
+};
+
+struct Item
+{
+    ItemKind kind = ItemKind.none;
+    i32 tier;                            // a weapon's or armour's quality, or how much gold
+    i32 x;
+    i32 y;
+};
+
+// A number or word that rises from a tile and fades.
+struct Floater
+{
+    string text;
+    i32 x;
+    i32 y;
+    SDL_Color colour;
+    u64 start;
+    bool live;
+};
+
+struct Hero
+{
+    i32 x;
+    i32 y;
+    i32 hp = 24;
+    i32 maxHp = 24;
+    i32 level = 1;
+    i32 xp;
+    i32 might;                           // from elixirs: hits harder and more often
+    i32 weapon;                          // tier 0..7
+    i32 armour;                          // tier 0..7
+    i32 potions = 1;
+    i32 gold;
+    bool hasBlade;
+};
+
+SDL_Color kWhite = { 240, 236, 228, 255 };
+SDL_Color kGrey = { 150, 144, 140, 255 };
+SDL_Color kRed = { 255, 96, 80, 255 };
+SDL_Color kGold = { 255, 206, 96, 255 };
+SDL_Color kGreen = { 130, 230, 130, 255 };
+SDL_Color kBlue = { 140, 180, 255, 255 };
+SDL_Color kEmber = { 255, 150, 70, 255 };
+SDL_Color kDawn = { 255, 244, 190, 255 };
+
+void weaponName(i32 tier, string &out)
+{
+    switch (tier)
+    {
+        case 0: out = "Rusty Knife";
+        case 1: out = "Flint Dagger";
+        case 2: out = "Short Sword";
+        case 3: out = "Spiked Mace";
+        case 4: out = "Bearded Axe";
+        case 5: out = "Longsword";
+        case 6: out = "War Maul";
+        default: out = "Runed Glaive";
+    };
+};
+
+void armourName(i32 tier, string &out)
+{
+    switch (tier)
+    {
+        case 0: out = "Torn Tunic";
+        case 1: out = "Padded Jerkin";
+        case 2: out = "Leather Coat";
+        case 3: out = "Studded Leather";
+        case 4: out = "Ring Mail";
+        case 5: out = "Chain Hauberk";
+        case 6: out = "Scale Mail";
+        default: out = "Emberforged Plate";
+    };
+};
+
+i32 weaponMin(i32 tier) { return 1 + tier; };
+i32 weaponMax(i32 tier) { return 3 + tier * 2; };
+
+// ------------------------------------------------------------------ the game, with no drawing
+
+struct Game
+{
+    Phase phase = Phase.title;
+    u64 seed;
+    Rng rng;
+    i32 depth = 1;
+    i32 deepest = 1;
+    Hero hero;
+    i32 turns;
+    i32 kills;
+    bool wyrmSlain;
+    string killer;
+    array<MonsterInfo, 11> kinds;
+
+    array<Tile, 1519> tiles;             // the current level, row by row
+    array<bool, 1519> visible;           // what the hero sees now
+    array<bool, 15190> seen;             // what the hero has seen, on every level (depth 1 first)
+    array<i32, 1519> dist;               // steps to the hero: monsters chase down it
+    array<i32, 1519> route;              // steps to where a click asked to go
+    array<Room, 14> rooms;
+    i32 roomCount;
+    i32 upX;
+    i32 upY;
+    i32 downX;
+    i32 downY;
+    i32 vault = -1;                      // the room holding the Dawnblade, on the deepest level
+    array<bool, 11> visited;             // levels whose loot has been laid out
+    array<Monster, 48> monsters;
+    array<Item, 48> items;
+
+    array<string, 6> messages;           // oldest first
+    array<SDL_Color, 6> messageColours;
+    array<Floater, 24> floaters;
+    u64 clock;                           // ms, set each frame
+    u64 hurtAt;
+    bool travelling;                     // walking to a clicked place
+    i32 travelX;
+    i32 travelY;
+    u64 lastTravel;
+    i32 hoverX = -1;                     // the tile under the mouse
+    i32 hoverY = -1;
+    bool god;                            // the self test's bot can't die
+
+    // ---------------------------------------------------------- setup
+
+    void setupKinds()
+    {
+        kinds[0] = { "Cave Rat", "r", { 186, 160, 136, 255 }, 5, 0, 0, 1, 3, 2, 1, 3, false, false };
+        kinds[1] = { "Glow Beetle", "b", { 120, 230, 150, 255 }, 7, 0, 1, 1, 4, 3, 1, 4, false, false };
+        kinds[2] = { "Kobold Skulker", "k", { 214, 132, 96, 255 }, 9, 1, 1, 2, 4, 5, 2, 5, false, false };
+        kinds[3] = { "Bog Goblin", "g", { 160, 200, 80, 255 }, 13, 2, 1, 2, 6, 8, 3, 6, false, false };
+        kinds[4] = { "Cinder Bat", "v", { 255, 130, 60, 255 }, 9, 3, 2, 2, 5, 9, 3, 7, true, false };
+        kinds[5] = { "Bone Walker", "z", { 232, 228, 212, 255 }, 18, 3, 3, 3, 7, 14, 4, 8, false, false };
+        kinds[6] = { "Ash Orc", "o", { 210, 100, 80, 255 }, 24, 4, 3, 4, 9, 20, 5, 9, false, false };
+        kinds[7] = { "Cave Troll", "T", { 120, 180, 130, 255 }, 36, 4, 3, 5, 11, 32, 6, 10, false, true };
+        kinds[8] = { "Hollow Wraith", "W", { 176, 164, 255, 255 }, 28, 6, 5, 5, 12, 38, 7, 10, false, false };
+        kinds[9] = { "Magma Ogre", "O", { 255, 104, 48, 255 }, 50, 5, 4, 7, 14, 50, 8, 10, false, false };
+        kinds[10] = { "Cinder Wyrm", "D", { 255, 64, 40, 255 }, 110, 5, 6, 8, 15, 250, 99, 99, false, false };
+    };
+
+    // A new game, with dungeons from `s`.
+    void start(u64 s)
+    {
+        seed = s;
+        rng.seed(s * 31 + 7);
+        setupKinds();
+        Hero fresh;
+        hero = fresh;
+        depth = 1;
+        deepest = 1;
+        turns = 0;
+        kills = 0;
+        wyrmSlain = false;
+        killer = "";
+        countup<i> 0..seen.size() - 1 { seen[i] = false; };
+        countup<i> 0..visited.size() - 1 { visited[i] = false; };
+        countup<i> 0..messages.size() - 1 { messages[i] = ""; };
+        iterate<i, f&> floaters { f.live = false; };
+        travelling = false;
+        phase = Phase.playing;
+        enterLevel(true);
+        say("You climb down out of the daylight into Emberdeep.", kGold);
+        say("Somewhere ten levels below, the Dawnblade waits.", kWhite);
+    };
+
+    // ---------------------------------------------------------- the map
+
+    i32 at(i32 x, i32 y) { return y * kMapW + x; };
+    bool inside(i32 x, i32 y) { return x >= 0 && y >= 0 && x < kMapW && y < kMapH; };
+    bool isOpen(i32 x, i32 y)
+    {
+        if (!inside(x, y)) { return false; };
+        return tiles[y * kMapW + x] != Tile.wall;
+    };
+
+    // A step of one tile: onto open ground, and not squeezing diagonally between two corners.
+    bool canStep(i32 x, i32 y, i32 dx, i32 dy)
+    {
+        if (!isOpen(x + dx, y + dy)) { return false; };
+        if (dx != 0 && dy != 0) { return isOpen(x + dx, y) && isOpen(x, y + dy); };
+        return true;
+    };
+
+    // Steps from (fx, fy) to every tile, walking as monsters and the hero do; -1 where it can't reach.
+    void fillDistances(i32 fx, i32 fy, array<i32, 1519> &out)
+    {
+        countup<i> 0..kMapCells - 1 { out[i] = -1; };
+        array<i32, 1519> queue;
+        i32 head = 0;
+        i32 tail = 0;
+        out[at(fx, fy)] = 0;
+        queue[0] = at(fx, fy);
+        tail = 1;
+        while (head < tail)
+        {
+            i32 c = queue[head];
+            head += 1;
+            i32 cx = c % kMapW;
+            i32 cy = c / kMapW;
+            countup<d> 0..7
+            {
+                if (canStep(cx, cy, kDirX[d], kDirY[d]))
+                {
+                    i32 n = at(cx + kDirX[d], cy + kDirY[d]);
+                    if (out[n] < 0)
+                    {
+                        out[n] = out[c] + 1;
+                        queue[tail] = n;
+                        tail += 1;
+                    };
+                };
+            };
+        };
+    };
+
+    i32 root(array<i32> &parent, i32 v)
+    {
+        i32 r = v;
+        while (parent[r] != r) { r = parent[r]; };
+        return r;
+    };
+
+    // Builds level `level`: rooms, a winding maze through the rest, joined into one, with some dead ends filled in,
+    // then the stairs (or on the deepest level, the vault). The same seed and level always give the same map.
+    void generate(i32 level)
+    {
+        Rng g;
+        g.seed(seed + cast<u64>(level) * 0x9E3779B1);
+        array<i32, 1519> region;
+        countup<i> 0..kMapCells - 1 { tiles[i] = Tile.wall; region[i] = -1; };
+        roomCount = 0;
+        i32 regions = 0;
+
+        // Rooms, on odd tiles with odd sizes, so the maze can run between them.
+        countup<attempt> 1..150
+        {
+            if (roomCount >= kMaxRooms) { break; };
+            i32 w = g.range(1, 4) * 2 + 1;
+            i32 h = g.range(1, 3) * 2 + 1;
+            i32 x = g.range(0, (kMapW - w - 2) / 2) * 2 + 1;
+            i32 y = g.range(0, (kMapH - h - 2) / 2) * 2 + 1;
+            bool clear = true;
+            countup<yy> y - 1..y + h { countup<xx> x - 1..x + w { if (tiles[at(xx, yy)] != Tile.wall) { clear = false; }; }; };
+            if (clear)
+            {
+                rooms[roomCount] = { x, y, w, h };
+                roomCount += 1;
+                countup<yy> y..y + h - 1
+                {
+                    countup<xx> x..x + w - 1 { tiles[at(xx, yy)] = Tile.floor; region[at(xx, yy)] = regions; };
+                };
+                regions += 1;
+            };
+        };
+
+        // A maze (a growing tree that likes to go straight) in every gap between the rooms.
+        array<i32> stack;
+        countup<sy> 1..kMapH - 2 step 2
+        {
+            countup<sx> 1..kMapW - 2 step 2
+            {
+                if (tiles[at(sx, sy)] == Tile.wall)
+                {
+                    tiles[at(sx, sy)] = Tile.floor;
+                    region[at(sx, sy)] = regions;
+                    stack.clear();
+                    stack.append(at(sx, sy));
+                    i32 lastDir = -1;
+                    while (stack.size() > 0)
+                    {
+                        i32 c = stack[stack.size() - 1];
+                        i32 cx = c % kMapW;
+                        i32 cy = c / kMapW;
+                        array<i32, 4> options;
+                        i32 n = 0;
+                        countup<d> 0..3
+                        {
+                            i32 nx = cx + kStepX[d] * 2;
+                            i32 ny = cy + kStepY[d] * 2;
+                            if (nx >= 1 && ny >= 1 && nx <= kMapW - 2 && ny <= kMapH - 2)
+                            {
+                                if (tiles[at(nx, ny)] == Tile.wall) { options[n] = d; n += 1; };
+                            };
+                        };
+                        if (n == 0)
+                        {
+                            stack.remove(stack.size() - 1);
+                            lastDir = -1;
+                            continue;
+                        };
+                        i32 pick = options[g.below(n)];
+                        if (lastDir >= 0 && g.chance(45))
+                        {
+                            countup<j> 0..n - 1 { if (options[j] == lastDir) { pick = lastDir; }; };
+                        };
+                        i32 mid = at(cx + kStepX[pick], cy + kStepY[pick]);
+                        i32 next = at(cx + kStepX[pick] * 2, cy + kStepY[pick] * 2);
+                        tiles[mid] = Tile.floor;
+                        tiles[next] = Tile.floor;
+                        region[mid] = regions;
+                        region[next] = regions;
+                        stack.append(next);
+                        lastDir = pick;
+                    };
+                    regions += 1;
+                };
+            };
+        };
+
+        // Knock through walls between different regions, in a random order, until everything is joined; a few extra
+        // openings make loops, so there's more than one way round.
+        array<i32> parent;
+        countup<i> 0..regions - 1 { parent.append(i); };
+        array<i32> joins;
+        countup<y> 1..kMapH - 2
+        {
+            countup<x> 1..kMapW - 2
+            {
+                i32 i = at(x, y);
+                if (tiles[i] == Tile.wall)
+                {
+                    bool across = region[i - 1] >= 0 && region[i + 1] >= 0 && region[i - 1] != region[i + 1];
+                    bool down = region[i - kMapW] >= 0 && region[i + kMapW] >= 0 && region[i - kMapW] != region[i + kMapW];
+                    if (across || down) { joins.append(i); };
+                };
+            };
+        };
+        countdown<i> joins.size() - 1..1
+        {
+            i32 j = g.below(i + 1);
+            i32 t = joins[i];
+            joins[i] = joins[j];
+            joins[j] = t;
+        };
+        iterate<k, i> joins
+        {
+            i32 a = region[i - kMapW];
+            i32 b = region[i + kMapW];
+            if (region[i - 1] >= 0 && region[i + 1] >= 0 && region[i - 1] != region[i + 1])
+            {
+                a = region[i - 1];
+                b = region[i + 1];
+            };
+            i32 ra = root(parent, a);
+            i32 rb = root(parent, b);
+            if (ra != rb)
+            {
+                tiles[i] = Tile.floor;
+                region[i] = a;
+                parent[ra] = rb;
+            }
+            elif (g.chance(3))
+            {
+                tiles[i] = Tile.floor;
+                region[i] = a;
+            };
+        };
+
+        // Fill in the ends of dead-end passages, a few tiles deep: some stay, to keep it a maze.
+        countup<pass> 1..6
+        {
+            countup<y> 1..kMapH - 2
+            {
+                countup<x> 1..kMapW - 2
+                {
+                    if (tiles[at(x, y)] == Tile.floor)
+                    {
+                        i32 walls = 0;
+                        countup<d> 0..3 { if (tiles[at(x + kStepX[d], y + kStepY[d])] == Tile.wall) { walls += 1; }; };
+                        if (walls >= 3) { tiles[at(x, y)] = Tile.wall; };
+                    };
+                };
+            };
+        };
+
+        // The way up in a random room; the way down (or the vault) in the room farthest from it.
+        Room &first := rooms[g.below(roomCount)];
+        upX = first.x + first.w / 2;
+        upY = first.y + first.h / 2;
+        fillDistances(upX, upY, route);
+        i32 far = -1;
+        i32 farDist = -1;
+        countup<r> 0..roomCount - 1
+        {
+            i32 d = route[at(rooms[r].x + rooms[r].w / 2, rooms[r].y + rooms[r].h / 2)];
+            if (d > farDist) { farDist = d; far = r; };
+        };
+        downX = rooms[far].x + rooms[far].w / 2;
+        downY = rooms[far].y + rooms[far].h / 2;
+        tiles[at(upX, upY)] = Tile.stairsUp;
+        vault = -1;
+        if (level < kDeepest) { tiles[at(downX, downY)] = Tile.stairsDown; } else { vault = far; };
+    };
+
+    // True if the hero could see (x, y) from (x0, y0): no wall on the line between them.
+    bool lineClear(i32 x0, i32 y0, i32 x1, i32 y1)
+    {
+        i32 dx = iabs(x1 - x0);
+        i32 dy = iabs(y1 - y0);
+        i32 sx = 1;
+        if (x1 < x0) { sx = -1; };
+        i32 sy = 1;
+        if (y1 < y0) { sy = -1; };
+        i32 err = dx - dy;
+        i32 x = x0;
+        i32 y = y0;
+        while (x != x1 || y != y1)
+        {
+            if ((x != x0 || y != y0) && tiles[at(x, y)] == Tile.wall) { return false; };
+            i32 e2 = err * 2;
+            if (e2 > -dy) { err -= dy; x += sx; };
+            if (e2 < dx) { err += dx; y += sy; };
+        };
+        return true;
+    };
+
+    i32 sight()
+    {
+        if (hero.hasBlade) { return kBladeSight; };
+        return kSight;
+    };
+
+    // What the torch lights: tiles in range with a clear line, plus walls beside lit ground. All of it is remembered.
+    void updateView()
+    {
+        countup<i> 0..kMapCells - 1 { visible[i] = false; };
+        i32 r = sight();
+        countup<dy> -r..r
+        {
+            countup<dx> -r..r
+            {
+                i32 x = hero.x + dx;
+                i32 y = hero.y + dy;
+                if (inside(x, y) && dx * dx + dy * dy <= r * r + r)
+                {
+                    if (lineClear(hero.x, hero.y, x, y)) { visible[at(x, y)] = true; };
+                };
+            };
+        };
+        countup<y> 1..kMapH - 2
+        {
+            countup<x> 1..kMapW - 2
+            {
+                i32 i = at(x, y);
+                if (visible[i] && tiles[i] != Tile.wall)
+                {
+                    countup<d> 0..7
+                    {
+                        i32 n = at(x + kDirX[d], y + kDirY[d]);
+                        if (tiles[n] == Tile.wall) { visible[n] = true; };
+                    };
+                };
+            };
+        };
+        i32 base = (depth - 1) * kMapCells;
+        countup<i> 0..kMapCells - 1 { if (visible[i]) { seen[base + i] = true; }; };
+    };
+
+    bool remembered(i32 x, i32 y) { return seen[(depth - 1) * kMapCells + at(x, y)]; };
+
+    // ---------------------------------------------------------- who and what is where
+
+    i32 monsterAt(i32 x, i32 y)
+    {
+        countup<i> 0..kMaxMonsters - 1
+        {
+            if (monsters[i].kind >= 0 && monsters[i].x == x && monsters[i].y == y) { return i; };
+        };
+        return -1;
+    };
+
+    i32 itemAt(i32 x, i32 y)
+    {
+        countup<i> 0..kMaxItems - 1
+        {
+            if (items[i].kind != ItemKind.none && items[i].x == x && items[i].y == y) { return i; };
+        };
+        return -1;
+    };
+
+    // A free floor tile more than `away` steps (in any direction) from the hero; false if none turned up.
+    bool freeSpot(i32 &outX, i32 &outY, i32 away)
+    {
+        countup<attempt> 1..1000
+        {
+            i32 x = rng.range(1, kMapW - 2);
+            i32 y = rng.range(1, kMapH - 2);
+            i32 far = imax(iabs(x - hero.x), iabs(y - hero.y));
+            if (tiles[at(x, y)] == Tile.floor && far > away && monsterAt(x, y) < 0 && itemAt(x, y) < 0)
+            {
+                outX = x;
+                outY = y;
+                return true;
+            };
+        };
+        return false;
+    };
+
+    void spawnMonster(i32 kind, i32 x, i32 y, bool boss)
+    {
+        countup<i> 0..kMaxMonsters - 1
+        {
+            if (monsters[i].kind < 0)
+            {
+                monsters[i] = { kind, x, y, kinds[kind].hp, false, 0, 0, boss };
+                return;
+            };
+        };
+    };
+
+    void placeItem(ItemKind kind, i32 tier, i32 x, i32 y)
+    {
+        countup<i> 0..kMaxItems - 1
+        {
+            if (items[i].kind == ItemKind.none)
+            {
+                items[i] = { kind, tier, x, y };
+                return;
+            };
+        };
+    };
+
+    void scatter(ItemKind kind, i32 tier)
+    {
+        i32 x = 0;
+        i32 y = 0;
+        if (freeSpot(x, y, 0)) { placeItem(kind, tier, x, y); };
+    };
+
+    // A weapon or armour quality that suits this depth.
+    i32 gearTier()
+    {
+        i32 t = (depth + 1) / 2 + rng.range(-1, 1);
+        if (rng.chance(12)) { t += 1; };
+        return clampi(t, 1, 7);
+    };
+
+    // Monsters for the level: more of them deeper down, and more and worse once the Dawnblade is taken.
+    void spawnMonsters()
+    {
+        i32 level = depth;
+        i32 want = 4 + depth * 2;
+        if (hero.hasBlade)
+        {
+            level = imin(kDeepest, depth + 2);
+            want += 4;
+        };
+        want = imin(want, kMaxMonsters - 2);
+        array<i32, 11> pool;
+        i32 n = 0;
+        countup<k> 0..kWyrm - 1
+        {
+            if (kinds[k].minDepth <= level && level <= kinds[k].maxDepth) { pool[n] = k; n += 1; };
+        };
+        if (vault >= 0 && !wyrmSlain)
+        {
+            Room &v := rooms[vault];
+            spawnMonster(kWyrm, v.x + v.w / 2 - 1, v.y + v.h / 2, true);
+        };
+        countup<i> 1..want
+        {
+            i32 x = 0;
+            i32 y = 0;
+            if (freeSpot(x, y, 6)) { spawnMonster(pool[rng.below(n)], x, y, false); };
+        };
+    };
+
+    // Loot, laid out the first time a level is entered.
+    void spawnItems()
+    {
+        countup<i> 1..2 + depth / 2 { scatter(ItemKind.gold, rng.range(2 + depth * 2, 6 + depth * 5)); };
+        countup<i> 1..rng.range(1, 2) { scatter(ItemKind.healing, 0); };
+        if (rng.chance(70)) { scatter(ItemKind.weapon, gearTier()); };
+        if (rng.chance(70)) { scatter(ItemKind.armour, gearTier()); };
+        if (rng.chance(30)) { scatter(ItemKind.might, 0); };
+        if (rng.chance(30)) { scatter(ItemKind.vigour, 0); };
+    };
+
+    // Builds the level at `depth` and puts the hero on the stairs they came by.
+    void enterLevel(bool down)
+    {
+        generate(depth);
+        iterate<i, m&> monsters { m.kind = -1; };
+        iterate<i, it&> items { it.kind = ItemKind.none; };
+        iterate<i, f&> floaters { f.live = false; };
+        if (down) { hero.x = upX; hero.y = upY; } else { hero.x = downX; hero.y = downY; };
+        travelling = false;
+        if (!visited[depth]) { spawnItems(); };
+        visited[depth] = true;
+        if (vault >= 0 && !hero.hasBlade)
+        {
+            Room &v := rooms[vault];
+            placeItem(ItemKind.dawnblade, 10, v.x + v.w / 2, v.y + v.h / 2);
+        };
+        spawnMonsters();
+        if (depth > deepest) { deepest = depth; };
+        updateView();
+        fillDistances(hero.x, hero.y, dist);
+    };
+
+    // ---------------------------------------------------------- messages
+
+    void say(string &text, SDL_Color c)
+    {
+        countup<i> 0..kLogLines - 2
+        {
+            messages[i] = messages[i + 1];
+            messageColours[i] = messageColours[i + 1];
+        };
+        messages[kLogLines - 1] = text;
+        messageColours[kLogLines - 1] = c;
+    };
+
+    void floatText(i32 x, i32 y, string &text, SDL_Color c)
+    {
+        i32 slot = 0;
+        u64 oldest = clock;
+        countup<i> 0..floaters.size() - 1
+        {
+            if (!floaters[i].live) { slot = i; break; };
+            if (floaters[i].start < oldest) { oldest = floaters[i].start; slot = i; };
+        };
+        floaters[slot] = { text, x, y, c, clock, true };
+    };
+
+    // ---------------------------------------------------------- the hero
+
+    i32 xpNeeded() { return 10 * hero.level * (hero.level + 1) / 2; };
+    i32 damageMin()
+    {
+        if (hero.hasBlade) { return 12 + hero.might; };
+        return weaponMin(hero.weapon) + hero.might;
+    };
+    i32 damageMax()
+    {
+        if (hero.hasBlade) { return 22 + hero.might; };
+        return weaponMax(hero.weapon) + hero.might;
+    };
+    i32 hitChance(i32 def) { return clampi(75 + 3 * (hero.level - 1) + 2 * hero.might - 6 * def, 25, 95); };
+
+    void gainXp(i32 xp)
+    {
+        hero.xp += xp;
+        while (hero.xp >= xpNeeded())
+        {
+            hero.level += 1;
+            hero.maxHp += 6;
+            hero.hp = imin(hero.maxHp, hero.hp + 10);
+            say(string.format("You feel tougher: you are now level {}.", hero.level), kGold);
+            floatText(hero.x, hero.y, "LEVEL UP", kGold);
+        };
+    };
+
+    void heroAttacks(i32 index)
+    {
+        Monster &m := monsters[index];
+        MonsterInfo &k := kinds[m.kind];
+        m.awake = true;
+        if (rng.below(100) >= hitChance(k.def))
+        {
+            say(string.format("You miss the {}.", k.name), kGrey);
+            floatText(m.x, m.y, "miss", kGrey);
+            return;
+        };
+        i32 dmg = rng.range(damageMin(), damageMax());
+        m.hp -= dmg;
+        m.hitAt = clock;
+        floatText(m.x, m.y, string.format("{}", dmg), kWhite);
+        if (m.hp > 0)
+        {
+            say(string.format("You hit the {} for {}.", k.name, dmg), kWhite);
+            return;
+        };
+        kills += 1;
+        say(string.format("You slay the {}!", k.name), kGreen);
+        if (m.boss)
+        {
+            wyrmSlain = true;
+            say("The Cinder Wyrm crashes down, and its fire goes out.", kGold);
+        };
+        if (rng.chance(30) || m.boss) { placeItem(ItemKind.gold, rng.range(depth * 3, depth * 8) * (1 + cast<i32>(m.boss) * 10), m.x, m.y); };
+        m.kind = -1;
+        gainXp(k.xp);
+    };
+
+    void heroDies(string &by)
+    {
+        killer = by;
+        phase = Phase.dead;
+        travelling = false;
+        say(string.format("You are slain by the {} on depth {}.", by, depth), kRed);
+    };
+
+    void monsterAttacks(Monster &m)
+    {
+        MonsterInfo &k := kinds[m.kind];
+        if (rng.below(100) >= clampi(62 + 4 * k.hit - 3 * hero.armour, 15, 92))
+        {
+            say(string.format("The {} misses you.", k.name), kGrey);
+            return;
+        };
+        i32 dmg = rng.range(k.dmgMin, k.dmgMax) - (rng.below(hero.armour + 1) + hero.armour / 2);
+        if (dmg <= 0)
+        {
+            say(string.format("The {}'s blow glances off your armour.", k.name), kBlue);
+            floatText(hero.x, hero.y, "0", kBlue);
+            return;
+        };
+        hero.hp -= dmg;
+        hurtAt = clock;
+        travelling = false;
+        floatText(hero.x, hero.y, string.format("-{}", dmg), kRed);
+        say(string.format("The {} hits you for {}.", k.name, dmg), kRed);
+        if (hero.hp <= 0)
+        {
+            if (god) { hero.hp = hero.maxHp; } else { hero.hp = 0; heroDies(k.name); };
+        };
+    };
+
+    void take(Item &it)
+    {
+        string name;
+        switch (it.kind)
+        {
+            case ItemKind.gold:
+                hero.gold += it.tier;
+                say(string.format("You pick up {} gold.", it.tier), kGold);
+            case ItemKind.weapon:
+                weaponName(it.tier, name);
+                if (it.tier <= hero.weapon || hero.hasBlade)
+                {
+                    say(string.format("A {} lies here; what you carry is better.", name), kGrey);
+                    return;
+                };
+                hero.weapon = it.tier;
+                say(string.format("You take up the {} ({}-{} damage).", name, weaponMin(it.tier), weaponMax(it.tier)), kGreen);
+            case ItemKind.armour:
+                armourName(it.tier, name);
+                if (it.tier <= hero.armour)
+                {
+                    say(string.format("A {} lies here; what you wear is better.", name), kGrey);
+                    return;
+                };
+                hero.armour = it.tier;
+                say(string.format("You put on the {}.", name), kGreen);
+            case ItemKind.healing:
+                hero.potions += 1;
+                say("You pick up a healing potion. (H to drink)", kRed);
+            case ItemKind.might:
+                hero.might += 1;
+                say("You drink an elixir of might. Your arm feels stronger.", kEmber);
+                floatText(hero.x, hero.y, "+MIGHT", kEmber);
+            case ItemKind.vigour:
+                hero.maxHp += 6;
+                hero.hp += 6;
+                say("You drink an elixir of vigour. You feel hardier.", kGreen);
+                floatText(hero.x, hero.y, "+VIGOUR", kGreen);
+            case ItemKind.dawnblade:
+                hero.hasBlade = true;
+                say("You lift the Dawnblade. Morning light pours from it!", kDawn);
+                say("The deep stirs in anger. Now climb back to the surface.", kEmber);
+                floatText(hero.x, hero.y, "THE DAWNBLADE", kDawn);
+            default:
+        };
+        it.kind = ItemKind.none;
+    };
+
+    void pickUp()
+    {
+        i32 i = itemAt(hero.x, hero.y);
+        if (i >= 0) { take(items[i]); };
+    };
+
+    void drink()
+    {
+        if (phase != Phase.playing) { return; };
+        if (hero.potions <= 0) { say("You have no healing potions.", kGrey); return; };
+        if (hero.hp >= hero.maxHp) { say("You're already at full health.", kGrey); return; };
+        i32 heal = imin(hero.maxHp - hero.hp, 12 + hero.maxHp / 3);
+        hero.potions -= 1;
+        hero.hp += heal;
+        say(string.format("You drink a healing potion and recover {} health.", heal), kGreen);
+        floatText(hero.x, hero.y, string.format("+{}", heal), kGreen);
+        endTurn();
+    };
+
+    void win()
+    {
+        phase = Phase.won;
+        travelling = false;
+        say("You step out into the dawn with the Dawnblade in your hand!", kDawn);
+    };
+
+    // Moves the hero a tile, or attacks what's there; walking into a wall costs nothing.
+    void moveHero(i32 dx, i32 dy)
+    {
+        if (phase != Phase.playing) { return; };
+        i32 nx = hero.x + dx;
+        i32 ny = hero.y + dy;
+        if (!canStep(hero.x, hero.y, dx, dy)) { travelling = false; return; };
+        i32 mi = monsterAt(nx, ny);
+        if (mi >= 0)
+        {
+            travelling = false;
+            heroAttacks(mi);
+            endTurn();
+            return;
+        };
+        hero.x = nx;
+        hero.y = ny;
+        pickUp();
+        Tile t = tiles[at(nx, ny)];
+        if (t == Tile.stairsDown) { say("Stairs lead down into the dark. Press Enter to descend.", kBlue); };
+        if (t == Tile.stairsUp)
+        {
+            if (depth == 1) { say("Daylight spills down the stairs. Press Enter to climb out.", kDawn); }
+            else { say("Stairs lead up. Press Enter to climb.", kBlue); };
+        };
+        endTurn();
+    };
+
+    void wait()
+    {
+        if (phase != Phase.playing) { return; };
+        endTurn();
+    };
+
+    void useStairs()
+    {
+        if (phase != Phase.playing) { return; };
+        travelling = false;
+        Tile t = tiles[at(hero.x, hero.y)];
+        if (t == Tile.stairsDown)
+        {
+            depth += 1;
+            enterLevel(true);
+            say(string.format("You descend to depth {}.", depth), kBlue);
+            if (depth == kDeepest && !hero.hasBlade) { say("Heat rolls through the tunnels. The Dawnblade is here, somewhere.", kEmber); };
+            return;
+        };
+        if (t == Tile.stairsUp)
+        {
+            if (depth == 1)
+            {
+                if (hero.hasBlade) { win(); } else { say("You won't go home without the Dawnblade.", kGrey); };
+                return;
+            };
+            depth -= 1;
+            enterLevel(false);
+            say(string.format("You climb up to depth {}.", depth), kBlue);
+            return;
+        };
+        say("There are no stairs here.", kGrey);
+    };
+
+    // ---------------------------------------------------------- monsters
+
+    bool nextToHero(i32 x, i32 y)
+    {
+        i32 dx = hero.x - x;
+        i32 dy = hero.y - y;
+        return iabs(dx) <= 1 && iabs(dy) <= 1 && (dx != 0 || dy != 0) && canStep(x, y, dx, dy);
+    };
+
+    bool freeFor(i32 x, i32 y) { return monsterAt(x, y) < 0 && (x != hero.x || y != hero.y); };
+
+    // A step down the distance map towards the hero.
+    void chase(Monster &m)
+    {
+        i32 best = dist[at(m.x, m.y)];
+        i32 bestDir = -1;
+        countup<d> 0..7
+        {
+            if (canStep(m.x, m.y, kDirX[d], kDirY[d]))
+            {
+                i32 nx = m.x + kDirX[d];
+                i32 ny = m.y + kDirY[d];
+                i32 v = dist[at(nx, ny)];
+                if (v >= 0 && v < best && freeFor(nx, ny)) { best = v; bestDir = d; };
+            };
+        };
+        if (bestDir >= 0) { m.x += kDirX[bestDir]; m.y += kDirY[bestDir]; };
+    };
+
+    void wander(Monster &m)
+    {
+        i32 d = rng.below(8);
+        if (canStep(m.x, m.y, kDirX[d], kDirY[d]) && freeFor(m.x + kDirX[d], m.y + kDirY[d]))
+        {
+            m.x += kDirX[d];
+            m.y += kDirY[d];
+        };
+    };
+
+    void monsterTurn(Monster &m)
+    {
+        MonsterInfo &k := kinds[m.kind];
+        i32 i = at(m.x, m.y);
+        bool sees = visible[i];
+        if (sees || (dist[i] >= 0 && dist[i] <= 3))
+        {
+            if (!m.awake && m.boss) { say("The Cinder Wyrm uncoils and fixes you with a burning eye.", kRed); };
+            m.awake = true;
+            m.lostTurns = 0;
+        }
+        elif (m.awake)
+        {
+            m.lostTurns += 1;
+            if (m.lostTurns > 20 && !m.boss) { m.awake = false; };
+        };
+        if (k.regen && m.hp < k.hp) { m.hp += 1; };
+        i32 acts = 1;
+        if (k.fast) { acts = 2; };
+        countup<a> 1..acts
+        {
+            if (phase != Phase.playing) { break; };
+            if (nextToHero(m.x, m.y)) { monsterAttacks(m); }
+            elif (m.awake) { chase(m); }
+            elif (!m.boss && rng.chance(30)) { wander(m); };
+        };
+    };
+
+    // After each thing the hero does: monsters move, the hero heals a little, and the view is redrawn.
+    void endTurn()
+    {
+        turns += 1;
+        if (hero.hp < hero.maxHp && turns % 7 == 0) { hero.hp += 1; };
+        fillDistances(hero.x, hero.y, dist);
+        iterate<i, m&> monsters
+        {
+            if (m.kind >= 0 && phase == Phase.playing) { monsterTurn(m); };
+        };
+        updateView();
+    };
+
+    // ---------------------------------------------------------- walking to a clicked place
+
+    bool threatened()
+    {
+        iterate<i, m&> monsters
+        {
+            if (m.kind >= 0 && m.awake && visible[at(m.x, m.y)]) { return true; };
+        };
+        return false;
+    };
+
+    void click(i32 x, i32 y)
+    {
+        if (phase != Phase.playing || !inside(x, y)) { return; };
+        if (x == hero.x && y == hero.y)
+        {
+            if (tiles[at(x, y)] == Tile.stairsDown || tiles[at(x, y)] == Tile.stairsUp) { useStairs(); } else { wait(); };
+            return;
+        };
+        if (iabs(x - hero.x) <= 1 && iabs(y - hero.y) <= 1) { moveHero(x - hero.x, y - hero.y); return; };
+        if (!remembered(x, y) || tiles[at(x, y)] == Tile.wall) { return; };
+        travelling = true;
+        travelX = x;
+        travelY = y;
+        lastTravel = 0;
+    };
+
+    // One step of a walk; it stops when it arrives, can't go on, or a monster comes after the hero.
+    void travelStep()
+    {
+        if (!travelling || phase != Phase.playing) { travelling = false; return; };
+        if (threatened())
+        {
+            travelling = false;
+            say("You stop: something is coming.", kEmber);
+            return;
+        };
+        fillDistances(travelX, travelY, route);
+        i32 here = route[at(hero.x, hero.y)];
+        if (here <= 0) { travelling = false; return; };
+        countup<d> 0..7
+        {
+            if (canStep(hero.x, hero.y, kDirX[d], kDirY[d]))
+            {
+                i32 nx = hero.x + kDirX[d];
+                i32 ny = hero.y + kDirY[d];
+                if (route[at(nx, ny)] == here - 1 && monsterAt(nx, ny) < 0)
+                {
+                    moveHero(kDirX[d], kDirY[d]);
+                    if (hero.x == travelX && hero.y == travelY) { travelling = false; };
+                    return;
+                };
+            };
+        };
+        travelling = false;
+    };
+
+    // ---------------------------------------------------------- the self test's bot
+
+    // One turn for a bot that heads for the stairs (or the Dawnblade), fighting what gets in the way.
+    bool botTurn()
+    {
+        if (hero.hp < hero.maxHp / 3 && hero.potions > 0) { drink(); return true; };
+        countup<d> 0..7
+        {
+            i32 mi = monsterAt(hero.x + kDirX[d], hero.y + kDirY[d]);
+            if (mi >= 0 && canStep(hero.x, hero.y, kDirX[d], kDirY[d])) { moveHero(kDirX[d], kDirY[d]); return true; };
+        };
+        i32 tx = downX;
+        i32 ty = downY;
+        if (hero.hasBlade) { tx = upX; ty = upY; };
+        if (vault >= 0 && !hero.hasBlade)
+        {
+            Room &v := rooms[vault];
+            tx = v.x + v.w / 2;
+            ty = v.y + v.h / 2;
+        };
+        if (hero.x == tx && hero.y == ty) { useStairs(); return true; };
+        fillDistances(tx, ty, route);
+        i32 here = route[at(hero.x, hero.y)];
+        if (here < 0) { return false; };
+        countup<d> 0..7
+        {
+            if (canStep(hero.x, hero.y, kDirX[d], kDirY[d]) && route[at(hero.x + kDirX[d], hero.y + kDirY[d])] == here - 1)
+            {
+                moveHero(kDirX[d], kDirY[d]);
+                return true;
+            };
+        };
+        wait();
+        return true;
+    };
+};
+
+// ------------------------------------------------------------------ the self test
+
+// Checks that every level of 300 dungeons joins its stairs up to its stairs down (or the vault), then lets a bot
+// that can't die play one whole game. Returns the exit code.
+i32 selfTest()
+{
+    Game game;
+    i32 bad = 0;
+    i32 rooms = 0;
+    countup<s> 1..300
+    {
+        game.seed = cast<u64>(s) * 7777;
+        countup<level> 1..kDeepest
+        {
+            game.generate(level);
+            rooms += game.roomCount;
+            game.fillDistances(game.upX, game.upY, game.route);
+            if (game.roomCount < 2 || game.route[game.at(game.downX, game.downY)] <= 0)
+            {
+                print("dungeon {} level {}: the stairs aren't joined\n", s, level);
+                bad += 1;
+            };
+        };
+    };
+    print("3000 levels made, {} rooms on average, {} broken\n", rooms / 3000, bad);
+
+    game.start(cast<u64>(timer_now()));
+    game.god = true;
+    i32 lastDepth = 0;
+    while (game.phase == Phase.playing && game.turns < 60000)
+    {
+        if (game.depth != lastDepth)
+        {
+            print("turn {:5}: depth {:2}, level {:2}, hp {}/{}, {} {}, {} {}, blade {}\n", game.turns, game.depth,
+                  game.hero.level, game.hero.hp, game.hero.maxHp, game.hero.weapon, game.hero.armour,
+                  game.hero.potions, game.hero.gold, game.hero.hasBlade);
+            lastDepth = game.depth;
+        };
+        if (!game.botTurn()) { print("the bot is stuck on depth {}\n", game.depth); return 1; };
+    };
+    print("{} after {} turns: {} kills, deepest {}, level {}, gold {}\n", game.phase, game.turns, game.kills,
+          game.deepest, game.hero.level, game.hero.gold);
+    if (bad != 0 || game.phase != Phase.won) { return 1; };
+    print("selftest: ok\n");
+    return 0;
+};
+
+// ------------------------------------------------------------------ drawing
+
+f32 kTile = 20.0;                        // pixels per map tile
+f32 kMapX = 12.0;
+f32 kMapY = 12.0;
+f32 kPanelX = 1008.0;
+f32 kPanelW = 280.0;
+i32 kWindowW = 1300;
+i32 kWindowH = 768;
+
+enum Font { title, big, body, small, glyph };
+
+// Everything SDL made, freed in reverse order; anything not made yet is null and skipped.
+struct Screen
+{
+    SDL_Window window;
+    SDL_Renderer renderer;
+    bool ttf;
+    TTF_TextEngine engine;
+    array<TTF_Font, 5> fonts;            // by the Font enum
+    hashtable<TTF_Text> &texts;          // every text drawn, by its hash and font, made once
+
+    void dropTexts()
+    {
+        iterate<i, t&> texts { TTF_DestroyText(t); };
+        texts.clear();
+    };
+
+    void destroy()
+    {
+        dropTexts();
+        iterate<i, f&> fonts { if (f.valid) { TTF_CloseFont(f); }; };
+        if (engine.valid) { TTF_DestroyRendererTextEngine(engine); };
+        if (ttf) { TTF_Quit(); };
+        if (renderer.valid) { SDL_DestroyRenderer(renderer); };
+        if (window.valid) { SDL_DestroyWindow(window); };
+        SDL_Quit();
+    };
+};
+
+f32 whole(f32 v) { return cast<f32>(cast<i32>(v)); };
+
+TTF_Text textFor(Screen &s, Font f, string &text)
+{
+    i64 h = text.hash() ^ (cast<i64>(cast<i32>(f)) * 0x51ED2701);
+    if (!s.texts.contains(h))
+    {
+        TTF_Text made = ttf_create_text(s.engine, s.fonts[cast<i32>(f)], text);
+        if (!made.valid) { return made; };
+        s.texts.insert(h, made);
+    };
+    return s.texts.find(h);
+};
+
+// Draws text with its top left at (x, y) and gives its width.
+f32 drawText(Screen &s, Font f, string &text, f32 x, f32 y, SDL_Color c)
+{
+    if (text.size() == 0) { return 0.0; };
+    TTF_Text t = textFor(s, f, text);
+    if (!t.valid) { return 0.0; };
+    TTF_SetTextColor(t, c.r, c.g, c.b, c.a);
+    TTF_DrawRendererText(t, whole(x), whole(y));
+    i32 w = 0;
+    i32 h = 0;
+    TTF_GetTextSize(t, w, h);
+    return cast<f32>(w);
+};
+
+// Draws text centred on x.
+void drawCentred(Screen &s, Font f, string &text, f32 x, f32 y, SDL_Color c)
+{
+    TTF_Text t = textFor(s, f, text);
+    if (!t.valid) { return; };
+    i32 w = 0;
+    i32 h = 0;
+    TTF_GetTextSize(t, w, h);
+    drawText(s, f, text, x - cast<f32>(w) / 2.0, y, c);
+};
+
+// Draws text centred in a map tile.
+void drawInTile(Screen &s, Font f, string &text, f32 x, f32 y, SDL_Color c)
+{
+    TTF_Text t = textFor(s, f, text);
+    if (!t.valid) { return; };
+    i32 w = 0;
+    i32 h = 0;
+    TTF_GetTextSize(t, w, h);
+    drawText(s, f, text, x + (kTile - cast<f32>(w)) / 2.0, y + (kTile - cast<f32>(h)) / 2.0, c);
+};
+
+// c scaled by pct percent (over 100 lightens towards white).
+SDL_Color shade(SDL_Color c, i32 pct)
+{
+    if (pct <= 100)
+    {
+        return { cast<u8>(cast<i32>(c.r) * pct / 100), cast<u8>(cast<i32>(c.g) * pct / 100),
+                 cast<u8>(cast<i32>(c.b) * pct / 100), c.a };
+    };
+    i32 t = imin(pct - 100, 100);
+    return { cast<u8>(cast<i32>(c.r) + (255 - cast<i32>(c.r)) * t / 100),
+             cast<u8>(cast<i32>(c.g) + (255 - cast<i32>(c.g)) * t / 100),
+             cast<u8>(cast<i32>(c.b) + (255 - cast<i32>(c.b)) * t / 100), c.a };
+};
+
+// a blended towards b by t percent.
+SDL_Color mix(SDL_Color a, SDL_Color b, i32 t)
+{
+    return { cast<u8>(cast<i32>(a.r) + (cast<i32>(b.r) - cast<i32>(a.r)) * t / 100),
+             cast<u8>(cast<i32>(a.g) + (cast<i32>(b.g) - cast<i32>(a.g)) * t / 100),
+             cast<u8>(cast<i32>(a.b) + (cast<i32>(b.b) - cast<i32>(a.b)) * t / 100), 255 };
+};
+
+void fill(SDL_Renderer r, SDL_Color c, f32 x, f32 y, f32 w, f32 h)
+{
+    SDL_FRect rect = { x, y, w, h };
+    SDL_SetRenderDrawColor(r, c.r, c.g, c.b, c.a);
+    SDL_RenderFillRect(r, rect);
+};
+
+void outline(SDL_Renderer r, SDL_Color c, f32 x, f32 y, f32 w, f32 h)
+{
+    SDL_FRect rect = { x, y, w, h };
+    SDL_SetRenderDrawColor(r, c.r, c.g, c.b, c.a);
+    SDL_RenderRect(r, rect);
+};
+
+void line(SDL_Renderer r, SDL_Color c, f32 x1, f32 y1, f32 x2, f32 y2)
+{
+    SDL_SetRenderDrawColor(r, c.r, c.g, c.b, c.a);
+    SDL_RenderLine(r, x1, y1, x2, y2);
+};
+
+// A small number from a tile's position, for speckles that stay put.
+i32 tileNoise(i32 x, i32 y) { return ((x * 73856093) ^ (y * 19349663)) & 0xFFFF; };
+
+// A slow flicker for the torch, 0..5.
+i32 flicker(u64 now) { return cast<i32>((((now / 110) * 2654435761) >> 9) % 6); };
+
+// How lit a tile is, in percent: bright by the hero, fading to the edge of the torch.
+i32 light(Game &g, i32 x, i32 y, u64 now)
+{
+    i32 dx = x - g.hero.x;
+    i32 dy = y - g.hero.y;
+    i32 r = g.sight() + 1;
+    i32 pct = 112 - (dx * dx + dy * dy) * 70 / (r * r) - flicker(now);
+    return clampi(pct, 34, 112);
+};
+
+void drawTile(SDL_Renderer r, Game &g, i32 x, i32 y, u64 now)
+{
+    i32 i = g.at(x, y);
+    f32 px = kMapX + cast<f32>(x) * kTile;
+    f32 py = kMapY + cast<f32>(y) * kTile;
+    bool lit = g.visible[i];
+    i32 pct = 100;
+    if (lit) { pct = light(g, x, y, now); };
+    Tile t = g.tiles[i];
+    i32 noise = tileNoise(x, y);
+    if (t == Tile.wall)
+    {
+        SDL_Color stone = { 104, 82, 70, 255 };
+        if (!lit) { stone = { 44, 46, 62, 255 }; };
+        stone = shade(stone, pct);
+        fill(r, shade(stone, 70), px, py, kTile, kTile);
+        bool face = y + 1 < kMapH && g.tiles[g.at(x, y + 1)] != Tile.wall;
+        if (face)
+        {
+            // The wall's face, seen from above and in front: brick courses.
+            fill(r, stone, px, py + kTile * 0.45, kTile, kTile * 0.55);
+            line(r, shade(stone, 70), px, py + kTile * 0.72, px + kTile - 1.0, py + kTile * 0.72);
+            f32 off = 0.0;
+            if ((x % 2) == 0) { off = kTile * 0.5; };
+            line(r, shade(stone, 70), px + off + 2.0, py + kTile * 0.45, px + off + 2.0, py + kTile * 0.72);
+            line(r, shade(stone, 125), px, py + kTile * 0.45, px + kTile - 1.0, py + kTile * 0.45);
+        }
+        else
+        {
+            fill(r, shade(stone, 85), px + 1.0, py + 1.0, kTile - 2.0, kTile - 2.0);
+            if ((noise & 3) == 0) { fill(r, shade(stone, 110), px + cast<f32>(noise % 12) + 3.0, py + cast<f32>((noise >> 4) % 12) + 3.0, 3.0, 2.0); };
+        };
+        return;
+    };
+
+    SDL_Color ground = { 58, 44, 38, 255 };
+    if (!lit) { ground = { 22, 24, 34, 255 }; };
+    ground = shade(ground, pct);
+    fill(r, ground, px, py, kTile, kTile);
+    if ((noise & 7) == 0) { fill(r, shade(ground, 140), px + cast<f32>(noise % 14) + 3.0, py + cast<f32>((noise >> 5) % 14) + 3.0, 2.0, 2.0); };
+    if ((noise & 15) == 5) { fill(r, shade(ground, 70), px + cast<f32>(noise % 10) + 4.0, py + cast<f32>((noise >> 6) % 10) + 5.0, 5.0, 3.0); };
+
+    if (t == Tile.stairsDown)
+    {
+        // A dark shaft with steps going into it.
+        SDL_Color rim = shade({ 200, 150, 90, 255 }, pct);
+        if (!lit) { rim = { 70, 74, 96, 255 }; };
+        fill(r, shade(rim, 60), px + 2.0, py + 2.0, kTile - 4.0, kTile - 4.0);
+        fill(r, { 8, 6, 8, 255 }, px + 4.0, py + 4.0, kTile - 8.0, kTile - 8.0);
+        countup<k> 0..2
+        {
+            f32 sy = py + 6.0 + cast<f32>(k) * 3.0;
+            line(r, shade(rim, 90 - k * 25), px + 5.0 + cast<f32>(k) * 2.0, sy, px + kTile - 6.0 - cast<f32>(k) * 2.0, sy);
+        };
+    }
+    elif (t == Tile.stairsUp)
+    {
+        // Steps rising towards light; on the first level, daylight.
+        SDL_Color glow = shade({ 170, 190, 230, 255 }, pct);
+        if (g.depth == 1) { glow = { 255, 236, 170, 255 }; };
+        if (!lit) { glow = { 80, 88, 120, 255 }; };
+        countup<k> 0..3
+        {
+            f32 sy = py + kTile - 5.0 - cast<f32>(k) * 4.0;
+            fill(r, shade(glow, 55 + k * 15), px + 3.0 + cast<f32>(k) * 2.0, sy, kTile - 6.0 - cast<f32>(k) * 4.0, 3.0);
+        };
+        if (g.depth == 1 && lit)
+        {
+            i32 pulse = cast<i32>((now / 40) % 50);
+            if (pulse > 25) { pulse = 50 - pulse; };
+            outline(r, shade(glow, 60 + pulse), px + 1.0, py + 1.0, kTile - 2.0, kTile - 2.0);
+        };
+    };
+};
+
+// The Dawnblade: a long bright blade with a pulsing halo.
+void drawBlade(SDL_Renderer r, f32 px, f32 py, u64 now)
+{
+    i32 pulse = cast<i32>((now / 30) % 60);
+    if (pulse > 30) { pulse = 60 - pulse; };
+    SDL_Color halo = shade({ 255, 220, 120, 255 }, 40 + pulse * 2);
+    outline(r, halo, px - 2.0, py - 2.0, kTile + 4.0, kTile + 4.0);
+    outline(r, shade(halo, 70), px - 4.0, py - 4.0, kTile + 8.0, kTile + 8.0);
+    SDL_Color steel = { 255, 250, 225, 255 };
+    line(r, steel, px + 5.0, py + kTile - 5.0, px + kTile - 3.0, py + 3.0);
+    line(r, steel, px + 6.0, py + kTile - 5.0, px + kTile - 3.0, py + 4.0);
+    line(r, shade(steel, 130), px + 5.0, py + kTile - 6.0, px + kTile - 4.0, py + 3.0);
+    line(r, kGold, px + 3.0, py + kTile - 9.0, px + 9.0, py + kTile - 3.0);
+    fill(r, kEmber, px + 2.0, py + kTile - 4.0, 3.0, 3.0);
+};
+
+void drawItem(SDL_Renderer r, Item &it, f32 px, f32 py, bool lit, u64 now)
+{
+    SDL_Color dim = { 90, 96, 120, 255 };
+    switch (it.kind)
+    {
+        case ItemKind.gold:
+            SDL_Color c = kGold;
+            if (!lit) { c = dim; };
+            fill(r, shade(c, 60), px + 5.0, py + 11.0, 6.0, 4.0);
+            fill(r, c, px + 9.0, py + 8.0, 6.0, 4.0);
+            fill(r, shade(c, 130), px + 7.0, py + 12.0, 6.0, 4.0);
+        case ItemKind.weapon:
+            SDL_Color c = { 200, 210, 225, 255 };
+            if (!lit) { c = dim; };
+            line(r, c, px + 5.0, py + kTile - 5.0, px + kTile - 5.0, py + 5.0);
+            line(r, c, px + 6.0, py + kTile - 5.0, px + kTile - 5.0, py + 6.0);
+            line(r, shade({ 170, 120, 70, 255 }, 100), px + 4.0, py + kTile - 9.0, px + 9.0, py + kTile - 4.0);
+        case ItemKind.armour:
+            SDL_Color c = { 150, 170, 200, 255 };
+            if (!lit) { c = dim; };
+            fill(r, c, px + 5.0, py + 4.0, kTile - 10.0, 8.0);
+            fill(r, c, px + 7.0, py + 12.0, kTile - 14.0, 3.0);
+            fill(r, c, px + 9.0, py + 15.0, kTile - 18.0, 2.0);
+            fill(r, shade(c, 140), px + 6.0, py + 5.0, kTile - 12.0, 2.0);
+        case ItemKind.dawnblade:
+            drawBlade(r, px, py, now);
+        default:
+            SDL_Color c = kRed;
+            if (it.kind == ItemKind.might) { c = kEmber; };
+            if (it.kind == ItemKind.vigour) { c = kGreen; };
+            if (!lit) { c = dim; };
+            fill(r, { 200, 200, 210, 255 }, px + 8.0, py + 3.0, 4.0, 4.0);
+            fill(r, c, px + 5.0, py + 7.0, 10.0, 10.0);
+            fill(r, shade(c, 150), px + 7.0, py + 9.0, 3.0, 3.0);
+    };
+};
+
+void drawMap(Screen &s, Game &g, u64 now)
+{
+    SDL_Renderer r = s.renderer;
+    f32 w = cast<f32>(kMapW) * kTile;
+    f32 h = cast<f32>(kMapH) * kTile;
+    fill(r, { 6, 6, 10, 255 }, kMapX, kMapY, w, h);
+    countup<y> 0..kMapH - 1
+    {
+        countup<x> 0..kMapW - 1 { if (g.remembered(x, y)) { drawTile(r, g, x, y, now); }; };
+    };
+
+    // The route of a walk in progress.
+    if (g.travelling) { outline(r, kGold, kMapX + cast<f32>(g.travelX) * kTile + 3.0, kMapY + cast<f32>(g.travelY) * kTile + 3.0, kTile - 6.0, kTile - 6.0); };
+
+    iterate<i, it&> g.items
+    {
+        if (it.kind != ItemKind.none && g.remembered(it.x, it.y))
+        {
+            drawItem(r, it, kMapX + cast<f32>(it.x) * kTile, kMapY + cast<f32>(it.y) * kTile, g.visible[g.at(it.x, it.y)], now);
+        };
+    };
+
+    iterate<i, m&> g.monsters
+    {
+        if (m.kind >= 0 && g.visible[g.at(m.x, m.y)])
+        {
+            MonsterInfo &k := g.kinds[m.kind];
+            f32 px = kMapX + cast<f32>(m.x) * kTile;
+            f32 py = kMapY + cast<f32>(m.y) * kTile;
+            SDL_Color c = k.colour;
+            if (!m.awake) { c = shade(c, 70); };
+            if (now - m.hitAt < 140) { c = { 255, 255, 255, 255 }; };
+            fill(r, shade(c, 22), px + 2.0, py + 2.0, kTile - 4.0, kTile - 4.0);
+            if (m.boss) { outline(r, shade(c, 80), px, py, kTile, kTile); };
+            drawInTile(s, Font.glyph, k.glyph, px, py - 1.0, c);
+            if (m.hp < k.hp)
+            {
+                fill(r, { 60, 10, 10, 255 }, px + 2.0, py + kTile - 3.0, kTile - 4.0, 2.0);
+                fill(r, kRed, px + 2.0, py + kTile - 3.0, (kTile - 4.0) * cast<f32>(m.hp) / cast<f32>(k.hp), 2.0);
+            };
+            if (!m.awake) { drawText(s, Font.small, "z", px + kTile - 6.0, py - 6.0, { 160, 170, 220, 255 }); };
+        };
+    };
+
+    // The hero, with a glow that's bigger and whiter with the Dawnblade.
+    f32 hx = kMapX + cast<f32>(g.hero.x) * kTile;
+    f32 hy = kMapY + cast<f32>(g.hero.y) * kTile;
+    SDL_Color heroColour = { 255, 214, 110, 255 };
+    if (g.hero.hasBlade) { heroColour = kDawn; outline(r, shade(kGold, 70 + flicker(now) * 6), hx - 1.0, hy - 1.0, kTile + 2.0, kTile + 2.0); };
+    if (now - g.hurtAt < 160) { heroColour = kRed; };
+    fill(r, { 30, 20, 12, 255 }, hx + 2.0, hy + 2.0, kTile - 4.0, kTile - 4.0);
+    drawInTile(s, Font.glyph, "@", hx, hy - 1.0, heroColour);
+
+    // Numbers rising from where things happened.
+    iterate<i, f&> g.floaters
+    {
+        if (f.live)
+        {
+            u64 age = now - f.start;
+            if (age > 900) { f.live = false; continue; };
+            SDL_Color c = f.colour;
+            c.a = cast<u8>(255 - cast<i32>(age) * 200 / 900);
+            f32 rise = cast<f32>(age) / 40.0;
+            drawCentred(s, Font.small, f.text, kMapX + (cast<f32>(f.x) + 0.5) * kTile, kMapY + cast<f32>(f.y) * kTile - 6.0 - rise, c);
+        };
+    };
+
+    // The mouse's tile.
+    if (g.inside(g.hoverX, g.hoverY) && g.phase == Phase.playing)
+    {
+        outline(r, { 255, 255, 255, 90 }, kMapX + cast<f32>(g.hoverX) * kTile, kMapY + cast<f32>(g.hoverY) * kTile, kTile, kTile);
+    };
+
+    // A red flash round the map when the hero is hurt.
+    u64 hurt = now - g.hurtAt;
+    if (hurt < 220)
+    {
+        SDL_Color c = { 220, 30, 20, cast<u8>(200 - cast<i32>(hurt) * 200 / 220) };
+        countup<k> 0..3 { outline(r, c, kMapX + cast<f32>(k), kMapY + cast<f32>(k), w - cast<f32>(k * 2), h - cast<f32>(k * 2)); };
+    };
+    outline(r, { 70, 56, 50, 255 }, kMapX - 1.0, kMapY - 1.0, w + 2.0, h + 2.0);
+};
+
+void drawBar(SDL_Renderer r, f32 x, f32 y, f32 w, i32 value, i32 most, SDL_Color c)
+{
+    fill(r, { 30, 26, 28, 255 }, x, y, w, 10.0);
+    f32 part = 0.0;
+    if (most > 0) { part = w * cast<f32>(imax(0, imin(value, most))) / cast<f32>(most); };
+    fill(r, c, x, y, part, 10.0);
+    fill(r, shade(c, 140), x, y, part, 2.0);
+    outline(r, { 80, 66, 60, 255 }, x, y, w, 10.0);
+};
+
+// What's under the mouse, for the panel.
+void describeHover(Game &g, string &out)
+{
+    out = "";
+    i32 x = g.hoverX;
+    i32 y = g.hoverY;
+    if (!g.inside(x, y) || !g.remembered(x, y)) { return; };
+    if (x == g.hero.x && y == g.hero.y) { out = "You."; return; };
+    i32 mi = g.monsterAt(x, y);
+    if (mi >= 0 && g.visible[g.at(x, y)])
+    {
+        Monster &m := g.monsters[mi];
+        MonsterInfo &k := g.kinds[m.kind];
+        string state = "hunting you";
+        if (!m.awake) { state = "asleep"; };
+        out = string.format("{}  {}/{} hp, {}\nhits for {}-{}", k.name, m.hp, k.hp, state, k.dmgMin, k.dmgMax);
+        return;
+    };
+    i32 ii = g.itemAt(x, y);
+    if (ii >= 0)
+    {
+        Item &it := g.items[ii];
+        string name;
+        switch (it.kind)
+        {
+            case ItemKind.gold: out = string.format("{} gold", it.tier);
+            case ItemKind.weapon: weaponName(it.tier, name); out = string.format("{}\n{}-{} damage", name, weaponMin(it.tier), weaponMax(it.tier));
+            case ItemKind.armour: armourName(it.tier, name); out = string.format("{}\narmour {}", name, it.tier);
+            case ItemKind.healing: out = "A healing potion";
+            case ItemKind.might: out = "An elixir of might";
+            case ItemKind.vigour: out = "An elixir of vigour";
+            case ItemKind.dawnblade: out = "The Dawnblade!";
+            default:
+        };
+        return;
+    };
+    switch (g.tiles[g.at(x, y)])
+    {
+        case Tile.wall: out = "Rock.";
+        case Tile.floor: out = "Floor.";
+        case Tile.stairsDown: out = "Stairs down.";
+        case Tile.stairsUp:
+            out = "Stairs up.";
+            if (g.depth == 1) { out = "Stairs up to the surface."; };
+    };
+};
+
+void drawPanel(Screen &s, Game &g)
+{
+    SDL_Renderer r = s.renderer;
+    f32 x = kPanelX;
+    SDL_Color label = { 170, 140, 120, 255 };
+    SDL_Color quiet = { 130, 118, 112, 255 };
+    fill(r, { 22, 17, 18, 255 }, x - 8.0, 4.0, kPanelW + 8.0, cast<f32>(kWindowH) - 8.0);
+    outline(r, { 70, 56, 50, 255 }, x - 8.0, 4.0, kPanelW + 8.0, cast<f32>(kWindowH) - 8.0);
+
+    drawText(s, Font.title, "EMBERDEEP", x, 10.0, kEmber);
+    drawText(s, Font.small, "a hunt for the Dawnblade", x + 2.0, 48.0, quiet);
+
+    string where = string.format("Depth {} of {}", g.depth, kDeepest);
+    drawText(s, Font.big, where, x, 76.0, kWhite);
+    string goal = "Find the Dawnblade on depth 10.";
+    SDL_Color goalColour = kBlue;
+    if (g.hero.hasBlade) { goal = "Carry the Dawnblade to the surface!"; goalColour = kDawn; };
+    drawText(s, Font.small, goal, x, 104.0, goalColour);
+
+    drawText(s, Font.small, "HEALTH", x, 132.0, label);
+    drawText(s, Font.body, string.format("{} / {}", g.hero.hp, g.hero.maxHp), x + 70.0, 128.0, kWhite);
+    SDL_Color hpColour = { 210, 60, 50, 255 };
+    if (g.hero.hp * 3 < g.hero.maxHp) { hpColour = { 255, 40, 30, 255 }; };
+    drawBar(r, x, 152.0, kPanelW - 12.0, g.hero.hp, g.hero.maxHp, hpColour);
+
+    i32 floor = 10 * (g.hero.level - 1) * g.hero.level / 2;
+    drawText(s, Font.small, "LEVEL", x, 172.0, label);
+    drawText(s, Font.body, string.format("{}", g.hero.level), x + 70.0, 168.0, kWhite);
+    drawText(s, Font.small, string.format("xp {} / {}", g.hero.xp, g.xpNeeded()), x + 120.0, 172.0, quiet);
+    drawBar(r, x, 192.0, kPanelW - 12.0, g.hero.xp - floor, g.xpNeeded() - floor, { 200, 160, 60, 255 });
+
+    string name;
+    drawText(s, Font.small, "WEAPON", x, 216.0, label);
+    if (g.hero.hasBlade) { name = "The Dawnblade"; } else { weaponName(g.hero.weapon, name); };
+    SDL_Color weaponColour = kWhite;
+    if (g.hero.hasBlade) { weaponColour = kDawn; };
+    drawText(s, Font.body, name, x, 232.0, weaponColour);
+    drawText(s, Font.small, string.format("{}-{} damage, {}% to hit", g.damageMin(), g.damageMax(), g.hitChance(2)), x, 256.0, quiet);
+
+    drawText(s, Font.small, "ARMOUR", x, 282.0, label);
+    armourName(g.hero.armour, name);
+    drawText(s, Font.body, name, x, 298.0, kWhite);
+    drawText(s, Font.small, string.format("stops {}-{} damage", g.hero.armour / 2, g.hero.armour + g.hero.armour / 2), x, 322.0, quiet);
+
+    f32 y = 352.0;
+    drawText(s, Font.small, "MIGHT", x, y, label);
+    drawText(s, Font.body, string.format("+{}", g.hero.might), x + 70.0, y - 4.0, kEmber);
+    drawText(s, Font.small, "POTIONS", x + 136.0, y, label);
+    drawText(s, Font.body, string.format("{}", g.hero.potions), x + 210.0, y - 4.0, kRed);
+    y += 26.0;
+    drawText(s, Font.small, "GOLD", x, y, label);
+    drawText(s, Font.body, string.format("{}", g.hero.gold), x + 70.0, y - 4.0, kGold);
+    drawText(s, Font.small, "KILLS", x + 136.0, y, label);
+    drawText(s, Font.body, string.format("{}", g.kills), x + 210.0, y - 4.0, kWhite);
+    y += 26.0;
+    drawText(s, Font.small, "TURNS", x, y, label);
+    drawText(s, Font.body, string.format("{}", g.turns), x + 70.0, y - 4.0, kWhite);
+
+    // What the mouse is over.
+    fill(r, { 30, 24, 24, 255 }, x, 440.0, kPanelW - 12.0, 64.0);
+    outline(r, { 60, 48, 44, 255 }, x, 440.0, kPanelW - 12.0, 64.0);
+    string hover;
+    describeHover(g, hover);
+    if (hover.size() == 0) { hover = "Point at something to look at it."; drawText(s, Font.small, hover, x + 8.0, 448.0, quiet); }
+    else { drawText(s, Font.small, hover, x + 8.0, 448.0, kWhite); };
+
+    drawText(s, Font.small,
+             "Arrows / WASD / numpad   move, attack\nQ  E  Z  C   move diagonally\nSpace   wait a turn\nEnter   take the stairs\nH   drink a healing potion\nClick   walk there\nEsc   quit",
+             x, 530.0, quiet);
+};
+
+void drawLog(Screen &s, Game &g)
+{
+    f32 y = kMapY + cast<f32>(kMapH) * kTile + 8.0;
+    countup<i> 0..kLogLines - 1
+    {
+        i32 age = kLogLines - 1 - i;
+        SDL_Color c = shade(g.messageColours[i], 100 - age * 13);
+        drawText(s, Font.body, g.messages[i], kMapX + 4.0, y + cast<f32>(i) * 19.0, c);
+    };
+};
+
+// A box over the middle of the map.
+void drawBox(Screen &s, f32 h)
+{
+    f32 w = 620.0;
+    f32 x = kMapX + (cast<f32>(kMapW) * kTile - w) / 2.0;
+    f32 y = kMapY + (cast<f32>(kMapH) * kTile - h) / 2.0;
+    fill(s.renderer, { 14, 10, 12, 240 }, x, y, w, h);
+    outline(s.renderer, { 150, 100, 60, 255 }, x, y, w, h);
+    outline(s.renderer, { 70, 50, 40, 255 }, x + 3.0, y + 3.0, w - 6.0, h - 6.0);
+};
+
+void drawOverlay(Screen &s, Game &g)
+{
+    f32 cx = kMapX + cast<f32>(kMapW) * kTile / 2.0;
+    f32 top = kMapY + cast<f32>(kMapH) * kTile / 2.0;
+    if (g.phase == Phase.title)
+    {
+        drawBox(s, 300.0);
+        drawCentred(s, Font.title, "EMBERDEEP", cx, top - 130.0, kEmber);
+        drawCentred(s, Font.body, "Far below the village of Hollowmere lies the Dawnblade,", cx, top - 70.0, kWhite);
+        drawCentred(s, Font.body, "a sword forged from the first light of morning.", cx, top - 48.0, kWhite);
+        drawCentred(s, Font.body, "Go down ten levels of winding labyrinth, take it from the", cx, top - 16.0, kWhite);
+        drawCentred(s, Font.body, "Cinder Wyrm that guards it, and carry it back to the surface.", cx, top + 6.0, kWhite);
+        drawCentred(s, Font.small, "Arrows, WASD or the numpad to move and fight. Enter takes the stairs. H drinks a potion.", cx, top + 46.0, { 170, 150, 140, 255 });
+        drawCentred(s, Font.big, "Press Enter to begin", cx, top + 90.0, kGold);
+        return;
+    };
+    if (g.phase == Phase.dead)
+    {
+        drawBox(s, 210.0);
+        drawCentred(s, Font.title, "YOU HAVE FALLEN", cx, top - 90.0, kRed);
+        drawCentred(s, Font.body, string.format("Slain by the {} on depth {}, at level {}.", g.killer, g.depth, g.hero.level), cx, top - 30.0, kWhite);
+        drawCentred(s, Font.body, string.format("{} kills, {} gold, {} turns.", g.kills, g.hero.gold, g.turns), cx, top - 6.0, kGrey);
+        drawCentred(s, Font.big, "Press R to try again, Esc to quit", cx, top + 40.0, kGold);
+        return;
+    };
+    if (g.phase == Phase.won)
+    {
+        drawBox(s, 230.0);
+        drawCentred(s, Font.title, "DAWN RETURNS", cx, top - 100.0, kDawn);
+        drawCentred(s, Font.body, "You climb into the morning with the Dawnblade held high.", cx, top - 40.0, kWhite);
+        drawCentred(s, Font.body, string.format("Level {}, {} kills, {} gold, {} turns.", g.hero.level, g.kills, g.hero.gold, g.turns), cx, top - 16.0, kGrey);
+        drawCentred(s, Font.big, "Press R to play again, Esc to quit", cx, top + 40.0, kGold);
+    };
+};
+
+void drawFrame(Screen &s, Game &g, u64 now)
+{
+    if (s.texts.size() > 800) { s.dropTexts(); };     // texts that change (numbers, messages) pile up: start again
+    SDL_SetRenderDrawColor(s.renderer, 10, 8, 10, 255);
+    SDL_RenderClear(s.renderer);
+    drawMap(s, g, now);
+    drawLog(s, g);
+    drawPanel(s, g);
+    drawOverlay(s, g);
+    SDL_RenderPresent(s.renderer);
+};
+
+// ------------------------------------------------------------------ input
+
+// Plays one key; false once the game should close.
+bool handleKey(Game &g, SDL_Keycode k, bool again)
+{
+    if (k == SDL_Keycode.escape) { return false; };
+    if (g.phase == Phase.title)
+    {
+        if (!again && (k == SDL_Keycode.return_key || k == SDL_Keycode.kp_enter || k == SDL_Keycode.space)) { g.start(g.seed); };
+        return true;
+    };
+    if (g.phase != Phase.playing)
+    {
+        if (!again && k == SDL_Keycode.r) { g.start(cast<u64>(timer_now())); };
+        return true;
+    };
+    g.travelling = false;
+    switch (k)
+    {
+        case SDL_Keycode.up, SDL_Keycode.w, SDL_Keycode.kp_8: g.moveHero(0, -1);
+        case SDL_Keycode.down, SDL_Keycode.s, SDL_Keycode.kp_2: g.moveHero(0, 1);
+        case SDL_Keycode.left, SDL_Keycode.a, SDL_Keycode.kp_4: g.moveHero(-1, 0);
+        case SDL_Keycode.right, SDL_Keycode.d, SDL_Keycode.kp_6: g.moveHero(1, 0);
+        case SDL_Keycode.q, SDL_Keycode.kp_7: g.moveHero(-1, -1);
+        case SDL_Keycode.e, SDL_Keycode.kp_9: g.moveHero(1, -1);
+        case SDL_Keycode.z, SDL_Keycode.kp_1: g.moveHero(-1, 1);
+        case SDL_Keycode.c, SDL_Keycode.kp_3: g.moveHero(1, 1);
+        case SDL_Keycode.space, SDL_Keycode.period, SDL_Keycode.kp_5: g.wait();
+        case SDL_Keycode.return_key, SDL_Keycode.kp_enter: if (!again) { g.useStairs(); };
+        case SDL_Keycode.h: if (!again) { g.drink(); };
+        default:
+    };
+    return true;
+};
+
+// The map tile under a window position, or -1s.
+void tileUnder(f32 mx, f32 my, i32 &x, i32 &y)
+{
+    x = -1;
+    y = -1;
+    if (mx < kMapX || my < kMapY) { return; };
+    x = cast<i32>((mx - kMapX) / kTile);
+    y = cast<i32>((my - kMapY) / kTile);
+    if (x >= kMapW || y >= kMapH) { x = -1; y = -1; };
+};
+
+// Reads the events waiting; false once the window should close.
+bool handleEvents(SDL_Event &event, Game &g)
+{
+    bool running = true;
+    while (SDL_PollEvent(event))
+    {
+        u32 t = event.type;
+        if (t == cast<u32>(SDL_EventType.quit)) { running = false; }
+        elif (t == cast<u32>(SDL_EventType.key_down))
+        {
+            if (!handleKey(g, event.key.key, event.key.repeat)) { running = false; };
+        }
+        elif (t == cast<u32>(SDL_EventType.mouse_motion))
+        {
+            tileUnder(event.motion.x, event.motion.y, g.hoverX, g.hoverY);
+        }
+        elif (t == cast<u32>(SDL_EventType.mouse_button_down) && event.button.button == 1)
+        {
+            i32 x = 0;
+            i32 y = 0;
+            tileUnder(event.button.x, event.button.y, x, y);
+            if (x >= 0) { g.click(x, y); };
+        };
+    };
+    return running;
+};
+
+// ------------------------------------------------------------------ main
+
+// Reports what failed, frees what was made and gives the exit code for main.
+i32 fail(Screen &s, string &what)
+{
+    sdl_report(what);
+    s.destroy();
+    return 1;
+};
+
+// Opens a Windows font, or the plain one if it isn't there.
+TTF_Font openFont(string &file, f32 size)
+{
+    TTF_Font f = ttf_open_font("C:\\Windows\\Fonts\\" + file, size);
+    if (!f.valid) { f = ttf_open_font("C:\\Windows\\Fonts\\segoeui.ttf", size); };
+    return f;
+};
+
+i32 main(array<string> args)
+{
+    if (args.size() > 1)
+    {
+        if (args[1].hash() == "--selftest".hash()) { return selfTest(); };
+    };
+
+    hashtable<TTF_Text> texts;
+    Screen screen;
+    screen.texts := texts;
+    if (!SDL_Init(SDL_InitFlags.video)) { sdl_report("SDL_Init"); return 1; };
+    screen.window = sdl_create_window("Emberdeep (VIZC + SDL3)", kWindowW, kWindowH, SDL_WindowFlags.none);
+    if (!screen.window.valid) { return fail(screen, "SDL_CreateWindow"); };
+    screen.renderer = SDL_CreateRenderer(screen.window, nullptr);
+    if (!screen.renderer.valid) { return fail(screen, "SDL_CreateRenderer"); };
+    SDL_SetRenderDrawBlendMode(screen.renderer, SDL_BlendMode.blend);
+
+    if (!TTF_Init()) { return fail(screen, "TTF_Init"); };
+    screen.ttf = true;
+    screen.fonts[cast<i32>(Font.title)] = openFont("georgiab.ttf", 34.0);
+    screen.fonts[cast<i32>(Font.big)] = openFont("segoeuib.ttf", 20.0);
+    screen.fonts[cast<i32>(Font.body)] = openFont("segoeui.ttf", 15.0);
+    screen.fonts[cast<i32>(Font.small)] = openFont("segoeui.ttf", 13.0);
+    screen.fonts[cast<i32>(Font.glyph)] = openFont("consolab.ttf", 17.0);
+    iterate<i, f&> screen.fonts { if (!f.valid) { return fail(screen, "TTF_OpenFont"); }; };
+    screen.engine = TTF_CreateRendererTextEngine(screen.renderer);
+    if (!screen.engine.valid) { return fail(screen, "TTF_CreateRendererTextEngine"); };
+
+    Game game;
+    game.seed = cast<u64>(timer_now());
+    game.setupKinds();
+    game.generate(1);                    // a level to show behind the title
+    countup<i> 0..kMapCells - 1 { game.seen[i] = true; };
+    game.hero.x = game.upX;
+    game.hero.y = game.upY;
+    game.updateView();
+    inspect(game);                       // with --inspect, the live inspector shows the hero, monsters and map
+    inspect(game.hero, "hero");
+
+    SDL_Event event;
+    bool running = true;
+    while (running)
+    {
+        vizc_frame();                    // a frame for --heatmap, --profile and the inspector's pause/step
+        u64 now = SDL_GetTicks();
+        game.clock = now;
+        running = handleEvents(event, game);
+        if (game.travelling && now - game.lastTravel >= 60)
+        {
+            game.lastTravel = now;
+            game.travelStep();
+        };
+        drawFrame(screen, game, now);
+        SDL_Delay(4);
+    };
+
+    uninspect(game.hero);
+    uninspect(game);
+    print("{}: depth {}, level {}, {} kills, {} gold, {} turns\n", game.phase, game.deepest, game.hero.level, game.kills,
+          game.hero.gold, game.turns);
+    screen.destroy();
+    return 0;
+};
