@@ -49,6 +49,12 @@ bool outline(Ui &ui, f32 x, f32 y, f32 w, f32 h, SDL_Color c)
     return SDL_SetRenderDrawColor(ui.renderer, c.r, c.g, c.b, c.a) && SDL_RenderRect(ui.renderer, r);
 };
 
+// v rounded to a whole pixel.
+f32 whole(f32 v)
+{
+    return cast<f32>(cast<i32>(v + 0.5));
+};
+
 // Draws s at (x, y), cut to maxChars characters (0: no limit), and gives its width.
 f32 text(Ui &ui, string &s, f32 x, f32 y, SDL_Color c, i32 maxChars)
 {
@@ -70,7 +76,7 @@ f32 text(Ui &ui, string &s, f32 x, f32 y, SDL_Color c, i32 maxChars)
     };
     TTF_Text t = ui.texts.find(h);
     TTF_SetTextColor(t, c.r, c.g, c.b, c.a);
-    TTF_DrawRendererText(t, x, y);
+    TTF_DrawRendererText(t, whole(x), whole(y));      // on whole pixels: between them, glyph edges get cut off
     return cast<f32>(s.size()) * ui.charW;
 };
 
@@ -85,7 +91,7 @@ void title(Ui &ui, string &s, f32 x, f32 y, SDL_Color c)
     };
     TTF_Text t = ui.titles.find(h);
     TTF_SetTextColor(t, c.r, c.g, c.b, c.a);
-    TTF_DrawRendererText(t, x, y);
+    TTF_DrawRendererText(t, whole(x), whole(y));
 };
 
 // Texts that change every refresh pile up: start again once there are many.
