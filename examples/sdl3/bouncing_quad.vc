@@ -1,6 +1,10 @@
 // Opens a borderless 800x600 SDL3 window, bounces a coloured quad off its edges for a few seconds, then
 // closes. Text drawn with SDL3_ttf shows a title (rendered once to a texture, with an SDL_Color passed by
 // value), live frame/fps/bounce counts, and a label riding on the quad (TTF_Text, drawn each frame). Escape or a quit event ends it early. Build and run with build.ps1 in this folder.
+// A panel on the right is the program's own heat map: build.ps1 compiles with --heatmap, so every function and
+// method sets its heat_map byte to 255 when it runs, and the loop calls vizc_frame() once per frame to cool them.
+// The panel finds every function through reflection (globals.reflect.methods, and each struct's methods) and
+// draws a bar per function: full when it ran this frame, empty when it hasn't run in the last 255 frames.
 import "sdl3.vc";
 import "sdl3_ttf.vc";
 
@@ -15,10 +19,16 @@ struct Scene
     SDL_Texture title;
     TTF_Text stats;
     TTF_Text label;
+    TTF_Font heatFont;
+    TTF_Text heatTitle;
+    array<HeatRow> &heatRows;            // made in main; its texts are freed here
     bool ttf;
 
     void destroy()
     {
+        if (heatRows.valid) { iterate<i, row&> heatRows { TTF_DestroyText(row.name); }; };
+        if (heatTitle.valid) { TTF_DestroyText(heatTitle); };
+        if (heatFont.valid) { TTF_CloseFont(heatFont); };
         if (label.valid) { TTF_DestroyText(label); };
         if (stats.valid) { TTF_DestroyText(stats); };
         if (title.valid) { SDL_DestroyTexture(title); };
@@ -32,6 +42,106 @@ struct Scene
     };
 };
 
+// One line of the heat map panel: a function's heat_map id, and its name as a TTF_Text made once.
+struct HeatRow
+{
+    i32 id;
+    TTF_Text name;
+};
+
+// A row for every function and method with a heat_map id (all of them with --heatmap, none without), found
+// through reflection: each struct's methods, where the implicit 'globals' struct's methods are the functions.
+bool makeHeatRows(array<HeatRow> &rows, TTF_TextEngine engine, TTF_Font font)
+{
+    iterate<i, t&> reflect_types()
+    {
+        if (t.type == ReflectionType.struct)
+        {
+            iterate<j, m&> t.methods
+            {
+                if (m.id >= 0)
+                {
+                    string name = string.format("{}()", m.name);
+                    if (t.id != globals.reflect.id) { name = string.format("{}.{}()", t.name, m.name); };
+                    TTF_Text text = ttf_create_text(engine, font, name);
+                    if (!text.valid || !TTF_SetTextColor(text, 200, 205, 230, 255))
+                    {
+                      return false;
+                    };
+                    rows.append({ m.id, text });
+                };
+            };
+        };
+    };
+    return true;
+};
+
+// Draws the heat map panel at (left, top): a bar per function, as long and as hot as its heat_map byte, then its name.
+bool drawHeatmap(SDL_Renderer renderer, array<HeatRow> &rows, TTF_Text title, f32 left, f32 top, f32 bottom)
+{
+    f32 rowH = 17.0;
+    f32 barW = 70.0;                     // the name goes to the right of the bar, where it's always readable
+    bool ok = TTF_DrawRendererText(title, left, top);
+    iterate<i, row&> rows
+    {
+        f32 y = top + 30.0 + rowH * cast<f32>(i);
+        if (y + rowH <= bottom)
+        {
+            i32 heat = cast<i32>(heat_map[row.id]);
+            SDL_FRect track = { left, y + 1.0, barW, rowH - 2.0 };
+            SDL_FRect bar = { left, y + 1.0, barW * cast<f32>(heat) / 255.0, rowH - 2.0 };
+            // cold is dark blue, hot is orange-white
+            ok = ok && SDL_SetRenderDrawColor(renderer, 28, 30, 48, 255) && SDL_RenderFillRect(renderer, track) &&
+                 SDL_SetRenderDrawColor(renderer, cast<u8>(40 + heat * 215 / 255), cast<u8>(30 + heat * 150 / 255),
+                                        cast<u8>(120 - heat * 80 / 255), 255) &&
+                 SDL_RenderFillRect(renderer, bar) &&
+                 TTF_DrawRendererText(row.name, left + barW + 8.0, y);
+        };
+    };
+    return ok;
+};
+
+// Reads the events waiting; false once the window should close (a quit event, or Escape in it).
+bool handleEvents(SDL_Event &event, SDL_WindowID windowId)
+{
+    bool running = true;
+    while (SDL_PollEvent(event))
+    {
+        if (event.type == cast<u32>(SDL_EventType.quit)) { running = false; };
+        bool ours = event.key.windowID == windowId;   // SDL_WindowIDs compare with each other, not with u32s
+        if (event.type == cast<u32>(SDL_EventType.key_down) && ours && event.key.key == SDL_Keycode.escape) { running = false; };
+    };
+    return running;
+};
+
+// A bounce: the speed along one axis turns round. Only called on a bounce, so its heat flashes with each one.
+f32 flip(f32 speed)
+{
+    return -speed;
+};
+
+// Moves the quad, bounces it off each edge of the width x height area and gives the number of bounces.
+i32 moveQuad(SDL_FRect &quad, f32 &dx, f32 &dy, f32 seconds, i32 width, i32 height)
+{
+    i32 bounces = 0;
+    quad.x += dx * seconds;
+    quad.y += dy * seconds;
+    if (quad.x < 0.0) { quad.x = 0.0; dx = flip(dx); bounces += 1; };
+    if (quad.y < 0.0) { quad.y = 0.0; dy = flip(dy); bounces += 1; };
+    if (quad.x + quad.w > cast<f32>(width)) { quad.x = cast<f32>(width) - quad.w; dx = flip(dx); bounces += 1; };
+    if (quad.y + quad.h > cast<f32>(height)) { quad.y = cast<f32>(height) - quad.h; dy = flip(dy); bounces += 1; };
+    return bounces;
+};
+
+// Rebuilds the stats line (only when it changes, so this runs a few times a second).
+bool updateStats(TTF_Text stats, i32 frames, i32 bounces, u64 elapsed)
+{
+    f64 fps = 0.0;
+    if (elapsed > 0) { fps = cast<f64>(frames) * 1000.0 / cast<f64>(elapsed); };
+    string line = string.format("frames {}   fps {:.0f}   bounces {}   {:.1f}s", frames, fps, bounces, cast<f64>(elapsed) / 1000.0);
+    return ttf_set_text(stats, line);
+};
+
 // Reports what failed, frees the scene and gives the exit code for main.
 i32 fail(Scene &scene, string &what)
 {
@@ -40,30 +150,58 @@ i32 fail(Scene &scene, string &what)
     return 1;
 };
 
-i32 main()
+i32 main(array<string> args)   // array<string> &args means the same
 {
-    Scene scene;
-    if (!SDL_Init(SDL_InitFlags.video)) { sdl_report("SDL_Init"); return 1; };
+    iterate<index, item&> args
+    {
+      print("{}: {}\n", index, item);
+    };
 
-    i32 width = 800;
+    Scene scene;
+    if (!SDL_Init(SDL_InitFlags.video))
+    {
+      sdl_report("SDL_Init");
+      return 1;
+    };
+
+    i32 width = 800;                     // the quad's area; the heat map panel is to its right
     i32 height = 600;
-    scene.window = sdl_create_window("VIZC bouncing quad", width, height, SDL_WindowFlags.borderless);
-    if (!scene.window.valid) { return fail(scene, "SDL_CreateWindow"); };
+    i32 panelW = 240;
+    scene.window = sdl_create_window("VIZC bouncing quad", width + panelW, height, SDL_WindowFlags.borderless);
+    if (!scene.window.valid)
+    {
+      return fail(scene, "SDL_CreateWindow");
+    };
     scene.renderer = SDL_CreateRenderer(scene.window, nullptr);   // nullptr: the default renderer
-    if (!scene.renderer.valid) { return fail(scene, "SDL_CreateRenderer"); };
+    if (!scene.renderer.valid)
+    {
+      return fail(scene, "SDL_CreateRenderer"); 
+    };
     SDL_WindowID windowId = SDL_GetWindowID(scene.window);
 
     // Text: a font from Windows, so none is kept in the repo.
-    if (!TTF_Init()) { return fail(scene, "TTF_Init"); };
+    if (!TTF_Init())
+    {
+      return fail(scene, "TTF_Init"); 
+    };
     scene.ttf = true;
     string fontPath = "C:\\Windows\\Fonts\\segoeui.ttf";
     scene.titleFont = ttf_open_font(fontPath, 30.0);
-    if (!scene.titleFont.valid) { return fail(scene, "TTF_OpenFont(" + fontPath + ")"); };
+    if (!scene.titleFont.valid)
+    {
+      return fail(scene, "TTF_OpenFont(" + fontPath + ")"); 
+    };
     TTF_SetFontStyle(scene.titleFont, TTF_FontStyleFlags.bold);
     scene.smallFont = ttf_open_font(fontPath, 18.0);
-    if (!scene.smallFont.valid) { return fail(scene, "TTF_OpenFont(" + fontPath + ")"); };
+    if (!scene.smallFont.valid)
+    {
+      return fail(scene, "TTF_OpenFont(" + fontPath + ")"); 
+    };
     scene.engine = TTF_CreateRendererTextEngine(scene.renderer);
-    if (!scene.engine.valid) { return fail(scene, "TTF_CreateRendererTextEngine"); };
+    if (!scene.engine.valid)
+    {
+      return fail(scene, "TTF_CreateRendererTextEngine");
+    };
 
     // The title never changes: render it once to a surface, and make a texture from that.
     SDL_Color titleColour = { 240, 240, 255, 255 };
@@ -71,19 +209,55 @@ i32 main()
     if (!surface.valid) { return fail(scene, "TTF_RenderText_Blended"); };
     scene.title = SDL_CreateTextureFromSurface(scene.renderer, surface);
     SDL_DestroySurface(surface);
-    if (!scene.title.valid) { return fail(scene, "SDL_CreateTextureFromSurface"); };
+    if (!scene.title.valid)
+    {
+      return fail(scene, "SDL_CreateTextureFromSurface");
+    };
     SDL_FRect titleRect = { 20.0, 14.0, 0.0, 0.0 };
-    if (!SDL_GetTextureSize(scene.title, titleRect.w, titleRect.h)) { return fail(scene, "SDL_GetTextureSize"); };
+    if (!SDL_GetTextureSize(scene.title, titleRect.w, titleRect.h))
+    {
+      return fail(scene, "SDL_GetTextureSize");
+    };
 
     scene.stats = ttf_create_text(scene.engine, scene.smallFont, "starting");
     scene.label = ttf_create_text(scene.engine, scene.smallFont, "VIZC");
-    if (!scene.stats.valid || !scene.label.valid) { return fail(scene, "TTF_CreateText"); };
+    if (!scene.stats.valid || !scene.label.valid)
+    {
+      return fail(scene, "TTF_CreateText");
+    };
     bool coloured = TTF_SetTextColor(scene.stats, 150, 200, 255, 255) &&
                     TTF_SetTextColor(scene.label, 20, 20, 40, 255);
-    if (!coloured) { return fail(scene, "TTF_SetTextColor"); };
+    if (!coloured)
+    {
+      return fail(scene, "TTF_SetTextColor");
+    };
     i32 labelW = 0;
     i32 labelH = 0;
-    if (!TTF_GetTextSize(scene.label, labelW, labelH)) { return fail(scene, "TTF_GetTextSize"); };
+    if (!TTF_GetTextSize(scene.label, labelW, labelH))
+    {
+      return fail(scene, "TTF_GetTextSize");
+    };
+
+    // The heat map panel: its title, and a row for every function found through reflection.
+    scene.heatFont = ttf_open_font(fontPath, 13.0);
+    if (!scene.heatFont.valid)
+    {
+      return fail(scene, "TTF_OpenFont(" + fontPath + ")");
+    };
+    array<HeatRow> heatRows;
+    scene.heatRows := heatRows;
+    if (!makeHeatRows(heatRows, scene.engine, scene.heatFont))
+    {
+      return fail(scene, "heat map names");
+    };
+    string heatTitle = string.format("heat map: {} functions", heatRows.size());
+    if (heat_map.size() == 0) { heatTitle = "heat map: build with --heatmap"; };
+    scene.heatTitle = ttf_create_text(scene.engine, scene.smallFont, heatTitle);
+    if (!scene.heatTitle.valid || !TTF_SetTextColor(scene.heatTitle, 150, 200, 255, 255))
+    {
+      return fail(scene, "TTF_CreateText");
+    };
+    SDL_FRect panel = { cast<f32>(width), 0.0, cast<f32>(panelW), cast<f32>(height) };
 
     SDL_FRect quad = { 100.0, 80.0, 120.0, 120.0 };
     f32 dx = 360.0;                      // pixels per second
@@ -91,7 +265,7 @@ i32 main()
     u64 start = SDL_GetTicks();
     u64 last = start;
     u64 lastStats = start;
-    u64 runFor = 3500;                   // milliseconds
+    u64 runFor = 63500;                   // milliseconds
     i32 frames = 0;
     i32 bounces = 0;
     i32 shownBounces = -1;
@@ -101,12 +275,8 @@ i32 main()
 
     while (running)
     {
-        while (SDL_PollEvent(event))
-        {
-            if (event.type == cast<u32>(SDL_EventType.quit)) { running = false; };
-            bool ours = event.key.windowID == windowId;   // SDL_WindowIDs compare with each other, not with u32s
-            if (event.type == cast<u32>(SDL_EventType.key_down) && ours && event.key.key == SDL_Keycode.escape) { running = false; };
-        };
+        vizc_frame();                    // a new frame: every function's heat goes down by one
+        running = handleEvents(event, windowId);
 
         u64 now = SDL_GetTicks();
         if (now - start >= runFor) { running = false; };
@@ -114,22 +284,17 @@ i32 main()
         last = now;
 
         // Move, and bounce off each edge.
-        quad.x += dx * seconds;
-        quad.y += dy * seconds;
-        if (quad.x < 0.0) { quad.x = 0.0; dx = -dx; bounces += 1; };
-        if (quad.y < 0.0) { quad.y = 0.0; dy = -dy; bounces += 1; };
-        if (quad.x + quad.w > cast<f32>(width)) { quad.x = cast<f32>(width) - quad.w; dx = -dx; bounces += 1; };
-        if (quad.y + quad.h > cast<f32>(height)) { quad.y = cast<f32>(height) - quad.h; dy = -dy; bounces += 1; };
+        bounces += moveQuad(quad, dx, dy, seconds, width, height);
 
         // The stats line is rebuilt only when it changes: on a bounce, or every quarter second for the fps.
         if (bounces != shownBounces || now - lastStats >= 250)
         {
-            u64 elapsed = now - start;
-            f64 fps = 0.0;
-            if (elapsed > 0) { fps = cast<f64>(frames) * 1000.0 / cast<f64>(elapsed); };
-            string line = string.format("frames {}   fps {:.0f}   bounces {}   {:.1f}s", frames, fps, bounces,
-                                        cast<f64>(elapsed) / 1000.0);
-            if (!ttf_set_text(scene.stats, line)) { sdl_report("TTF_SetTextString"); running = false; result = 1; };
+            if (!updateStats(scene.stats, frames, bounces, now - start))
+            { 
+              sdl_report("TTF_SetTextString"); 
+              running = false; 
+              result = 1; 
+            };
             shownBounces = bounces;
             lastStats = now;
         };
@@ -140,14 +305,23 @@ i32 main()
         f32 labelX = quad.x + (quad.w - cast<f32>(labelW)) / 2.0;
         f32 labelY = quad.y + (quad.h - cast<f32>(labelH)) / 2.0;
 
-        bool ok = SDL_SetRenderDrawColor(scene.renderer, 16, 18, 32, 255) && SDL_RenderClear(scene.renderer) &&
+        bool ok = SDL_SetRenderDrawColor(scene.renderer, 16, 18, 32, 255) && 
+                  SDL_RenderClear(scene.renderer) &&
                   SDL_SetRenderDrawColor(scene.renderer, red, green, 220, 255) &&
                   SDL_RenderFillRect(scene.renderer, quad) &&
                   TTF_DrawRendererText(scene.label, labelX, labelY) &&
                   SDL_RenderTexture(scene.renderer, scene.title, nullptr, titleRect) &&
                   TTF_DrawRendererText(scene.stats, 22.0, 56.0) &&
+                  SDL_SetRenderDrawColor(scene.renderer, 8, 9, 18, 255) &&
+                  SDL_RenderFillRect(scene.renderer, panel) &&
+                  drawHeatmap(scene.renderer, heatRows, scene.heatTitle, panel.x + 14.0, 14.0, panel.h - 8.0) &&
                   SDL_RenderPresent(scene.renderer);
-        if (!ok) { sdl_report("drawing"); running = false; result = 1; };
+        if (!ok)
+        {
+          sdl_report("drawing"); 
+          running = false; 
+          result = 1; 
+        };
         frames += 1;
         SDL_Delay(1);
     };
