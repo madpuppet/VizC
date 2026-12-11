@@ -1,0 +1,3 @@
+// expect: unknown interface 'Shape'
+struct Box : Shape { f32 w; };
+i32 main() { return 0; };

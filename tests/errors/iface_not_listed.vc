@@ -1,0 +1,4 @@
+// expect: 'Box' doesn't implement Shape, so it can't be Shape 's'
+interface Shape { f32 area(); };
+struct Box { f32 w; f32 area() { return w; }; };
+i32 main() { Box b; Shape s := b; return 0; };

@@ -162,7 +162,7 @@ void vizc_assert_fail(const char* where, const vizc_str* msg) {
 enum {
     RK_I8, RK_I16, RK_I32, RK_F32, RK_F64, RK_STRUCT, RK_ENUM, RK_STRING, RK_ARRAY, RK_FUNCTION, RK_U8, RK_U16,
     RK_U32, RK_I64, RK_U64, RK_BOOL, RK_DYNARRAY, RK_VOID, RK_HASHTABLE, RK_POINTER, RK_FILE, RK_DIR, RK_RAWPTR,
-    RK_UNION, RK_ATOMIC, RK_ATOMIC_FLAG, RK_MUTEX, RK_SEMAPHORE, RK_THREAD
+    RK_UNION, RK_ATOMIC, RK_ATOMIC_FLAG, RK_MUTEX, RK_SEMAPHORE, RK_THREAD, RK_INTERFACE
 };
 
 #define DUMP_SEEN 256 /* objects numbered for <see #k> */
@@ -216,7 +216,7 @@ static u32 rt_align_of(const vizc_reflect_type* t) {
 /* Shown on one line: numbers, strings, enums and the like (not structs, arrays, hashtables or pointers). */
 static i32 dump_is_inline(const vizc_reflect_type* t) {
     switch (t->type) {
-    case RK_STRUCT: case RK_UNION: case RK_ARRAY: case RK_DYNARRAY: case RK_HASHTABLE: case RK_POINTER: return 0;
+    case RK_STRUCT: case RK_UNION: case RK_ARRAY: case RK_DYNARRAY: case RK_HASHTABLE: case RK_POINTER: case RK_INTERFACE: return 0;
     default: return 1;
     }
 }
@@ -412,6 +412,18 @@ static void dump_value(rt_dump* d, const u8* p, const vizc_reflect_type* t, i32 
         }
         dump_text(d, "pointer -> ");
         dump_target(d, (const u8*)ptr->object, (const vizc_reflect_type*)ptr->type, depth);
+        return;
+    }
+    case RK_INTERFACE: { /* { object, vtable }: the vtable starts with the object's reflect_type */
+        const vizc_pointer* iv = (const vizc_pointer*)p;
+        if (!iv->object) {
+            vizc_str_append_str(&d->out, &t->name);
+            dump_text(d, " (empty)");
+            return;
+        }
+        vizc_str_append_str(&d->out, &t->name);
+        dump_text(d, " -> ");
+        dump_target(d, (const u8*)iv->object, *(const vizc_reflect_type* const*)iv->type, depth);
         return;
     }
     case RK_ARRAY: dump_items(d, p, t->count, t->itemType, depth); return;

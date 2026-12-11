@@ -1,0 +1,28 @@
+c.r = 3.0
+Circle: circle r=3.0 (27.0)
+center 1.5 2.0
+Square: square 3.0 big (9.0)
+Circle: circle r=3.0 (27.0)
+back.valid true r 3.0
+no.valid false
+pointer -> Circle
+via pointer 3.0
+named Circle
+total 40.0 of 3
+copy 4.0 27.0
+table 4.0
+valid false true
+after nullptr false
+holder 48.0 c.r 4.0
+holder 4.0
+Shape interface 5 methods
+  area -> f32
+  grow -> void
+  describe -> void
+  center -> Vec2
+  move -> void
+h = Shape -> #1 Square {
+  side: 3.0
+  label: "big"
+}
+h.valid false heap 4

@@ -1,0 +1,4 @@
+// expect: interface values have no '.w'; they have .valid, .type and Shape's methods
+interface Shape { f32 area(); };
+struct Box : Shape { f32 w; f32 area() { return w; }; };
+i32 main() { Box b; Shape s := b; f32 x = s.w; return 0; };

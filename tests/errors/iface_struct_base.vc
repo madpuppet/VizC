@@ -1,0 +1,4 @@
+// expect: 'Base' is a struct; a struct can only list interfaces after ':' (VIZC has no inheritance)
+struct Base { i32 x; };
+struct Box : Base { f32 w; };
+i32 main() { return 0; };

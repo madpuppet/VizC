@@ -165,6 +165,11 @@ void Parser::parseTopLevel(Module& m) {
         m.structs.push_back(parseStruct());
         return;
     }
+    // interface Name { method signatures };  ('interface' is only a keyword here, before a name and '{')
+    if (check(Tok::Ident) && peek().text == "interface" && peek(1).kind == Tok::Ident && peek(2).kind == Tok::LBrace) {
+        m.interfaces.push_back(parseInterface());
+        return;
+    }
     if (check(Tok::KwFunction)) {
         m.funcTypes.push_back(parseFuncType());
         return;
@@ -216,6 +221,15 @@ std::unique_ptr<StructDecl> Parser::parseStruct() {
                                                       : "after 'struct' (structs must be named)");
     s->name = name.text;
     s->loc = name.loc;
+    if (match(Tok::Colon)) { // struct Circle : Shape, Named { ... };  the interfaces it implements
+        do {
+            const Token& iface = expect(Tok::Ident, "for an interface name after ':'");
+            TypeRef t;
+            t.name = iface.text;
+            t.loc = iface.loc;
+            s->implements.push_back(std::move(t));
+        } while (match(Tok::Comma));
+    }
     expect(Tok::LBrace, s->isUnion ? "to open union body" : "to open struct body");
     while (!check(Tok::RBrace) && !check(Tok::Eof)) {
         if (match(Tok::Semi)) continue;
@@ -239,6 +253,37 @@ std::unique_ptr<StructDecl> Parser::parseStruct() {
     }
     expect(Tok::RBrace, "to close struct body");
     expect(Tok::Semi, "after struct declaration");
+    return s;
+}
+
+// interface Name { RET method(params); ... };  method signatures only: no fields and no bodies.
+std::unique_ptr<StructDecl> Parser::parseInterface() {
+    advance(); // 'interface'
+    auto s = std::make_unique<StructDecl>();
+    s->isInterface = true;
+    const Token& name = expect(Tok::Ident, "after 'interface'");
+    s->name = name.text;
+    s->loc = name.loc;
+    expect(Tok::LBrace, "to open interface body");
+    while (!check(Tok::RBrace) && !check(Tok::Eof)) {
+        if (match(Tok::Semi)) continue;
+        auto fn = std::make_unique<FuncDecl>();
+        fn->ret = parseType();
+        const Token& member = expect(Tok::Ident, "for an interface method name, as in 'f32 area();'");
+        if (!check(Tok::LParen))
+            fail(peek().loc, "an interface holds method signatures only, as in 'f32 area();'; it has no fields");
+        fn->name = member.text;
+        fn->loc = member.loc;
+        fn->params = parseParams();
+        if (check(Tok::LBrace))
+            fail(peek().loc, "interface method '" + fn->name + "' can't have a body; the structs that implement the "
+                             "interface give it one");
+        expect(Tok::Semi, "after interface method signature");
+        fn->owner = s.get();
+        s->methods.push_back(std::move(fn));
+    }
+    expect(Tok::RBrace, "to close interface body");
+    expect(Tok::Semi, "after interface declaration");
     return s;
 }
 

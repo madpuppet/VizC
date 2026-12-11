@@ -215,6 +215,26 @@ if (!f.valid) { print("not an f64\n"); };
   or used in arithmetic.
 - It doesn't keep its object alive, just like a reference.
 
+## Interfaces
+
+```c
+interface Shape { f32 area(); void grow(f32 by); };       // method signatures only
+struct Circle : Shape { f32 r = 1.0; f32 area() { return 3.0 * r * r; }; void grow(f32 by) { r += by; }; };
+void report(Shape s) { print("{} {}\n", s.type.name, s.area()); };
+Circle c = { 2.0 };
+Shape s := c;              // bind with := (refers to c, copies nothing); Shape s = c; is an error
+s.grow(1.0);               // Circle.grow on c, through the vtable
+report(c);                 // a struct binds to a Shape parameter, array<Shape> element, field or return value
+Circle &back := s;         // checked downcast: empty if s isn't a Circle
+pointer p := s;            // the object, typed as Circle
+```
+
+- A struct lists what it implements (`struct C : Shape, Named { ... };`); its methods must match the signatures exactly.
+  No inheritance, nothing added to the struct.
+- An interface value is 16 bytes like a `pointer`: `s.valid`, `s.type` (the object's `reflect_type&`), `s := nullptr;`,
+  `delete s;`. It can't bind a temporary, and doesn't keep its object alive.
+- Interface to interface goes through the struct: `Circle &c := s; Named n := c;`.
+
 ## Raw C pointers
 
 ```c

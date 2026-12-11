@@ -1,0 +1,4 @@
+// expect: an interface value refers to its object rather than copying it, so bind it with ':='
+interface Shape { f32 area(); };
+struct Box : Shape { f32 w; f32 area() { return w; }; };
+i32 main() { Box b; Shape s = b; return 0; };

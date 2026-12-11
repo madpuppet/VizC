@@ -63,7 +63,13 @@ private:
     std::string emitCast(const std::string& v, const Type* from, const Type* to);
     // A struct result is built at *dst (or a fresh slot), and its address returned.
     std::string emitCall(const FuncDecl& fn, const std::string* thisPtr, const std::vector<ExprPtr>& args,
-                         const std::string* dst = nullptr);
+                         const std::string* dst = nullptr, const std::string* callee = nullptr);
+    // Interfaces: s.m(args) through the vtable, the vtables themselves, and the reflect_type a vtable starts with.
+    std::string emitIfaceCall(const MethodCallExpr& c, const std::string* dst = nullptr);
+    void emitVTables(const Module& m);
+    std::string vtableName(const StructDecl& s, const StructDecl& iface) const;
+    std::string ifaceType(const std::string& value); // the reflect_type of an interface value's object, or null
+    bool usesIfaces_ = false;
     std::string emitCallTo(const TypeRef& ret, const std::string& callee, std::vector<std::string> ops,
                            const std::vector<std::string>& temps, const std::string* dst);
     std::string emitStructCall(const Expr& e, const std::string* dst);

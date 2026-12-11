@@ -1,0 +1,4 @@
+// expect: 'Box' doesn't implement Shape.area: add the method f32 area()
+interface Shape { f32 area(); };
+struct Box : Shape { f32 w; };
+i32 main() { return 0; };

@@ -1,0 +1,5 @@
+// expect: cannot convert Shape to Named
+interface Shape { f32 area(); };
+interface Named { i32 id(); };
+struct Box : Shape, Named { f32 w; f32 area() { return w; }; i32 id() { return 1; }; };
+i32 main() { Box b; Shape s := b; Named n := s; return 0; };

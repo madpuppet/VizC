@@ -54,6 +54,10 @@ private:
     bool coerce(ExprPtr& e, const Type* to, const std::string& context);
     bool bindReference(ExprPtr& e, const Type* to, const std::string& context);
     bool bindPointer(ExprPtr& e, const std::string& context, bool raw = false, const Type* target = nullptr);
+    // Shape s := circle; (and a Shape argument, element or return value): a struct whose declaration lists the
+    // interface becomes an interface value referring to it. Also nullptr (empty) and another Shape (a copy).
+    bool bindInterface(ExprPtr& e, const Type* iface, const std::string& context);
+    void checkInterfaces(Module& m); // each struct's ': Shape, Named' list against the interfaces' methods
     bool requireValue(Expr& e, const char* what);
     bool isLValue(const Expr& e) const { return e.cat != ValueCat::Value; } // can be referred to (maybe read-only)
     void checkArgs(std::vector<ExprPtr>& args, FuncDecl& fn, SourceLoc loc);
@@ -63,6 +67,7 @@ private:
 
     Diagnostics& diag_;
     std::unordered_map<std::string, StructDecl*> structs_;
+    std::unordered_map<std::string, StructDecl*> interfaces_; // interface Name { ... };
     std::unordered_map<std::string, FuncTypeDecl*> funcTypes_;
     std::unordered_map<std::string, EnumDecl*> enums_;
     std::unordered_map<std::string, TypedefDecl*> typedefs_;

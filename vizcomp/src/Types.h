@@ -9,7 +9,7 @@ struct FuncTypeDecl;
 struct EnumDecl;
 
 enum class TypeKind { Void, I8, U8, I16, U16, I32, U32, I64, U64, F32, F64, Bool, String, Array, DynArray, Struct, Function, Enum, HashTable, Pointer, File, Dir, RawPtr,
-                      Atomic, AtomicFlag, Mutex, Semaphore, Thread, LockGuard };
+                      Atomic, AtomicFlag, Mutex, Semaphore, Thread, LockGuard, Interface };
 
 // Built-in types are singletons; struct and function types are owned by their declarations,
 // so types compare by pointer.
@@ -44,6 +44,10 @@ struct Type {
     bool isGrowable() const { return kind == TypeKind::DynArray || kind == TypeKind::String; }
     bool isHashTable() const { return kind == TypeKind::HashTable; } // hashtable<T>: size, capacity, slots
     bool isPointer() const { return kind == TypeKind::Pointer; }
+    // An interface value (interface Shape { ... }; then Shape s := circle;): 16 bytes, the object's address (0 when
+    // empty) and the address of the vtable for the object's struct (whose first word is that struct's reflect_type).
+    // structDecl is the interface's declaration.
+    bool isInterface() const { return kind == TypeKind::Interface; }
     // file and dir: the platform's native handle (on Windows a HANDLE), empty (null) until opened.
     bool isFile() const { return kind == TypeKind::File; }
     bool isHandle() const { return kind == TypeKind::File || kind == TypeKind::Dir; }

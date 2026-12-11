@@ -728,6 +728,62 @@ i32 useIt()
     `p := x;` also works on a pointer field or element (`h.target := dog;`). A global pointer starts empty.
   * Like a reference, a pointer doesn't keep its object alive: don't use it after the object's block ends,
     or after the array or hashtable holding the object grows or removes it.
+* **Interfaces:** an `interface` is a named set of method signatures. A struct implements one by listing it after its
+  name, and an interface value refers to any object whose struct does, calling its methods through a table
+  (a vtable). Structs keep their own layout: nothing is added to them.
+  ```c
+  interface Shape
+  {
+      f32 area();
+      void grow(f32 by);
+  };
+
+  struct Circle : Shape            // a struct lists the interfaces it implements (any number: Shape, Named)
+  {
+      f32 r = 1.0;
+      f32 area() { return 3.0 * r * r; };
+      void grow(f32 by) { r += by; };
+  };
+
+  void report(Shape s) { print("{} has area {}\n", s.type.name, s.area()); };
+
+  Circle c = { 2.0 };
+  Shape s := c;                    // := binds: s refers to c (nothing is copied)
+  s.grow(1.0);                     // calls Circle.grow on c
+  report(c);                       // "Circle has area 27": a Circle binds to a Shape parameter
+  Circle &back := s;               // checked when it runs: empty if s doesn't refer to a Circle
+  pointer p := s;                  // the object, typed as Circle
+  array<Shape> list;
+  list.append(c);                  // elements, fields and hashtable items bind the same way
+  Shape h := new Circle { 1.0 };
+  delete h;                        // frees the object (and what it owns) through its vtable
+  ```
+  * `interface Name { ... };` holds method signatures only: no fields and no bodies. A method can't be called
+    `reflect`, `valid` or `type`.
+  * `struct Circle : Shape, Named { ... };` promises the methods. The compiler checks them there: each must have
+    exactly the interface's signature (the same parameter and return types, and the same `&`s). There's no
+    inheritance: nothing else comes from the interface.
+  * An interface value is 16 bytes, like a `pointer`: the object's address (0 when empty) and the address of the
+    vtable for its struct. A vtable holds the struct's `reflect_type`, its drop function, and the struct's method for
+    each of the interface's methods, so a call is one load and an indirect call to the struct's own method (which is
+    what the heat map and profiler count).
+  * `Shape s := x;` (and `s := x;` on a variable, field or element) binds s to x, a variable, field, element,
+    reference's object, `this` or `new` object whose struct lists `Shape`. `Shape s = x;` with a struct is an error:
+    an interface value refers to its object rather than copying it. `t = s;`, `t := s;` and `Shape t = s;` copy
+    another `Shape`, and `s := nullptr;` empties one.
+  * A struct passed as a `Shape` argument, appended or inserted into an `array<Shape>` or `hashtable<Shape>`, listed
+    in a `{ ... }` for a `Shape` field or element, or returned from a `Shape` function binds the same way. It can't
+    be a temporary.
+  * `s.valid` is `true` if it refers to something, `s.type` is its object's `reflect_type&` (`Circle`; empty when
+    `s` is), and `s.reflect` is `Shape`'s own (`ReflectionType.interface`, with its methods).
+  * `Circle &c := s;` is checked when it runs, like a reference bound to a `pointer`: c refers to s's object if it's
+    a `Circle`, and is empty otherwise. `pointer p := s;` points at the object, typed as its struct. To go from one
+    interface to another, go through the struct: `Circle &c := s; Named n := c;`.
+  * `delete s;` frees a `new` object through an interface value and empties it.
+  * Interface values can be locals, parameters, return values, struct fields, array elements, hashtable items,
+    lambda captures and globals (which start empty). Like a reference, one doesn't keep its object alive.
+  * Each file has its own vtables and reflection data, so a downcast or `s.type` check is reliable within one file of
+    a multi-file program; calls through an interface work across files.
 * **Raw C pointers:** a `rawptr` is a plain 8-byte C pointer (`void*`), for passing pointers to and from
   `extern` functions such as `HeapAlloc`, `SDL_CreateWindow` or `GetModuleHandleA`.
   ```c
@@ -931,12 +987,12 @@ i32 useIt()
     They work as variables, parameters, return values, struct fields (with defaults), globals and
     array elements. One that isn't initialised starts at 0, even if no entry is 0.
 * **Reflection:** `x.reflect` gives the `reflect_type` of x's type, and so does `MyStruct.reflect` (for
-  any struct, enum or function type name). The expression isn't evaluated, so `arr[100].reflect` is fine.
+  any struct, interface, enum or function type name). The expression isn't evaluated, so `arr[100].reflect` is fine.
   Every type the compiler knows has a unique `i32` id, and the compiler builds the data as constants:
   ```
   enum ReflectionType { i8, i16, i32, f32, f64, struct, enum, string, array, function,
                         u8, u16, u32, i64, u64, bool, dynarray, void, hashtable, pointer, file, dir,
-                          rawptr, union, atomic, atomic_flag, mutex, semaphore, thread };
+                          rawptr, union, atomic, atomic_flag, mutex, semaphore, thread, interface };
 
   struct reflect_member     { string name; reflect_type &type; i32 offset; bool isRef; };   // offset in bytes;
                                                        // isRef: a reference field (8 bytes: the address), type is its target's
@@ -958,7 +1014,8 @@ i32 useIt()
       reflect_type &returnType;      // function types: the return type (void too); otherwise empty
       array<reflect_param> params;   // function types: the parameters, in order
       bool itemIsRef;                // hashtable<T&>: the items are references
-      array<reflect_method> methods; // structs: their methods, in order; globals: the functions
+      array<reflect_method> methods; // structs and interfaces: their methods, in order (an interface's have id -1);
+                                     // globals: the functions
   };
 
   Particle p;

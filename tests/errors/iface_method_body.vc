@@ -1,0 +1,3 @@
+// expect: interface method 'area' can't have a body
+interface Shape { f32 area() { return 1.0; }; };
+i32 main() { return 0; };

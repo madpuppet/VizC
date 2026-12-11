@@ -1,0 +1,4 @@
+// expect: 'Box.area' doesn't match Shape.area: expected f32 area(), found f64 area()
+interface Shape { f32 area(); };
+struct Box : Shape { f32 w; f64 area() { return 1.0; }; };
+i32 main() { return 0; };

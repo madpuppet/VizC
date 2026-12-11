@@ -1,0 +1,4 @@
+// expect: an interface value already refers to its object, so use one directly: Shape s := ...;
+interface Shape { f32 area(); };
+struct Box : Shape { f32 w; f32 area() { return w; }; };
+i32 main() { Box b; Shape &r := b; return 0; };

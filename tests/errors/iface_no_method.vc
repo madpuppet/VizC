@@ -1,0 +1,4 @@
+// expect: interface 'Shape' has no method 'volume'; it has area
+interface Shape { f32 area(); };
+struct Box : Shape { f32 w; f32 area() { return w; }; f32 volume() { return w; }; };
+i32 main() { Box b; Shape s := b; f32 v = s.volume(); return 0; };

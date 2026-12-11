@@ -320,6 +320,19 @@ static void insp_node(i32 depth, i32 maxDepth, const char* name, i32 nameLen, co
         if (deeper) insp_node(depth + 1, maxDepth, "*", 1, (const u8*)ptr->object, pt, 1);
         return;
     }
+    case RK_INTERFACE: { /* { object, vtable }: the vtable starts with the object's struct's reflect_type */
+        const vizc_pointer* iv = (const vizc_pointer*)p;
+        if (!iv->object || !iv->type || !insp_readable(iv->type, sizeof(void*))) {
+            out_text("(empty)\n");
+            return;
+        }
+        const vizc_reflect_type* it = *(const vizc_reflect_type* const*)iv->type;
+        out_text("-> ");
+        if (it && insp_readable(it, sizeof *it)) out_str(&it->name);
+        out_nl();
+        if (deeper) insp_node(depth + 1, maxDepth, "*", 1, (const u8*)iv->object, it, 1);
+        return;
+    }
     default: out_nl(); return;
     }
 }

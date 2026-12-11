@@ -180,6 +180,8 @@ bool Sema::resolveType(TypeRef& t, const char* context, bool allowVoid, bool all
         auto it = structs_.find(t.name);
         if (it != structs_.end()) {
             t.type = &it->second->type;
+        } else if (auto in = interfaces_.find(t.name); in != interfaces_.end()) {
+            t.type = &in->second->type;
         } else if (auto ft = funcTypes_.find(t.name); ft != funcTypes_.end()) {
             t.type = &ft->second->type;
         } else if (auto en = enums_.find(t.name); en != enums_.end()) {
@@ -203,7 +205,7 @@ bool Sema::resolveType(TypeRef& t, const char* context, bool allowVoid, bool all
     if (t.type->isString()) module_->usesStrings = true;
     if (t.type->isSync()) module_->usesSync = true;
     if (t.type->kind == TypeKind::Thread) module_->usesStrings = true; // start takes a name
-    if (t.type->isPointer()) { // a pointer holds a reflect_type
+    if (t.type->isPointer() || t.type->isInterface()) { // a pointer holds a reflect_type, as an interface's vtable does
         module_->usesReflection = module_->usesStrings = module_->usesArrays = true;
         seeType(t.type);
     }
@@ -340,6 +342,7 @@ bool Sema::typeMember(ExprPtr& e) {
     if (m.member == "reflect") {
         const Type* t = nullptr;
         if (auto st = structs_.find(name); st != structs_.end()) t = &st->second->type;
+        else if (auto in = interfaces_.find(name); in != interfaces_.end()) t = &in->second->type;
         else if (auto en = enums_.find(name); en != enums_.end()) t = &en->second->type;
         else if (auto ft = funcTypes_.find(name); ft != funcTypes_.end()) t = &ft->second->type;
         if (!t) return false;
@@ -425,7 +428,7 @@ std::string containerMethodList(const Type* t) {
 //
 // enum ReflectionType { i8, i16, i32, f32, f64, struct, enum, string, array, function,
 //                       u8, u16, u32, i64, u64, bool, dynarray, void, hashtable, pointer, file, dir, rawptr,
-//                       union, atomic, atomic_flag, mutex, semaphore, thread };
+//                       union, atomic, atomic_flag, mutex, semaphore, thread, interface };
 // struct reflect_member     { string name; reflect_type &type; i32 offset; bool isRef; };
 // struct reflect_enum_entry { string name; i64 value; };
 // struct reflect_param      { string name; reflect_type &type; bool isRef; };
@@ -438,7 +441,7 @@ std::string containerMethodList(const Type* t) {
 void Sema::makeReflectionTypes(Module& m) {
     static const char* kinds[] = {"i8", "i16", "i32", "f32", "f64", "struct", "enum", "string", "array",
                                   "function", "u8", "u16", "u32", "i64", "u64", "bool", "dynarray", "void", "hashtable", "pointer", "file", "dir", "rawptr", "union",
-                                  "atomic", "atomic_flag", "mutex", "semaphore", "thread"};
+                                  "atomic", "atomic_flag", "mutex", "semaphore", "thread", "interface"};
     auto en = std::make_unique<EnumDecl>();
     en->name = "ReflectionType";
     for (size_t i = 0; i < std::size(kinds); ++i) {
@@ -531,6 +534,7 @@ void Sema::assignReflectIds(Module& m) {
     for (auto& e : m.builtinEnums) add(&e->type);
     for (auto& s : m.builtinStructs) add(&s->type);
     for (auto& s : m.structs) add(&s->type);
+    for (auto& s : m.interfaces) add(&s->type);
     for (auto& e : m.enums) add(&e->type);
     for (auto& td : m.typedefs) add(&td->type);
     for (auto& f : m.funcTypes) add(&f->type);
@@ -942,10 +946,23 @@ void Sema::collect(Module& m) {
         s->type.llvmName = "%" + s->name;
         s->type.structDecl = s.get();
     }
+    // interface Name { ... };  an interface value is 16 bytes, laid out like a pointer: { object, vtable }.
+    for (auto& in : m.interfaces) {
+        if (structs_.count(in->name) || !interfaces_.emplace(in->name, in.get()).second) {
+            diag_.error(in->loc, "type '" + in->name + "' is already declared");
+            continue;
+        }
+        in->type.kind = TypeKind::Interface;
+        in->type.name = in->name;
+        in->type.llvmName = "%vizc.ptr";
+        in->type.bits = 128;
+        in->type.align = 8;
+        in->type.structDecl = in.get();
+    }
 
     // typedef Name : Base; a distinct type laid out (and passed to C) exactly like Base, an integer, float or rawptr.
     for (auto& td : m.typedefs) {
-        if (structs_.count(td->name) || !typedefs_.emplace(td->name, td.get()).second) {
+        if (structs_.count(td->name) || interfaces_.count(td->name) || !typedefs_.emplace(td->name, td.get()).second) {
             diag_.error(td->loc, "type '" + td->name + "' is already declared");
             continue;
         }
@@ -964,7 +981,7 @@ void Sema::collect(Module& m) {
     // Enums: "enum Color { red, green };", stored as 4-byte integers. Their values are worked out here,
     // since they only use literals and earlier entries.
     for (auto& en : m.enums) {
-        if (structs_.count(en->name) || typedefs_.count(en->name) || !enums_.emplace(en->name, en.get()).second) {
+        if (structs_.count(en->name) || interfaces_.count(en->name) || typedefs_.count(en->name) || !enums_.emplace(en->name, en.get()).second) {
             diag_.error(en->loc, "type '" + en->name + "' is already declared");
             continue;
         }
@@ -1020,7 +1037,7 @@ void Sema::collect(Module& m) {
 
     // Function types: "function i32 Callback(i32);"
     for (auto& f : m.funcTypes) {
-        if (structs_.count(f->name) || enums_.count(f->name) || !funcTypes_.emplace(f->name, f.get()).second) {
+        if (structs_.count(f->name) || interfaces_.count(f->name) || enums_.count(f->name) || !funcTypes_.emplace(f->name, f.get()).second) {
             diag_.error(f->loc, "type '" + f->name + "' is already declared");
             continue;
         }
@@ -1064,6 +1081,20 @@ void Sema::collect(Module& m) {
             declareFunction(*meth);
         }
     }
+
+    // Interface methods: signatures only, checked like a struct method's.
+    for (auto& in : m.interfaces) {
+        for (auto& meth : in->methods) {
+            if (in->findMethod(meth->name) != meth.get())
+                diag_.error(meth->loc, "duplicate method '" + meth->name + "' in interface '" + in->name +
+                                           "' (overloading is not supported)");
+            if (meth->name == "reflect" || meth->name == "valid" || meth->name == "type")
+                diag_.error(meth->loc, "an interface method can't be called '" + meth->name + "': s." + meth->name +
+                                           " is built in");
+            declareFunction(*meth);
+        }
+    }
+    checkInterfaces(m);
 
     // A union holds plain data: nothing records which field is in use, so nothing could know what to copy or
     // free. Its fields start zeroed, so they have no defaults. (Checked once every struct's fields are known.)
@@ -1112,6 +1143,7 @@ void Sema::collect(Module& m) {
                 t.isRef = true;
         }
         if (structs_.count(fn->name)) diag_.error(fn->loc, "'" + fn->name + "' is already a struct name");
+        if (interfaces_.count(fn->name)) diag_.error(fn->loc, "'" + fn->name + "' is already an interface name");
         if (funcTypes_.count(fn->name)) diag_.error(fn->loc, "'" + fn->name + "' is already a function type name");
         if (claimIrName(fn->name, fn->loc, "function '" + fn->name + "'")) funcs_[fn->name] = fn.get();
         declareFunction(*fn);
@@ -1244,7 +1276,7 @@ void Sema::collect(Module& m) {
         g->sym.isRef = g->type.isRef;
         g->sym.storage = VarSymbol::Storage::Global;
         g->sym.irName = "@" + g->name;
-        if (structs_.count(g->name) || funcTypes_.count(g->name))
+        if (structs_.count(g->name) || interfaces_.count(g->name) || funcTypes_.count(g->name))
             diag_.error(g->loc, "'" + g->name + "' is already a type name");
         if (claimIrName(g->name, g->loc, "global '" + g->name + "'")) globals_[g->name] = &g->sym;
     }
@@ -1267,6 +1299,93 @@ void Sema::declareFunction(FuncDecl& fn) {
             if (fn.params[j].name == p.name) diag_.error(p.loc, "duplicate parameter '" + p.name + "'");
     }
     checkByValueParams(fn);
+}
+
+// struct Circle : Shape, Named { ... };  Each listed name must be an interface, and the struct must have every one of
+// its methods with exactly the same signature (VIZC has no implicit conversions, so neither do interfaces). One method
+// can satisfy several interfaces; two listed interfaces can't want different signatures under one name.
+void Sema::checkInterfaces(Module& m) {
+    auto sigText = [](const FuncDecl& fn) {
+        auto spell = [](const TypeRef& t) { return (t.type ? t.type->name : t.name) + (t.isRef ? " &" : ""); };
+        std::string s = spell(fn.ret) + " " + fn.name + "(";
+        for (size_t i = 0; i < fn.params.size(); ++i)
+            s += (i ? ", " : "") + spell(fn.params[i].type) + (fn.params[i].type.isRef ? "" : " ") + fn.params[i].name;
+        return s + ")";
+    };
+    auto sameType = [](const TypeRef& a, const TypeRef& b) { return a.type == b.type && a.isRef == b.isRef; };
+    for (auto& s : m.structs) {
+        for (auto& ref : s->implements) {
+            auto it = interfaces_.find(ref.name);
+            if (it == interfaces_.end()) {
+                diag_.error(ref.loc, structs_.count(ref.name)
+                                         ? "'" + ref.name + "' is a struct; a struct can only list interfaces after ':' "
+                                               "(VIZC has no inheritance)"
+                                         : "unknown interface '" + ref.name + "'");
+                continue;
+            }
+            StructDecl* in = it->second;
+            if (std::find(s->interfaces.begin(), s->interfaces.end(), in) != s->interfaces.end()) {
+                diag_.error(ref.loc, "'" + s->name + "' lists interface '" + in->name + "' twice");
+                continue;
+            }
+            s->interfaces.push_back(in);
+            for (auto& want : in->methods) {
+                if (!want->ret.type) continue; // its own error was reported
+                FuncDecl* have = s->findMethod(want->name);
+                if (!have) {
+                    diag_.error(ref.loc, "'" + s->name + "' doesn't implement " + in->name + "." + want->name +
+                                             ": add the method " + sigText(*want));
+                    continue;
+                }
+                bool same = have->ret.type && sameType(have->ret, want->ret) && have->params.size() == want->params.size();
+                for (size_t i = 0; same && i < want->params.size(); ++i)
+                    same = sameType(have->params[i].type, want->params[i].type);
+                if (!same)
+                    diag_.error(have->loc, "'" + s->name + "." + want->name + "' doesn't match " + in->name + "." +
+                                               want->name + ": expected " + sigText(*want) + ", found " + sigText(*have));
+            }
+        }
+    }
+}
+
+bool Sema::bindInterface(ExprPtr& e, const Type* iface, const std::string& context) {
+    if (!e->type || !iface) return false;
+    if (e->kind == ExprKind::NullPtr) { // s := nullptr; empties it
+        e->type = iface;
+        return true;
+    }
+    if (e->type == iface) return true; // another Shape: a copy, referring to the same object
+    if (e->type->isInterface()) {
+        diag_.error(e->loc, "cannot convert " + e->type->name + " to " + iface->name + " in " + context +
+                                "; bind a reference to the struct first (MyStruct &x := s;), then convert that");
+        return false;
+    }
+    const StructDecl* in = iface->structDecl;
+    if (!e->type->isStruct() || e->type->structDecl->builtin) {
+        diag_.error(e->loc, context + " is a " + iface->name + " and can refer to a struct that implements it, not to " +
+                                e->type->name);
+        return false;
+    }
+    const StructDecl* sd = e->type->structDecl;
+    if (std::find(sd->interfaces.begin(), sd->interfaces.end(), in) == sd->interfaces.end()) {
+        diag_.error(e->loc, "'" + sd->name + "' doesn't implement " + in->name + ", so it can't be " + context +
+                                "; list it in the struct's declaration: struct " + sd->name + " : " + in->name + " { ... };");
+        return false;
+    }
+    if (!isLValue(*e)) {
+        diag_.error(e->loc, context + " must refer to a variable, field, element or new object, not a temporary value");
+        return false;
+    }
+    seeType(e->type); // the vtable starts with the struct's reflect_type
+    module_->usesReflection = module_->usesStrings = module_->usesArrays = true;
+    std::pair<const StructDecl*, const StructDecl*> vt{sd, in};
+    if (std::find(module_->vtables.begin(), module_->vtables.end(), vt) == module_->vtables.end())
+        module_->vtables.push_back(vt);
+    SourceLoc loc = e->loc;
+    auto conv = std::make_unique<IfaceExpr>(loc, std::move(e), iface);
+    conv->impl = sd;
+    e = std::move(conv);
+    return true;
 }
 
 // A struct passed to or returned from a C function by value is copied byte for byte, so it must be plain data:
@@ -1452,6 +1571,13 @@ void Sema::checkStmt(Stmt& s) {
         } else if (d.init && d.initIsBind && typeOk && (d.type.type->isPointer() || d.type.type->isRawPtr())) {
             checkExpr(d.init); // pointer p := object; rawptr p := object;
             bindPointer(d.init, d.type.type->name + " '" + d.name + "'", d.type.type->isRawPtr(), d.type.type);
+        } else if (d.init && d.initIsBind && typeOk && d.type.type->isInterface()) {
+            checkExpr(d.init); // Shape s := circle;
+            bindInterface(d.init, d.type.type, d.type.type->name + " '" + d.name + "'");
+        } else if (d.init && typeOk && d.type.type->isInterface() && d.init->kind != ExprKind::InitList &&
+                   d.init->kind != ExprKind::Lambda && (checkExpr(d.init), d.init->type && d.init->type->isStruct())) {
+            diag_.error(d.init->loc, "an interface value refers to its object rather than copying it, so bind it with "
+                                     "':=': " + d.type.type->name + " " + d.name + " := ...;");
         } else if (d.init && d.initIsBind) {
             diag_.error(d.init->loc, "':=' binds references and pointers, and '" + d.name + "' is not one; use '='");
         } else if (d.init && d.init->kind == ExprKind::InitList) {
@@ -1459,7 +1585,7 @@ void Sema::checkStmt(Stmt& s) {
         } else if (d.init && d.init->kind == ExprKind::Lambda) {
             if (typeOk) storeLambda(d.init, d.type.type, "'" + d.name + "'");
         } else if (d.init) {
-            checkExpr(d.init);
+            if (!(typeOk && d.type.type->isInterface())) checkExpr(d.init); // an interface's was checked above
             if (typeOk) coerce(d.init, d.type.type, "initialiser of '" + d.name + "'");
         }
         d.sym.name = d.name;
@@ -1502,6 +1628,17 @@ void Sema::checkStmt(Stmt& s) {
               static_cast<VarRefExpr&>(*a.target).sym->isRef)) {
             // p := object; points p at it (a pointer or rawptr field or element too)
             bindPointer(a.value, "the " + a.target->type->name, a.target->type->isRawPtr(), a.target->type);
+            break;
+        }
+        if (a.isBind && a.target->type->isInterface() && isLValue(*a.target) &&
+            !(a.target->kind == ExprKind::VarRef && static_cast<VarRefExpr&>(*a.target).sym &&
+              static_cast<VarRefExpr&>(*a.target).sym->isRef)) {
+            bindInterface(a.value, a.target->type, "the " + a.target->type->name); // s := object; (a field or element too)
+            break;
+        }
+        if (!a.isBind && a.compound.empty() && a.target->type->isInterface() && a.value->type && a.value->type->isStruct()) {
+            diag_.error(a.loc, "an interface value refers to its object rather than copying it, so bind it with ':=': "
+                               "s := object;");
             break;
         }
         if (a.isBind && isRefField(*a.target)) { // node.next := other; re-points a reference field
@@ -1559,7 +1696,7 @@ void Sema::checkStmt(Stmt& s) {
         bool refVar = t.kind == ExprKind::VarRef && static_cast<const VarRefExpr&>(t).sym &&
                       static_cast<const VarRefExpr&>(t).sym->isRef &&
                       static_cast<const VarRefExpr&>(t).sym->storage != VarSymbol::Storage::Capture;
-        bool pointerVar = t.type->isPointer() && isLValue(t) && t.cat != ValueCat::ReadOnly && !refVar;
+        bool pointerVar = (t.type->isPointer() || t.type->isInterface()) && isLValue(t) && t.cat != ValueCat::ReadOnly && !refVar;
         if (isRefField(t) && static_cast<const MemberExpr&>(t).object->cat == ValueCat::ReadOnly) {
             diag_.error(t.loc, "delete can't take a field of read-only data built by the compiler");
             break;
@@ -1569,7 +1706,7 @@ void Sema::checkStmt(Stmt& s) {
                                "it empties; bind anything else to one first, as in T &r := ...; delete r;");
             break;
         }
-        if (pointerVar) module_->usesReflection = module_->usesStrings = module_->usesArrays = true;
+        if (pointerVar && t.type->isPointer()) module_->usesReflection = module_->usesStrings = module_->usesArrays = true;
         module_->usesNew = true;
         break;
     }
@@ -2107,6 +2244,10 @@ bool Sema::requireValue(Expr& e, const char* what) {
         diag_.error(e.loc, std::string("a pointer cannot be used as ") + what + "; bind a reference to it first: MyType &r := p;");
         return false;
     }
+    if (e.type->isInterface()) {
+        diag_.error(e.loc, "an interface value (" + e.type->name + ") cannot be used as " + what + "; call one of its methods");
+        return false;
+    }
     if (e.type->isHandle()) {
         diag_.error(e.loc, "a " + e.type->name + " cannot be used as " + what + "; it's only passed to the " + e.type->name +
                                "_... functions" + (e.type->isFile() ? " and fprint" : "") + ", and x.is_open() tests it");
@@ -2124,6 +2265,10 @@ bool Sema::coerce(ExprPtr& e, const Type* to, const std::string& context) {
                             "be the value of " + context);
         return false;
     }
+    // A struct (or nullptr) passed, stored or returned as an interface value refers to it: Shape arguments,
+    // array<Shape> elements and items, and return values.
+    if (to->isInterface() && (e->kind == ExprKind::NullPtr || (e->type->isStruct() && !e->type->structDecl->builtin)))
+        return bindInterface(e, to, context);
     if (e->kind == ExprKind::NullPtr) { // null for any rawptr or handle typedef, empty for a pointer; nothing else
         if (to->isRawPtr() || to->isPointer()) {
             e->type = to;
@@ -2163,7 +2308,8 @@ bool Sema::coerce(ExprPtr& e, const Type* to, const std::string& context) {
     }
     if (e->type->isStruct() || to->isStruct() || e->type->isFunction() || to->isFunction() || e->type->isString() ||
         to->isString() || e->type->isArray() || to->isArray() || e->type->isDynArray() || to->isDynArray() ||
-        e->type->isHashTable() || to->isHashTable() || e->type->isPointer() || to->isPointer() || e->type->isHandle() || to->isHandle() || e->type->isRawPtr() || to->isRawPtr()) {
+        e->type->isHashTable() || to->isHashTable() || e->type->isPointer() || to->isPointer() || e->type->isHandle() || to->isHandle() || e->type->isRawPtr() || to->isRawPtr() ||
+        e->type->isInterface() || to->isInterface()) {
         diag_.error(e->loc, "cannot convert " + e->type->name + " to " + to->name + " in " + context);
         return false;
     }
@@ -2248,6 +2394,29 @@ bool Sema::bindReference(ExprPtr& e, const Type* to, const std::string& context)
         e->cat = ValueCat::Ref;
         return true;
     }
+    if (e->type->isInterface() && to && to != e->type) {
+        // Circle &c := s; is checked when it runs: c refers to s's object if it's a Circle, and is empty otherwise.
+        const StructDecl* in = e->type->structDecl;
+        if (to->isInterface() || !to->isStruct() ||
+            std::find(to->structDecl->interfaces.begin(), to->structDecl->interfaces.end(), in) ==
+                to->structDecl->interfaces.end()) {
+            diag_.error(e->loc, context + " has type " + to->name + "& and can't refer to the object of a " + e->type->name +
+                                    (to->isStruct() && !to->isInterface()
+                                         ? ", since " + to->name + " doesn't implement " + in->name
+                                         : "; a " + e->type->name + " refers to a struct that implements it"));
+            return false;
+        }
+        seeType(to);
+        SourceLoc loc = e->loc;
+        e = std::make_unique<PtrDerefExpr>(loc, std::move(e), to);
+        e->cat = ValueCat::Ref;
+        return true;
+    }
+    if (to && to->isInterface() && e->type != to && e->type->isStruct()) {
+        diag_.error(e->loc, context + " is a reference to a " + to->name + " value; an interface value already refers to its "
+                                      "object, so use one directly: " + to->name + " s := ...;");
+        return false;
+    }
     if (e->type->isPointer() && to && !to->isPointer()) {
         // T &r := p; is checked when it runs: r refers to p's object if p points at a T, and is empty otherwise.
         seeType(to);
@@ -2294,6 +2463,13 @@ bool Sema::bindPointer(ExprPtr& e, const std::string& context, bool raw, const T
         return false;
     }
     if (raw ? e->type->isRawPtr() : e->type->isPointer()) return true;
+    if (!raw && e->type->isInterface()) { // pointer p := s; points at s's object, typed as its struct
+        SourceLoc loc = e->loc;
+        auto conv = std::make_unique<IfaceExpr>(loc, std::move(e), Type::pointer());
+        conv->toPointer = true;
+        e = std::move(conv);
+        return true;
+    }
     if (!isLValue(*e)) {
         diag_.error(e->loc, context + " must point at a variable, field or element, not a temporary value");
         return false;
@@ -2469,7 +2645,8 @@ void Sema::checkExprKind(ExprPtr& e) {
                 isRef = static_cast<MethodCallExpr&>(*m.object).hashMethod == MethodCallExpr::HashMethod::Find;
             }
             if (isRefCall(*m.object)) isRef = true; // find(x).valid: did it return an empty reference?
-            if (m.object->type->isPointer() || m.object->type->isRawPtr()) isRef = true; // p.valid: non-null?
+            if (m.object->type->isPointer() || m.object->type->isRawPtr() || m.object->type->isInterface())
+                isRef = true; // p.valid, s.valid: non-null?
             if (m.object->kind == ExprKind::Member && static_cast<MemberExpr&>(*m.object).pointerType) isRef = true;
             if (!isRef) {
                 diag_.error(m.loc, "'.valid' tests a reference, and this is a " + m.object->type->name +
@@ -2492,6 +2669,19 @@ void Sema::checkExprKind(ExprPtr& e) {
             if (m.member != "type") {
                 diag_.error(m.loc, "pointers have no '." + m.member + "'; use .valid or .type, or bind a reference: " +
                                        "MyType &r := p;");
+                break;
+            }
+            m.pointerType = true;
+            m.type = reflectType_;
+            break;
+        }
+        if (m.object->type->isInterface()) { // s.type: the reflect_type& of its object's struct (empty if s is)
+            if (m.member != "type") {
+                const StructDecl* in = m.object->type->structDecl;
+                diag_.error(m.loc, in->findMethod(m.member)
+                                       ? "'" + m.member + "' is a method of " + in->name + "; call it with ()"
+                                       : "interface values have no '." + m.member + "'; they have .valid, .type and " +
+                                             in->name + "'s methods");
                 break;
             }
             m.pointerType = true;
@@ -3046,6 +3236,22 @@ void Sema::checkExprKind(ExprPtr& e) {
             c.type = c.fn->ret.type ? c.fn->ret.type : Type::i32();
             break;
         }
+        if (c.object->type->isInterface()) { // s.area(): through the vtable, on s's object
+            const StructDecl* in = c.object->type->structDecl;
+            c.fn = c.method.empty() ? nullptr : in->findMethod(c.method);
+            if (!c.fn) {
+                std::string list;
+                for (size_t i = 0; i < in->methods.size(); ++i) list += (i ? ", " : "") + in->methods[i]->name;
+                diag_.error(c.loc, c.method.empty() ? "an interface value can't be called like a function; call one of its methods"
+                                                    : "interface '" + in->name + "' has no method '" + c.method + "'" +
+                                                          (list.empty() ? std::string() : "; it has " + list));
+                for (auto& a : c.args) checkExpr(a);
+                break;
+            }
+            checkArgs(c.args, *c.fn, c.loc);
+            c.type = c.fn->ret.type ? c.fn->ret.type : Type::i32();
+            break;
+        }
         if (!c.object->type->isStruct()) {
             if (c.method.empty())
                 diag_.error(c.loc, "a value of type " + c.object->type->name + " can't be called like a function");
@@ -3137,6 +3343,7 @@ void Sema::checkExprKind(ExprPtr& e) {
     case ExprKind::Reflect:
     case ExprKind::Valid:
     case ExprKind::PtrDeref:
+    case ExprKind::Iface:
     case ExprKind::Format: break;
 
     case ExprKind::Lambda:

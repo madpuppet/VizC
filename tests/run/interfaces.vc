@@ -1,0 +1,123 @@
+// Interfaces: declaring, implementing (explicitly), binding, calling through the vtable, downcasts, pointers,
+// arrays, fields, hashtables, delete through an interface, and reflection.
+struct Vec2 { f32 x; f32 y; };
+
+interface Shape
+{
+    f32 area();
+    void grow(f32 by);
+    void describe(string &out);
+    Vec2 center();                 // a struct returned through the vtable
+    void move(Vec2 by);            // a struct passed by value through the vtable
+};
+
+interface Named
+{
+    void name(string &out);
+};
+
+struct Circle : Shape, Named
+{
+    f32 r = 1.0;
+    Vec2 at;
+    f32 area() { return 3.0 * r * r; };
+    void grow(f32 by) { r += by; };
+    void describe(string &out) { out = string.format("circle r={}", r); };
+    Vec2 center() { return at; };
+    void move(Vec2 by) { at.x += by.x; at.y += by.y; };
+    void name(string &out) { out = "Circle"; };
+};
+
+struct Square : Shape
+{
+    f32 side = 1.0;
+    string label;                  // owns memory: delete through a Shape frees it
+    f32 area() { return side * side; };
+    void grow(f32 by) { side += by; };
+    void describe(string &out) { out = string.format("square {} {}", side, label); };
+    Vec2 center() { return { side / 2.0, side / 2.0 }; };
+    void move(Vec2 by) { };
+};
+
+struct Holder { Shape s; i32 n; };
+
+f32 total(array<Shape> &shapes)
+{
+    f32 sum = 0.0;
+    iterate<i, s> shapes { sum += s.area(); };
+    return sum;
+};
+
+void report(Shape s)
+{
+    string text;
+    s.describe(text);
+    print("{}: {} ({})\n", s.type.name, text, s.area());
+};
+
+Shape pick(Shape a, Shape b) { if (a.area() > b.area()) { return a; }; return b; };
+
+i32 main()
+{
+    Circle c = { 2.0 };
+    Shape s := c;                              // refers to c: no copy
+    s.grow(1.0);
+    print("c.r = {}\n", c.r);
+    report(c);                                 // a Circle binds to a Shape parameter
+    s.move({ 1.5, 2.0 });
+    Vec2 v = s.center();
+    print("center {} {}\n", v.x, v.y);
+
+    Shape h := new Square { 3.0, "big" };
+    report(h);
+    report(pick(s, h));
+
+    Circle &back := s;                         // checked downcast
+    print("back.valid {} r {}\n", back.valid, back.r);
+    Square &no := s;
+    print("no.valid {}\n", no.valid);
+
+    pointer p := s;                            // the object, typed as its struct
+    print("pointer -> {}\n", p.type.name);
+    Circle &viaPointer := p;
+    print("via pointer {}\n", viaPointer.r);
+
+    Named n := back;
+    string nm;
+    n.name(nm);
+    print("named {}\n", nm);
+
+    array<Shape> list;
+    list.append(c);
+    list.append(h);
+    Square sq = { 2.0 };
+    list.append(sq);
+    print("total {} of {}\n", total(list), list.size());
+    array<Shape> copy = list;
+    copy[0] := sq;
+    print("copy {} {}\n", copy[0].area(), list[0].area());
+
+    hashtable<Shape> byName;
+    byName.insert("sq".hash(), sq);
+    print("table {}\n", byName.find("sq".hash()).area());
+
+    Shape e;
+    print("valid {} {}\n", e.valid, s.valid);
+    s := nullptr;
+    print("after nullptr {}\n", s.valid);
+
+    Holder hd = { c, 3 };
+    hd.s.grow(1.0);
+    print("holder {} c.r {}\n", hd.s.area(), c.r);
+    hd.s := sq;
+    print("holder {}\n", hd.s.area());
+
+    reflect_type &t := Shape.reflect;
+    print("{} {} {} methods\n", t.name, t.type, t.methods.size());
+    iterate<i, m&> t.methods { print("  {} -> {}\n", m.name, m.returnType.name); };
+    dump(h);
+
+    delete h;
+    print("h.valid {} heap {}\n", h.valid, heapAllocations());   // 4 still live: list, copy, byName and nm
+    return 0;
+};

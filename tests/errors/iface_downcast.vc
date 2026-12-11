@@ -1,0 +1,5 @@
+// expect: since Plain doesn't implement Shape
+interface Shape { f32 area(); };
+struct Box : Shape { f32 w; f32 area() { return w; }; };
+struct Plain { i32 x; };
+i32 main() { Box b; Shape s := b; Plain &p := s; return 0; };

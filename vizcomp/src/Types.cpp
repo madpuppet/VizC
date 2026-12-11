@@ -203,6 +203,7 @@ unsigned typeAlign(const Type* t) {
     case TypeKind::DynArray: return 8;
     case TypeKind::HashTable: return 8;
     case TypeKind::Pointer: return 8;
+    case TypeKind::Interface: return 8;
     case TypeKind::Array: return typeAlign(t->elem);
     default: return t->align ? t->align : 1;
     }
@@ -241,6 +242,7 @@ unsigned typeSize(const Type* t) {
     case TypeKind::DynArray: return 16;
     case TypeKind::HashTable: return 16;
     case TypeKind::Pointer: return 16;
+    case TypeKind::Interface: return 16;
     case TypeKind::Array: return static_cast<unsigned>(t->count * typeSize(t->elem));
     case TypeKind::Bool: return 1;
     default: return t->bits / 8;

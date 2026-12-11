@@ -52,7 +52,7 @@ struct VarSymbol {
 
 // ---------------------------------------------------------------- expressions
 
-enum class ExprKind { IntLit, FloatLit, StringLit, BoolLit, Index, InitList, VarRef, This, Member, Unary, Binary, Call, MethodCall, Cast, Lambda, EnumValue, Reflect, Valid, Format, PtrDeref, CompoundTarget, NullPtr, New };
+enum class ExprKind { IntLit, FloatLit, StringLit, BoolLit, Index, InitList, VarRef, This, Member, Unary, Binary, Call, MethodCall, Cast, Lambda, EnumValue, Reflect, Valid, Format, PtrDeref, CompoundTarget, NullPtr, New, Iface };
 
 // What an expression is, beyond its type. Sema works it out once (Sema::category) and IrGen reads it.
 enum class ValueCat {
@@ -137,6 +137,17 @@ struct ValidExpr : Expr {
 struct PtrDerefExpr : Expr {
     ExprPtr pointer;
     PtrDerefExpr(SourceLoc l, ExprPtr p, const Type* t) : Expr(ExprKind::PtrDeref, l), pointer(std::move(p)) { type = t; }
+};
+
+// An interface conversion, made by Sema:
+//   impl set: a struct object as an interface value (Shape s := circle;): { the object's address, the vtable of
+//             impl for the interface }; an empty reference gives an empty value.
+//   toPointer: an interface value as a pointer (pointer p := s;): { the object's address, its struct's reflect_type }.
+struct IfaceExpr : Expr {
+    ExprPtr operand;
+    const StructDecl* impl = nullptr;
+    bool toPointer = false;
+    IfaceExpr(SourceLoc l, ExprPtr o, const Type* t) : Expr(ExprKind::Iface, l), operand(std::move(o)) { type = t; }
 };
 
 // One {...} in a format string: [[fill]align][sign][#][0][width][.precision][type], as in std::format.
@@ -463,6 +474,11 @@ struct StructDecl {
     // union Name { ... };  every field starts at offset 0 and the size is the largest field's. A union holds
     // plain data only (nothing that owns memory), since nothing records which field is in use.
     bool isUnion = false;
+    // interface Name { RET method(params); ... };  method signatures only (no fields, no bodies). Its type is an
+    // interface value: 16 bytes, the object's address and the vtable's (see IrGen::emitVTables).
+    bool isInterface = false;
+    std::vector<TypeRef> implements;      // struct Circle : Shape, Named { ... };  as written
+    std::vector<StructDecl*> interfaces;  // the same, resolved by Sema
     std::string name;
     SourceLoc loc;
     std::vector<FieldDecl> fields;
@@ -544,6 +560,9 @@ struct Module {
     };
     std::vector<Import> imports;
     std::vector<std::unique_ptr<StructDecl>> structs;
+    std::vector<std::unique_ptr<StructDecl>> interfaces; // interface Name { ... };  (isInterface)
+    // The vtables the file uses, one per (struct, interface) pair a struct was converted with, in the order met.
+    std::vector<std::pair<const StructDecl*, const StructDecl*>> vtables;
     std::vector<std::unique_ptr<FuncTypeDecl>> funcTypes;
     // Function types the compiler makes for a lambda passed straight to a.sort(); not reflected.
     std::vector<std::unique_ptr<FuncTypeDecl>> hiddenFuncTypes;

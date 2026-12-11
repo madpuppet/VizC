@@ -169,6 +169,8 @@ std::string IrGen::diType(const Type* t) {
                                         : voidPtr;
         return composite("DW_TAG_structure_type", "pointer", {{"object", voidPtr, 0, 64}, {"type", rt, 64, 64}}, 0, 0);
     }
+    case TypeKind::Interface: // { object, vtable }: the vtable starts with the object's reflect_type
+        return composite("DW_TAG_structure_type", t->name, {{"object", voidPtr, 0, 64}, {"vtable", voidPtr, 64, 64}}, 0, 0);
     case TypeKind::Function: {
         // { captures (or a heap block), destroy, action }: the action shows as the lambda's name.
         std::string bytes = meta("!DICompositeType(tag: DW_TAG_array_type, baseType: " + diByte() +

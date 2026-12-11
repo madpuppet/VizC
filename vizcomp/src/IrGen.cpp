@@ -29,7 +29,7 @@ static std::string constText(const ConstValue& cv, const Type* t);
 static std::string defaultValue(const Type* t) {
     if (t->isFunction()) return kEmptyFn;
     if (t->isString() || t->isDynArray() || t->isHashTable() || t->isPointer() || t->isHandle() || t->isRawPtr() ||
-        t->isSync())
+        t->isSync() || t->isInterface())
         return "zeroinitializer"; // empty: size 0, no buffer (a pointer: points at nothing; a file: not open)
     if (t->isArray()) { // every element starts at its default; all-zero elements need no list
         std::string d = defaultValue(t->elem);
@@ -259,6 +259,7 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
         if (fn->name == "main") mainFn = fn.get();
     }
     if (mainFn) emitEntryPoint(mainFn->mainTakesArgs);
+    emitVTables(m); // before the helpers: a vtable can ask for a struct's drop function
     emitHelpers();
     emitSortThunks();
     for (size_t i = 0; i < fmtSpecs_.size(); ++i) {
@@ -376,6 +377,7 @@ static int reflectKind(const Type* t) {
     case TypeKind::Mutex: return 26;
     case TypeKind::Semaphore: return 27;
     case TypeKind::Thread: return 28;
+    case TypeKind::Interface: return 29;
     default: break;
     }
     return 17;
@@ -462,9 +464,10 @@ void IrGen::emitReflection(const Module& m) {
                 params = "%vizc.arr { i32 " + n + ", i32 " + n + ", ptr @vizc.rtp." + sid + " }";
             }
         }
-        // Structs: their methods (name, heat_map id, return type, parameters); globals: the functions.
+        // Structs and interfaces: their methods (name, heat_map id, return type, parameters); globals: the functions.
+        // An interface's methods have no body, so no heat_map id.
         std::string methods = "%vizc.arr zeroinitializer";
-        if (t->isStruct()) {
+        if (t->isStruct() || t->isInterface()) {
             std::vector<const FuncDecl*> list;
             if (t->structDecl == m.globalsStruct) list = freeFns;
             else
@@ -1245,6 +1248,30 @@ std::string IrGen::emitNew(const NewExpr& n) {
 // reflect_type, which names its type. Deleting an empty reference or pointer does nothing.
 void IrGen::emitDelete(const DeleteStmt& d) {
     const Expr& e = *d.target;
+    bool viaRef = (e.kind == ExprKind::VarRef && static_cast<const VarRefExpr&>(e).sym->isRef) || isRefField(e);
+    if (e.type->isInterface() && !viaRef) { // delete s; frees the object through its vtable's drop function (slot 1)
+        std::string slot = emitAddr(e), v = tmp(), obj = tmp(), vt = tmp();
+        body_ << "  " << v << " = load %vizc.ptr, ptr " << slot << ", align 8\n";
+        body_ << "  " << obj << " = extractvalue %vizc.ptr " << v << ", 0\n";
+        body_ << "  " << vt << " = extractvalue %vizc.ptr " << v << ", 1\n";
+        if (debug_) body_ << "  call void @vizc_delete_check(ptr " << obj << ", ptr " << message("delete at " + where(d.loc)) << ")\n";
+        std::string has = tmp(), dropLabel = newLabel("del.drop"), callLabel = newLabel("del.call"), end = newLabel("del.end");
+        body_ << "  " << has << " = icmp ne ptr " << vt << ", null\n";
+        body_ << "  br i1 " << has << ", label %" << dropLabel << ", label %" << end << "\n";
+        startBlock(dropLabel);
+        std::string fslot = tmp(), fn = tmp(), any = tmp();
+        body_ << "  " << fslot << " = getelementptr inbounds ptr, ptr " << vt << ", i64 1\n";
+        body_ << "  " << fn << " = load ptr, ptr " << fslot << ", align 8\n";
+        body_ << "  " << any << " = icmp ne ptr " << fn << ", null\n";
+        body_ << "  br i1 " << any << ", label %" << callLabel << ", label %" << end << "\n";
+        startBlock(callLabel);
+        body_ << "  call void " << fn << "(ptr " << obj << ")\n";
+        body_ << "  br label %" << end << "\n";
+        startBlock(end);
+        body_ << "  call void " << (debug_ || inspect_ ? "@vizc_delete_dbg" : "@vizc_delete") << "(ptr " << obj << ")\n";
+        body_ << "  store %vizc.ptr zeroinitializer, ptr " << slot << ", align 8\n";
+        return;
+    }
     std::string slot; // where the reference's address (or the pointer) is held, to empty it after
     if (e.kind == ExprKind::VarRef) {
         slot = static_cast<const VarRefExpr&>(e).sym->irName;
@@ -1509,6 +1536,7 @@ std::string IrGen::emitRefCall(const Expr& e) {
     }
     auto& c = static_cast<const MethodCallExpr&>(e);
     if (c.object->type->isFunction()) return emitFnCall(c);
+    if (c.object->type->isInterface()) return emitIfaceCall(c);
     std::string self = emitAddr(*c.object);
     return emitCall(*c.fn, &self, c.args);
 }
@@ -1574,8 +1602,12 @@ std::string IrGen::emitAddr(const Expr& e) {
     case ExprKind::Member: {
         auto& m = static_cast<const MemberExpr&>(e);
         if (m.pointerType) { // p.type: the reflect_type stored in the pointer (null when it's empty)
-            std::string v = emitExpr(*m.object), t = tmp();
-            body_ << "  " << t << " = extractvalue %vizc.ptr " << v << ", 1\n";
+            std::string v = emitExpr(*m.object), t;
+            if (m.object->type->isInterface()) t = ifaceType(v); // s.type: the one its vtable starts with
+            else {
+                t = tmp();
+                body_ << "  " << t << " = extractvalue %vizc.ptr " << v << ", 1\n";
+            }
             if (check) refCheck(t, e, "type");
             return t;
         }
@@ -1600,9 +1632,13 @@ std::string IrGen::emitAddr(const Expr& e) {
             if (check) refCheck(v, e, "rawptr");
             return v;
         }
-        std::string obj = tmp(), rt = tmp(), same = tmp(), r = tmp();
+        std::string obj = tmp(), rt, same = tmp(), r = tmp();
         body_ << "  " << obj << " = extractvalue %vizc.ptr " << v << ", 0\n";
-        body_ << "  " << rt << " = extractvalue %vizc.ptr " << v << ", 1\n";
+        if (d.pointer->type->isInterface()) rt = ifaceType(v); // Circle &c := s;
+        else {
+            rt = tmp();
+            body_ << "  " << rt << " = extractvalue %vizc.ptr " << v << ", 1\n";
+        }
         body_ << "  " << same << " = icmp eq ptr " << rt << ", " << reflectName(e.type) << "\n";
         body_ << "  " << r << " = select i1 " << same << ", ptr " << obj << ", ptr null\n";
         if (check) refCheck(r, e, "pointer");
@@ -1660,12 +1696,62 @@ std::string IrGen::emitCast(const std::string& v, const Type* from, const Type* 
 }
 
 std::string IrGen::emitCall(const FuncDecl& fn, const std::string* thisPtr, const std::vector<ExprPtr>& args,
-                             const std::string* dst) {
+                             const std::string* dst, const std::string* callee) {
     std::vector<std::string> vals, temps, ops;
     for (size_t i = 0; i < args.size(); ++i) vals.push_back(callArg(fn.params[i], *args[i], temps));
     if (thisPtr) ops.push_back("ptr noundef " + *thisPtr);
     for (size_t i = 0; i < args.size(); ++i) ops.push_back(paramIrType(fn.params[i].type) + " " + vals[i]);
-    return emitCallTo(fn.ret, fn.irName, ops, temps, dst);
+    return emitCallTo(fn.ret, callee ? *callee : fn.irName, ops, temps, dst);
+}
+
+// s.m(args): s's object is 'this', and the method is slot 2 + m's index in s's vtable (see emitVTables). The struct's
+// own method is called, so the heat map and profiler count it there.
+std::string IrGen::emitIfaceCall(const MethodCallExpr& c, const std::string* dst) {
+    const StructDecl* in = c.object->type->structDecl;
+    size_t index = 0;
+    while (index < in->methods.size() && in->methods[index].get() != c.fn) ++index;
+    std::string v = emitExpr(*c.object), self = tmp();
+    body_ << "  " << self << " = extractvalue %vizc.ptr " << v << ", 0\n";
+    if (debug_) refCheck(self, *c.object, "interface value");
+    std::string vt = tmp(), slot = tmp(), fp = tmp();
+    body_ << "  " << vt << " = extractvalue %vizc.ptr " << v << ", 1\n";
+    body_ << "  " << slot << " = getelementptr inbounds ptr, ptr " << vt << ", i64 " << index + 2 << "\n";
+    body_ << "  " << fp << " = load ptr, ptr " << slot << ", align 8\n";
+    return emitCall(*c.fn, &self, c.args, dst, &fp);
+}
+
+// The reflect_type an interface value's vtable starts with, or null for an empty value (whose vtable is null, so
+// an empty vtable stands in for it).
+std::string IrGen::ifaceType(const std::string& value) {
+    usesIfaces_ = true;
+    std::string vt = tmp(), none = tmp(), table = tmp(), rt = tmp();
+    body_ << "  " << vt << " = extractvalue %vizc.ptr " << value << ", 1\n";
+    body_ << "  " << none << " = icmp eq ptr " << vt << ", null\n";
+    body_ << "  " << table << " = select i1 " << none << ", ptr @vizc.vt.empty, ptr " << vt << "\n";
+    body_ << "  " << rt << " = load ptr, ptr " << table << ", align 8\n";
+    return rt;
+}
+
+std::string IrGen::vtableName(const StructDecl& s, const StructDecl& iface) const {
+    return "@\"vizc.vt." + s.name + "." + iface.name + "\"";
+}
+
+// One constant vtable per (struct, interface) pair the file converts with: the struct's reflect_type, the function
+// that frees what one owns (for delete; null for plain data), then the struct's method for each of the interface's
+// methods, in the interface's order. Each file has its own copies; the methods are shared.
+void IrGen::emitVTables(const Module& m) {
+    if (m.vtables.empty() && !usesIfaces_) return;
+    out_ << "@vizc.vt.empty = private unnamed_addr constant [2 x ptr] zeroinitializer, align 8\n";
+    for (auto& [sd, in] : m.vtables) {
+        out_ << vtableName(*sd, *in) << " = private unnamed_addr constant [" << in->methods.size() + 2 << " x ptr] [ptr "
+             << reflectName(&sd->type) << ", ptr " << dropFn(&sd->type);
+        for (auto& want : in->methods) {
+            const FuncDecl* have = sd->findMethod(want->name);
+            out_ << ", ptr " << (have ? have->irName : std::string("null"));
+        }
+        out_ << "], align 8\n";
+    }
+    out_ << "\n";
 }
 
 // Emits a call whose operands are ready, then frees the string temporaries made for it. Returns the result, or
@@ -1704,6 +1790,7 @@ std::string IrGen::emitStructCall(const Expr& e, const std::string* dst) {
     }
     auto& c = static_cast<const MethodCallExpr&>(e);
     if (c.object->type->isFunction()) return emitFnCall(c, dst);
+    if (c.object->type->isInterface()) return emitIfaceCall(c, dst);
     std::string self = emitAddr(*c.object);
     return emitCall(*c.fn, &self, c.args, dst);
 }
@@ -1760,7 +1847,30 @@ std::string IrGen::emitExpr(const Expr& e) {
     case ExprKind::StringLit: break; // strings are built in place by emitStringInto
     case ExprKind::InitList: break;  // arrays are built in place by emitArrayInto / emitDynArrayInto
     case ExprKind::BoolLit: return static_cast<const BoolLitExpr&>(e).value ? "true" : "false";
-    case ExprKind::NullPtr: return e.type->isPointer() ? defaultValue(e.type) : "null"; // an empty pointer, or null
+    case ExprKind::NullPtr: // an empty pointer or interface value, or null
+        return e.type->isPointer() || e.type->isInterface() ? defaultValue(e.type) : "null";
+    case ExprKind::Iface: {
+        auto& c = static_cast<const IfaceExpr&>(e);
+        std::string obj, second;
+        if (c.toPointer) { // pointer p := s; { s's object, its struct's reflect_type }
+            std::string v = emitExpr(*c.operand);
+            obj = tmp();
+            body_ << "  " << obj << " = extractvalue %vizc.ptr " << v << ", 0\n";
+            second = ifaceType(v);
+        } else { // Shape s := object; { its address, the vtable }, or empty for an empty reference
+            obj = addrNoRefCheck(*c.operand);
+            std::string none = tmp();
+            second = tmp();
+            usesIfaces_ = true;
+            body_ << "  " << none << " = icmp eq ptr " << obj << ", null\n";
+            body_ << "  " << second << " = select i1 " << none << ", ptr null, ptr "
+                  << vtableName(*c.impl, *c.type->structDecl) << "\n";
+        }
+        std::string v1 = tmp(), v2 = tmp();
+        body_ << "  " << v1 << " = insertvalue %vizc.ptr undef, ptr " << obj << ", 0\n";
+        body_ << "  " << v2 << " = insertvalue %vizc.ptr " << v1 << ", ptr " << second << ", 1\n";
+        return v2;
+    }
 
     case ExprKind::VarRef:
     case ExprKind::This:
@@ -1901,6 +2011,7 @@ std::string IrGen::emitExpr(const Expr& e) {
         }
         if (c.hashMethod != MethodCallExpr::HashMethod::None) return emitHashMethod(c);
         if (c.stringMethod != MethodCallExpr::StringMethod::None) return emitStringMethod(c);
+        if (c.object->type->isInterface()) return emitIfaceCall(c);
         std::string self = emitAddr(*c.object);
         return emitCall(*c.fn, &self, c.args);
     }
@@ -1930,7 +2041,7 @@ std::string IrGen::emitExpr(const Expr& e) {
             body_ << "  " << t << " = icmp ne ptr " << v << ", null\n";
             return t;
         }
-        if (ref.type->isPointer()) { // p.valid: is its object's address non-zero?
+        if (ref.type->isPointer() || ref.type->isInterface()) { // p.valid, s.valid: is its object's address non-zero?
             std::string v = emitExpr(ref), obj = tmp(), t = tmp();
             body_ << "  " << obj << " = extractvalue %vizc.ptr " << v << ", 0\n";
             body_ << "  " << t << " = icmp ne ptr " << obj << ", null\n";
@@ -2396,7 +2507,7 @@ void IrGen::emitValueInto(const Expr& e, const std::string& dst) {
 // pointer := object: its address and the reflect_type of its type. An empty reference gives an empty pointer
 // (no type either). pointer := pointer copies it.
 void IrGen::emitPointerBind(const Expr& e, const std::string& dst, bool raw) {
-    if (raw ? e.type->isRawPtr() : e.type->isPointer()) {
+    if (raw ? e.type->isRawPtr() : (e.type->isPointer() || e.type->isInterface())) { // a copy, or a conversion
         emitValueInto(e, dst);
         return;
     }

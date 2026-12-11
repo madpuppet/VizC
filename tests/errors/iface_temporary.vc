@@ -1,0 +1,5 @@
+// expect: must refer to a variable, field, element or new object, not a temporary value
+interface Shape { f32 area(); };
+struct Box : Shape { f32 w; f32 area() { return w; }; };
+Box make() { return { 2.0 }; };
+i32 main() { Shape s := make(); return 0; };
