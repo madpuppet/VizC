@@ -185,6 +185,8 @@ built with `--inspect` and shows, while it runs:
   by type (the first 32 of each), read through reflection. Click `+` to open a struct, array, hashtable, reference
   or pointer; right-click a value to pin it in **Watches**, which show the pinned values updating.
 * **Heap**: the live `new` objects counted by type, with their bytes.
+* **Heat map**: with `--heatmap`, a grid with a block per function, from dark (not run in the last 255 frames) to
+  yellow (ran this frame); hover a block to see its function.
 * **Functions**: with `--heatmap`, each function's heat bar (as `heat_map`); with `--profile`, its time per frame in
   microseconds and its calls per frame (from `call_map`), averaged over half a second, slowest first.
 * **Pause**, **Step** and **Resume**: a pause holds the thread that calls `vizc_frame()` in its next call, so a

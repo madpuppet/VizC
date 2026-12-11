@@ -4,6 +4,7 @@
 //   - its values as a tree: every global, every value it passed to inspect(x), and its new objects by type;
 //     click a + to open a struct, array or hashtable, right-click a value to pin it in the watches;
 //   - its new objects counted by type;
+//   - its heat map (--heatmap) as a grid, a block per function from dark (cold) to yellow (hot);
 //   - its functions' heat (--heatmap), and time per frame in microseconds and calls per frame (--profile), slowest
 //     first.
 // Pause holds the program in its next vizc_frame() call, Step lets one frame run, Next switches program.
@@ -534,7 +535,7 @@ void drawFunctions(Ui &ui, State &s, Data &d, f32 x, f32 y, f32 w, f32 h)
             i32 heat = cast<i32>(r.heat);
             fill(ui, x + 10.0, ry + 2.0, barW, ui.rowH - 4.0, rgb(28, 30, 48));
             fill(ui, x + 10.0, ry + 2.0, barW * cast<f32>(heat) / 255.0, ui.rowH - 4.0,
-                 rgb(cast<u8>(40 + heat * 215 / 255), cast<u8>(30 + heat * 150 / 255), cast<u8>(120 - heat * 80 / 255)));
+                 heatColour(r.heat));
             string us = "-";
             if (s.profileCount > 0) { us = string.format("{:.1f}", r.micros); };
             string padded;
@@ -552,6 +553,53 @@ void drawFunctions(Ui &ui, State &s, Data &d, f32 x, f32 y, f32 w, f32 h)
             tx += 2.0 * ui.charW;
             text(ui, d.funcs[r.id].name, tx, ry, rgb(200, 205, 230), cast<i32>((x + w - tx - 8.0) / ui.charW));
             shown += 1;
+        };
+    };
+};
+
+// A heat_map byte as a colour: dark when cold (not run in 255 frames), yellow when hot (ran this frame).
+SDL_Color heatColour(u8 heat)
+{
+    i32 h = cast<i32>(heat);
+    return rgb(cast<u8>(26 + h * 229 / 255), cast<u8>(24 + h * 196 / 255), cast<u8>(36 - h * 4 / 255));
+};
+
+// The heat map as a grid: a block per function, in id order, from dark (cold) to yellow (hot). Hovering a block names
+// its function.
+void drawHeatGrid(Ui &ui, State &s, Data &d, f32 x, f32 y, f32 w, f32 h)
+{
+    string note = "build with --heatmap";
+    if (s.heatCount > 0) { note = string.format("{} functions", d.heat.size()); };
+    // the function under the mouse, found from last frame's layout below
+    f32 block = 22.0;
+    f32 gap = 3.0;
+    f32 left = x + 10.0;
+    f32 top = y + 30.0;
+    i32 columns = cast<i32>((w - 20.0 + gap) / (block + gap));
+    if (columns < 1) { columns = 1; };
+    i32 hovered = -1;
+    iterate<i, heat> d.heat
+    {
+        f32 bx = left + cast<f32>(i % columns) * (block + gap);
+        f32 by = top + cast<f32>(i / columns) * (block + gap);
+        if (inside(ui.mouseX, ui.mouseY, bx, by, block, block)) { hovered = i; };
+    };
+    if (hovered >= 0)
+    {
+        iterate<i, f&> d.funcs
+        {
+            if (f.id == hovered) { note = f.name; };
+        };
+    };
+    panel(ui, "Heat map", note, x, y, w, h);
+    iterate<i, heat> d.heat
+    {
+        f32 bx = left + cast<f32>(i % columns) * (block + gap);
+        f32 by = top + cast<f32>(i / columns) * (block + gap);
+        if (by + block <= y + h - 4.0)
+        {
+            fill(ui, bx, by, block, block, heatColour(heat));
+            if (i == hovered) { outline(ui, bx - 1.0, by - 1.0, block + 2.0, block + 2.0, rgb(240, 240, 255)); };
         };
     };
 };
@@ -786,8 +834,9 @@ i32 main(array<string> args)
         {
             f32 top = 58.0;
             f32 avail = h - top - 12.0;
-            drawThreads(ui, d, 12.0, top, leftW, avail * 0.45 - 5.0);
-            drawHeap(ui, s, d, 12.0, top + avail * 0.45 + 5.0, leftW, avail * 0.55 - 5.0);
+            drawThreads(ui, d, 12.0, top, leftW, avail * 0.3 - 5.0);
+            drawHeap(ui, s, d, 12.0, top + avail * 0.3 + 5.0, leftW, avail * 0.3 - 10.0);
+            drawHeatGrid(ui, s, d, 12.0, top + avail * 0.6 + 5.0, leftW, avail * 0.4 - 5.0);
             drawValues(ui, s, d, midX, top, midW, avail);
             f32 rightX = midX + midW + 10.0;
             drawWatches(ui, d, rightX, top, rightW, avail * 0.3 - 5.0);
