@@ -124,8 +124,11 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
         out_ << "@vizc_heat_map = external global { i32, i32, ptr }, align 8\n";
     if (m.usesProfileMap) // the runtime's profile_map, like heat_map
         out_ << "@vizc_profile_map = external global { i32, i32, ptr }, align 8\n";
+    if (m.usesCallMap) // the runtime's call_map, like profile_map
+        out_ << "@vizc_call_map = external global { i32, i32, ptr }, align 8\n";
     if (profile_) // the current frame's totals, one i64 per function
-        out_ << "@vizc_profile_work = external global ptr, align 8\ndeclare i64 @vizc_timer_now()\n";
+        out_ << "@vizc_profile_work = external global ptr, align 8\n@vizc_call_work = external global ptr, align 8\n"
+                "declare i64 @vizc_timer_now()\n";
     usesNew_ = m.usesNew;
     usesSync_ = m.usesSync;
     if (usesSync_)
@@ -681,6 +684,10 @@ void IrGen::emitFunction(const FuncDecl& fn) {
         profileStart_ = tmp();
         body_ << "  " << profileStart_ << " = call i64 @vizc_timer_now()\n";
         profileId_ = id;
+        std::string buf = tmp(), slot = tmp(), old = tmp(); // and one more call this frame
+        body_ << "  " << buf << " = load ptr, ptr @vizc_call_work, align 8\n"
+              << "  " << slot << " = getelementptr inbounds i32, ptr " << buf << ", i64 " << id << "\n"
+              << "  " << old << " = atomicrmw add ptr " << slot << ", i32 1 monotonic, align 4\n";
     }
     if (int id = heatId(fn); id >= 0 && heat_) {
         std::string buf = tmp(), slot = tmp();

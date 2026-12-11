@@ -4,7 +4,8 @@
 //   - its values as a tree: every global, every value it passed to inspect(x), and its new objects by type;
 //     click a + to open a struct, array or hashtable, right-click a value to pin it in the watches;
 //   - its new objects counted by type;
-//   - its functions' heat (--heatmap) and time per frame in microseconds (--profile), hottest first.
+//   - its functions' heat (--heatmap), and time per frame in microseconds and calls per frame (--profile), slowest
+//     first.
 // Pause holds the program in its next vizc_frame() call, Step lets one frame run, Next switches program.
 // Keys: space pauses or resumes, s steps, n switches program, Escape quits.
 //
@@ -197,6 +198,9 @@ struct Data
     array<i64> &ticks;                   // the last frame's profile, by function id
     array<i64> &tickSums;                // added up over the refreshes since the times were last shown
     array<f64> &micros;                  // the time shown: microseconds per frame, by function id
+    array<i64> &calls;                   // the last frame's call counts, by function id
+    array<i64> &callSums;                // added up like tickSums
+    array<f64> &callsShown;              // the calls shown: calls per frame, by function id
     array<InspectHeapGroup> &heap;
     array<InspectNode> &nodes;
     array<string> &watches;              // pinned value paths
@@ -232,6 +236,8 @@ bool attach(State &s, Data &d)
     inspect_parse_funcs(d.lines, d.funcs);
     d.tickSums.clear();
     d.micros.clear();
+    d.callSums.clear();
+    d.callsShown.clear();
     s.profileSamples = 0;
     return true;
 };
@@ -266,6 +272,14 @@ bool refresh(State &s, Data &d, u64 now)
         d.micros.set_size(d.ticks.size());
     };
     iterate<i, t> d.ticks { d.tickSums[i] += t; };
+    if (!s.client.request("calls", d.lines)) { return false; };
+    inspect_parse_profile(d.lines, d.calls);
+    if (d.callSums.size() != d.calls.size())
+    {
+        d.callSums.set_size(d.calls.size());
+        d.callsShown.set_size(d.calls.size());
+    };
+    iterate<i, c> d.calls { d.callSums[i] += c; };
     s.profileSamples += 1;
     if (now - s.profileTime >= 500 && s.profileSamples > 0 && s.tps > 0)
     {
@@ -273,6 +287,11 @@ bool refresh(State &s, Data &d, u64 now)
         iterate<i, sum&> d.tickSums
         {
             d.micros[i] = cast<f64>(sum) * us;
+            sum = 0;
+        };
+        iterate<i, sum&> d.callSums
+        {
+            d.callsShown[i] = cast<f64>(sum) / cast<f64>(s.profileSamples);
             sum = 0;
         };
         s.profileSamples = 0;
@@ -485,19 +504,21 @@ struct FuncRow
     i32 id;
     u8 heat;
     f64 micros;
+    f64 calls;
 };
 
 void drawFunctions(Ui &ui, State &s, Data &d, f32 x, f32 y, f32 w, f32 h)
 {
     string note = "build with --heatmap and --profile";
-    if (s.heatCount > 0 || s.profileCount > 0) { note = string.format("{} functions; heat, us/frame", d.funcs.size()); };
+    if (s.heatCount > 0 || s.profileCount > 0) { note = string.format("{} functions; heat, us/frame, calls/frame", d.funcs.size()); };
     f32 top = panel(ui, "Functions", note, x, y, w, h);
     array<FuncRow> rows;
     iterate<i, f&> d.funcs
     {
-        FuncRow r = { i, 0, 0.0 };
+        FuncRow r = { i, 0, 0.0, 0.0 };
         if (f.id >= 0 && f.id < d.heat.size()) { r.heat = d.heat[f.id]; };
         if (f.id >= 0 && f.id < d.micros.size()) { r.micros = d.micros[f.id]; };
+        if (f.id >= 0 && f.id < d.callsShown.size()) { r.calls = d.callsShown[f.id]; };
         rows.append(r);
     };
     // the slowest first, then the hottest
@@ -520,6 +541,15 @@ void drawFunctions(Ui &ui, State &s, Data &d, f32 x, f32 y, f32 w, f32 h)
             padLeft(us, 8, padded);
             f32 tx = x + 16.0 + barW;
             tx += text(ui, padded, tx, ry, rgb(130, 230, 160), 0);
+            string calls = "-";
+            if (s.profileCount > 0)
+            {
+                if (r.calls >= 100.0 || r.calls == 0.0) { calls = string.format("{:.0f}", r.calls); }
+                else { calls = string.format("{:.1f}", r.calls); };
+            };
+            string callsPadded;
+            padLeft(calls, 7, callsPadded);
+            tx += text(ui, callsPadded, tx, ry, rgb(140, 190, 255), 0);
             tx += 2.0 * ui.charW;
             text(ui, d.funcs[r.id].name, tx, ry, rgb(200, 205, 230), cast<i32>((x + w - tx - 8.0) / ui.charW));
             shown += 1;
@@ -581,14 +611,16 @@ i32 dump(State &s, Data &d)
     iterate<i, t&> d.threads { print("  #{} {}: {}\n", t.index, t.name, t.state); };
     print("heap:\n");
     iterate<i, g&> d.heap { print("  {} {} ({} bytes)\n", g.count, g.type, g.bytes); };
-    print("functions (heat, ticks last frame):\n");
+    print("functions (heat, ticks and calls in the last frame):\n");
     iterate<i, f&> d.funcs
     {
         i32 heat = 0;
         i64 ticks = 0;
+        i64 calls = 0;
         if (f.id < d.heat.size()) { heat = cast<i32>(d.heat[f.id]); };
         if (f.id < d.ticks.size()) { ticks = d.ticks[f.id]; };
-        print("  {:>3} {:>10} {}\n", heat, ticks, f.name);
+        if (f.id < d.calls.size()) { calls = d.calls[f.id]; };
+        print("  {:>3} {:>10} {:>6} {}\n", heat, ticks, calls, f.name);
     };
     print("values:\n");
     iterate<i, n&> d.nodes
@@ -612,6 +644,9 @@ i32 main(array<string> args)
     array<i64> ticks;
     array<i64> tickSums;
     array<f64> micros;
+    array<i64> calls;
+    array<i64> callSums;
+    array<f64> callsShown;
     array<InspectHeapGroup> heap;
     array<InspectNode> nodes;
     array<string> watches;
@@ -626,6 +661,9 @@ i32 main(array<string> args)
     d.ticks := ticks;
     d.tickSums := tickSums;
     d.micros := micros;
+    d.calls := calls;
+    d.callSums := callSums;
+    d.callsShown := callsShown;
     d.heap := heap;
     d.nodes := nodes;
     d.watches := watches;
@@ -681,7 +719,7 @@ i32 main(array<string> args)
         f32 w = cast<f32>(width);
         f32 h = cast<f32>(height);
         f32 leftW = 340.0;
-        f32 rightW = 430.0;
+        f32 rightW = 490.0;
         f32 midX = 12.0 + leftW + 10.0;
         f32 midW = w - midX - rightW - 22.0;
 

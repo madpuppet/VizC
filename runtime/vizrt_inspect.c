@@ -6,11 +6,12 @@
  * \\.\pipe\vizc-<pid>-<program>, to one client at a time (examples/inspector is one, written in VIZC). Requests are
  * single lines; every reply is lines ending with a line holding only ".". Fields are separated by tabs.
  *
- *   status          "key value" lines: program, pid, frame, paused, threads, heap, heat, profile, tps
+ *   status          "key value" lines: program, pid, frame, paused, threads, heap, heat, profile, calls, tps
  *   threads         index  os_id  state  name          (state: running, finished, sleep, mutex ..., paused)
  *   funcs           id  name                           (every function and method with a heat_map/profile_map id)
  *   heat            one line: two hex digits per function, heat_map by id
  *   profile         one line: profile_map by id, in ticks, separated by spaces
+ *   calls           one line: call_map by id (calls in the last frame), separated by spaces
  *   heap            count  bytes  type                 (live new objects, grouped by type)
  *   values [depth]  depth  kind  name  type  value     (the value tree: sections globals, watched and heap; kind is
  *                                                       c for a node whose children follow, - for a leaf)
@@ -350,6 +351,8 @@ static void insp_status(void) {
     out_int(vizc_heat_map.size);
     out_text("\nprofile ");
     out_int(vizc_profile_map.size);
+    out_text("\ncalls ");
+    out_int(vizc_call_map.size);
     out_text("\ntps ");
     out_int(timer_ticks_per_second());
     out_nl();
@@ -416,6 +419,15 @@ static void insp_heat(void) {
     for (i32 i = 0; i < vizc_heat_map.size; ++i) {
         char two[2] = {hex[h[i] >> 4], hex[h[i] & 15]};
         out_bytes(two, 2);
+    }
+    out_nl();
+}
+
+static void insp_calls(void) {
+    const u32* c = (const u32*)vizc_call_map.data;
+    for (i32 i = 0; i < vizc_call_map.size; ++i) {
+        if (i) out_text(" ");
+        out_int(c[i]);
     }
     out_nl();
 }
@@ -561,6 +573,7 @@ static void insp_request(const char* line, i32 n) {
     else if (word_is(line, n, "funcs")) insp_funcs();
     else if (word_is(line, n, "heat")) insp_heat();
     else if (word_is(line, n, "profile")) insp_profile();
+    else if (word_is(line, n, "calls")) insp_calls();
     else if (word_is(line, n, "heap")) insp_heap();
     else if (word_is(line, n, "values")) {
         i32 depth = 0;

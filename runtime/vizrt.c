@@ -1467,16 +1467,25 @@ void vizc_heat_init(i32 count) {
  */
 vizc_arr vizc_profile_map;
 i64* vizc_profile_work;
+/* call_map: an array<u32> beside profile_map, with --profile: each call adds one to its function's count in
+   vizc_call_work, and vizc_frame() moves the counts into call_map and starts the next frame at 0. */
+vizc_arr vizc_call_map;
+u32* vizc_call_work;
 
 /* Before main, with --profile: count zeroed entries in both. */
 void vizc_profile_init(i32 count) {
     if (count <= 0) return;
     i64* work = (i64*)HeapAlloc(GetProcessHeap(), 8 /* HEAP_ZERO_MEMORY */, (usize)count * 8);
     void* shown = HeapAlloc(GetProcessHeap(), 8, (usize)count * 8);
-    if (!work || !shown) return;
+    u32* calls = (u32*)HeapAlloc(GetProcessHeap(), 8, (usize)count * 4);
+    void* callsShown = HeapAlloc(GetProcessHeap(), 8, (usize)count * 4);
+    if (!work || !shown || !calls || !callsShown) return;
     vizc_profile_map.data = shown;
     vizc_profile_map.size = vizc_profile_map.capacity = count;
     vizc_profile_work = work;
+    vizc_call_map.data = callsShown;
+    vizc_call_map.size = vizc_call_map.capacity = count;
+    vizc_call_work = calls;
 }
 
 /* The frame count, and the live inspector's pause: while paused, vizc_frame() waits (see vizrt_inspect.c). */
@@ -1494,6 +1503,9 @@ void vizc_frame(void) {
     if (vizc_profile_work)
         for (i32 i = 0; i < vizc_profile_map.size; ++i)
             shown[i] = __atomic_exchange_n(&vizc_profile_work[i], 0, __ATOMIC_RELAXED);
+    u32* calls = (u32*)vizc_call_map.data;
+    if (vizc_call_work)
+        for (i32 i = 0; i < vizc_call_map.size; ++i) calls[i] = __atomic_exchange_n(&vizc_call_work[i], 0, __ATOMIC_RELAXED);
 }
 
 /* ------------------------------------------------------------------- timers */

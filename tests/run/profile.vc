@@ -1,6 +1,7 @@
 // flags: --profile
 // --profile: each call adds its ticks (timer_now() at exit minus at entry) to its function's entry for the frame,
-// and vizc_frame() publishes the frame's totals in profile_map. Must print exactly profile.expected.
+// and one to its count in call_map; vizc_frame() publishes the frame's totals in both and starts the next frame at
+// 0. Must print exactly profile.expected.
 
 struct Worker
 {
@@ -25,6 +26,16 @@ i64 wait(i64 ticks)
 };
 
 void never() { };
+
+// The call_map entry of the function or method called name, looked up through reflection.
+u32 calls(reflect_type &t, string &name)
+{
+    iterate<i, m&> t.methods
+    {
+        if (m.name.hash() == name.hash()) { return call_map[m.id]; };
+    };
+    return 9999;
+};
 
 // The profile_map entry of the function or method called name, looked up through reflection.
 i64 ticks(reflect_type &t, string &name)
@@ -55,9 +66,12 @@ i32 main()
     print("wait >= 10ms: {}, < 1s: {}\n", waited >= 10 * ms, waited < perSecond);
     print("spin >= 3ms: {}, early return counted\n", spun >= 3 * ms);
     print("never: {}\n", ticks(globals.reflect, "never"));
+    print("calls: wait {} spin {} never {}, {} entries\n", calls(globals.reflect, "wait"), calls(Worker.reflect, "spin"),
+          calls(globals.reflect, "never"), call_map.size());
 
     // The next frame starts at 0: nothing timed ran in it except ticks itself.
     vizc_frame();
     print("next frame: wait {} spin {}\n", ticks(globals.reflect, "wait"), ticks(Worker.reflect, "spin"));
+    print("next frame calls: wait {} spin {}\n", calls(globals.reflect, "wait"), calls(Worker.reflect, "spin"));
     return 0;
 };

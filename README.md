@@ -43,7 +43,7 @@ with the VIZC runtime (`runtime\vizrt.c`) and link them against `kernel32.lib` o
 | `--debug` | Debug build: checks every use of a reference and reports an empty one by name and line (exit code 3). Optimises with `-O0` unless an `-O` option is given. |
 | `--release` | Release build, the default: no checks, `-O2`. |
 | `--heatmap` | Give every function and method an id (`reflect_method.id`) and have each one set `heat_map[id]` to 255 when it's called (see *Heat map* under Reflection). Not with `-o file.lib`. |
-| `--profile` | Time every function and method: each call adds its ticks (from entry to exit) to its entry for the frame, and `vizc_frame()` publishes the frame's totals in `profile_map` (see *Profiling* under Reflection). Works with or without `--heatmap`. Not with `-o file.lib`. |
+| `--profile` | Time every function and method: each call adds its ticks (from entry to exit) to its entry for the frame and one to its call count, and `vizc_frame()` publishes the frame's totals in `profile_map` and `call_map` (see *Profiling* under Reflection). Works with or without `--heatmap`. Not with `-o file.lib`. |
 | `--inspect` | Serve the live inspector: a thread started before `main` answers on the named pipe `\\.\pipe\vizc-<pid>-<program>` with the program's threads, globals, `inspect(x)` values, `new` objects, heat map and profile, and can pause it at `vizc_frame()` (see [Live inspector](#live-inspector)). Works in debug and release builds. Not with `-o file.lib`. |
 | `-g` | Debug information: a PDB next to the exe, for source-level debugging (see [Debugging](#debugging)). On by default in `--debug` builds; `-g0` turns it off. |
 | `-O0`…`-O3`, `-Os`, `-Oz` | Optimisation level clang uses to compile your code and the runtime (default `-O2`). `-Os` and `-Oz` optimise for size. |
@@ -186,7 +186,7 @@ built with `--inspect` and shows, while it runs:
   or pointer; right-click a value to pin it in **Watches**, which show the pinned values updating.
 * **Heap**: the live `new` objects counted by type, with their bytes.
 * **Functions**: with `--heatmap`, each function's heat bar (as `heat_map`); with `--profile`, its time per frame in
-  microseconds, slowest first.
+  microseconds and its calls per frame (from `call_map`), averaged over half a second, slowest first.
 * **Pause**, **Step** and **Resume**: a pause holds the thread that calls `vizc_frame()` in its next call, so a
   frame-based program stops between frames, where its values are steady; Step lets one frame run. Other threads
   keep running. Closing the inspector resumes the program. (Keys: space, s; n switches program, Escape quits.)
@@ -225,11 +225,12 @@ programs, sending requests, parsing each reply), which the inspector and `tests\
 
 | Request | Reply |
 | --- | --- |
-| `status` | `key value` lines: `program`, `pid`, `frame` (calls to `vizc_frame()` so far), `paused` (0 or 1), `threads`, `heap` (live `new` objects), `heat` and `profile` (their sizes), `tps` (`timer_ticks_per_second()`) |
+| `status` | `key value` lines: `program`, `pid`, `frame` (calls to `vizc_frame()` so far), `paused` (0 or 1), `threads`, `heap` (live `new` objects), `heat`, `profile` and `calls` (their sizes), `tps` (`timer_ticks_per_second()`) |
 | `threads` | `index`, `os id`, `state`, `name` per thread |
 | `funcs` | `id`, `name` for every function and method with a `heat_map`/`profile_map` id (`Struct.method` for methods) |
 | `heat` | One line: `heat_map`, two hex digits per function, by id |
 | `profile` | One line: `profile_map` (ticks in the last frame), by id, separated by spaces |
+| `calls` | One line: `call_map` (calls in the last frame), by id, separated by spaces |
 | `heap` | `count`, `bytes`, `type` per type of live `new` object |
 | `values [depth]` | The value tree, depth first, at most `depth` levels (default 8): `depth`, `kind` (`c` if its children follow, `-` for a leaf), `name`, `type` (`&T` for a reference), `value`. Sections `globals`, `watched` and `heap` are at depth 0. Strings are quoted and escaped, at most 200 bytes; arrays and hashtables show at most 64 items |
 | `pause`, `resume`, `step` | `ok` |
@@ -310,7 +311,7 @@ These are available in every VIZC program without an `extern` declaration. All o
 | `print(fmt, args...)` | Print a formatted string, like C++'s `std::format` (see *Formatting* below). `print(s)` with a string variable prints it as is |
 | `string.format(fmt, args...)` | The same text as a new `string` |
 | `exitProcess(i32)` | Exit immediately with a code |
-| `vizc_frame()` | A frame has passed: count every non-zero byte of `heat_map` down by one, and publish the frame's `--profile` times in `profile_map` (see *Heat map* and *Profiling*; does nothing without `--heatmap` or `--profile`) |
+| `vizc_frame()` | A frame has passed: count every non-zero byte of `heat_map` down by one, and publish the frame's `--profile` times and call counts in `profile_map` and `call_map` (see *Heat map* and *Profiling*; does nothing without `--heatmap` or `--profile`) |
 | `timer_now()` | The high-resolution performance counter (`QueryPerformanceCounter`), as an `i64` number of ticks |
 | `timer_ticks_per_second()` | How many `timer_now()` ticks make a second (`QueryPerformanceFrequency`), as an `i64` |
 | `heapAllocations()` | Number of heap blocks (string, array and hashtable buffers and lambda captures) currently allocated (returns `i32`; `0` when all are freed) |
@@ -966,7 +967,7 @@ i32 useIt()
     `dump(globals)` prints every global. `globals.reflect.members` lists them, and `globals.reflect.methods`
     lists the file's functions (not `extern`s, runtime functions or lambdas). The struct itself is read-only:
     its fields can't be re-pointed with `:=` or deleted. A variable, global or function named `globals`,
-    `heat_map`, `profile_map` or `reflect_types` hides the built-in one.
+    `heat_map`, `profile_map`, `call_map` or `reflect_types` hides the built-in one.
 
     ```c
     iterate<i, m&> globals.reflect.members { print("{} {}\n", m.type.name, m.name); };
@@ -1001,7 +1002,10 @@ i32 useIt()
     * A function that never returns (because of `exitProcess`, or because it's `main`) adds nothing.
     * Each timed call costs two `QueryPerformanceCounter` calls, tens of nanoseconds, which shows up in tiny
       functions.
-    * Without `--profile`, `profile_map` is empty.
+    * Each call also adds one to the function's call count for the frame, and `vizc_frame()` publishes the counts in
+      `call_map`, a read-only `array<u32>` by `m.id`, and starts them at 0 again: `call_map[m.id]` is how many times
+      `m` was called (or started, for a call still running) in the last completed frame.
+    * Without `--profile`, `profile_map` and `call_map` are empty.
 
     ```c
     vizc_frame();

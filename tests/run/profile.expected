@@ -1,6 +1,8 @@
 ticks per second positive: true, timer moves: true
-5 entries, all 0 before a frame: true
+6 entries, all 0 before a frame: true
 wait >= 10ms: true, < 1s: true
 spin >= 3ms: true, early return counted
 never: 0
+calls: wait 2 spin 1 never 0, 6 entries
 next frame: wait 0 spin 0
+next frame calls: wait 0 spin 0

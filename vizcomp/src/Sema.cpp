@@ -616,6 +616,12 @@ bool Sema::builtinData(ExprPtr& e, const std::string& name, bool isCall) {
         r = std::make_unique<ReflectExpr>(loc, nullptr, t);
         r->symbol = "@vizc_profile_map";
         module_->usesArrays = module_->usesProfileMap = true;
+    } else if (!isCall && name == "call_map") { // --profile: calls per function in the last frame
+        const Type* t = Type::array(Type::u32(), 0, true);
+        seeType(t);
+        r = std::make_unique<ReflectExpr>(loc, nullptr, t);
+        r->symbol = "@vizc_call_map";
+        module_->usesArrays = module_->usesCallMap = true;
     } else
         return false;
     e = std::move(r);

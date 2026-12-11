@@ -558,6 +558,7 @@ struct Module {
     std::vector<const GlobalVarDecl*> globalsVars;
     bool usesHeatMap = false; // heat_map appears
     bool usesProfileMap = false; // profile_map appears
+    bool usesCallMap = false;    // call_map appears
     // file_open_mode, file_seek_mode, file_error_code and dir_entry_type, used by the filesystem functions.
     // Like any enum, they get reflection data only when a program uses it (printing one by name, .reflect).
     std::vector<std::unique_ptr<EnumDecl>> systemEnums;

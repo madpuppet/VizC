@@ -2,11 +2,12 @@
 // (runtime/vizrt_inspect.c); this finds such programs, sends requests and splits the replies. Requests are single
 // lines; a reply is lines of tab-separated fields, ended by a line holding only ".":
 //
-//   status          "key value" lines: program, pid, frame, paused, threads, heap, heat, profile, tps
+//   status          "key value" lines: program, pid, frame, paused, threads, heap, heat, profile, calls, tps
 //   threads         index, os id, state, name
 //   funcs           id, name: every function and method with a heat_map / profile_map id
 //   heat            one line, two hex digits per function (heat_map by id)
 //   profile         one line, profile_map by id, in ticks, separated by spaces
+//   calls           one line, call_map by id (calls in the last frame), separated by spaces
 //   heap            count, bytes, type: the live new objects by type
 //   values [depth]  depth, kind (c: children follow, -: a leaf), name, type, value: sections globals, watched, heap
 //   pause, resume, step
@@ -283,7 +284,7 @@ void inspect_parse_heat(array<string> &lines, array<u8> &heat)
     };
 };
 
-// profile: the ticks by id.
+// profile or calls: the numbers by id.
 void inspect_parse_profile(array<string> &lines, array<i64> &ticks)
 {
     ticks.clear();
