@@ -15,7 +15,8 @@
 // Build and run with build.ps1 here (it compiles with --heatmap and --profile; -Inspect adds --inspect so the live
 // inspector in examples\inspector can watch the game, which it registers with inspect(game) below).
 // `emberdeep.exe --selftest` checks 300 dungeons for reachable stairs, then lets a bot that can't die play a whole game
-// from the surface to the Dawnblade and back, and prints how it went (no window).
+// from the surface to the Dawnblade and back, and prints how it went (no window). `--demo` opens the window and lets
+// that bot play while you watch (or watch it in the inspector).
 import "../sdl3/sdl3.vc";
 import "../sdl3/sdl3_ttf.vc";
 
@@ -734,7 +735,7 @@ struct Game
 
     // ---------------------------------------------------------- the hero
 
-    i32 xpNeeded() { return 10 * hero.level * (hero.level + 1) / 2; };
+    i32 xpNeeded() { return 15 * hero.level * (hero.level + 1) / 2; };
     i32 damageMin()
     {
         if (hero.hasBlade) { return 12 + hero.might; };
@@ -1624,7 +1625,7 @@ void drawPanel(Screen &s, Game &g)
     if (g.hero.hp * 3 < g.hero.maxHp) { hpColour = { 255, 40, 30, 255 }; };
     drawBar(r, x, 152.0, kPanelW - 12.0, g.hero.hp, g.hero.maxHp, hpColour);
 
-    i32 floor = 10 * (g.hero.level - 1) * g.hero.level / 2;
+    i32 floor = 15 * (g.hero.level - 1) * g.hero.level / 2;
     drawText(s, Font.small, "LEVEL", x, 172.0, label);
     drawText(s, Font.body, string.format("{}", g.hero.level), x + 70.0, 168.0, kWhite);
     drawText(s, Font.small, string.format("xp {} / {}", g.hero.xp, g.xpNeeded()), x + 120.0, 172.0, quiet);
@@ -1832,9 +1833,11 @@ TTF_Font openFont(string &file, f32 size)
 
 i32 main(array<string> args)
 {
+    bool demo = false;                   // --demo: the self test's bot plays, a turn every 90 ms, and can't die
     if (args.size() > 1)
     {
         if (args[1].hash() == "--selftest".hash()) { return selfTest(); };
+        if (args[1].hash() == "--demo".hash()) { demo = true; };
     };
 
     hashtable<TTF_Text> texts;
@@ -1866,6 +1869,8 @@ i32 main(array<string> args)
     game.hero.x = game.upX;
     game.hero.y = game.upY;
     game.updateView();
+    if (demo) { game.start(game.seed); game.god = true; };
+    u64 lastBot = 0;
     inspect(game);                       // with --inspect, the live inspector shows the hero, monsters and map
     inspect(game.hero, "hero");
 
@@ -1877,6 +1882,11 @@ i32 main(array<string> args)
         u64 now = SDL_GetTicks();
         game.clock = now;
         running = handleEvents(event, game);
+        if (demo && game.phase == Phase.playing && now - lastBot >= 90)
+        {
+            lastBot = now;
+            if (!game.botTurn()) { demo = false; };
+        };
         if (game.travelling && now - game.lastTravel >= 60)
         {
             game.lastTravel = now;

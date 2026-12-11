@@ -315,6 +315,7 @@ it's explored; clicking a place walks there. The whole game state is one `Game` 
 ```
 powershell -ExecutionPolicy Bypass -File examples\emberdeep\build.ps1 -Inspect -Run
 powershell -ExecutionPolicy Bypass -File examples\emberdeep\build.ps1 -Run --selftest   # 3000 levels, then a bot plays it through
+powershell -ExecutionPolicy Bypass -File examples\emberdeep\build.ps1 -Inspect -Run --demo   # watch that bot play
 ```
 
 Keys: arrows, WASD or the numpad move and attack, Q/E/Z/C move diagonally, Space waits, Enter takes the stairs,
