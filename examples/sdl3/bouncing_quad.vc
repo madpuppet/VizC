@@ -6,7 +6,7 @@
 // The panel finds every function through reflection (globals.reflect.methods, and each struct's methods) and
 // draws a bar per function: full when it ran this frame, empty when it hasn't run in the last 255 frames.
 // build.ps1 also compiles with --profile, so every call adds its time to profile_map (published by vizc_frame());
-// beside each bar is the function's average time per frame, in milliseconds, refreshed four times a second.
+// beside each bar is the function's average time per frame, in microseconds, refreshed four times a second.
 import "sdl3.vc";
 import "sdl3_ttf.vc";
 
@@ -97,15 +97,15 @@ void addProfile(array<HeatRow> &rows)
     iterate<i, row&> rows { row.ticks += profile_map[row.id]; };
 };
 
-// Shows each row's average time per frame over the last `frames` frames, in milliseconds, and starts again.
+// Shows each row's average time per frame over the last `frames` frames, in microseconds, and starts again.
 bool showProfile(array<HeatRow> &rows, i32 frames)
 {
     if (profile_map.size() == 0 || frames <= 0) { return true; };
-    f64 ms = 1000.0 / cast<f64>(timer_ticks_per_second()) / cast<f64>(frames);
+    f64 us = 1000000.0 / cast<f64>(timer_ticks_per_second()) / cast<f64>(frames);
     bool ok = true;
     iterate<i, row&> rows
     {
-        ok = ok && ttf_set_text(row.time, string.format("{:.3f}", cast<f64>(row.ticks) * ms));
+        ok = ok && ttf_set_text(row.time, string.format("{:.1f}", cast<f64>(row.ticks) * us));
         row.ticks = 0;
     };
     return ok;
@@ -289,10 +289,10 @@ i32 main(array<string> args)   // array<string> &args means the same
     {
       return fail(scene, "heat map names");
     };
-    string heatTitle = string.format("heat map, ms per frame: {} functions", heatRows.size());
+    string heatTitle = string.format("heat, us/frame: {} functions", heatRows.size());
     if (heat_map.size() == 0 && profile_map.size() == 0) { heatTitle = "build with --heatmap and --profile"; }
     elif (profile_map.size() == 0) { heatTitle = string.format("heat map: {} functions", heatRows.size()); }
-    elif (heat_map.size() == 0) { heatTitle = string.format("ms per frame: {} functions", heatRows.size()); };
+    elif (heat_map.size() == 0) { heatTitle = string.format("us per frame: {} functions", heatRows.size()); };
     scene.heatTitle = ttf_create_text(scene.engine, scene.smallFont, heatTitle);
     if (!scene.heatTitle.valid || !TTF_SetTextColor(scene.heatTitle, 150, 200, 255, 255))
     {
