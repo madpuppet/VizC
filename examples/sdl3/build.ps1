@@ -4,6 +4,7 @@
 # switches go to the program with -Run (bouncing_quad's first one is how many seconds it runs).
 # SDL3.lib, SDL3.dll, SDL3_ttf.lib and SDL3_ttf.dll are looked for in third_party\SDL3\lib\x64 (not in git); set SDL3_DIR to use
 # another folder holding them.
+[CmdletBinding(PositionalBinding = $false)]   # so a bare argument goes to the program, not to -Name
 param([string]$Name = "bouncing_quad", [switch]$Inspect, [switch]$Run, [Parameter(ValueFromRemainingArguments = $true)][string[]]$ProgramArgs)
 
 $ErrorActionPreference = "Stop"

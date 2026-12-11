@@ -4,6 +4,7 @@
 # Then run a program built with --inspect (for example examples\sdl3\build.ps1 -Inspect -Run) and the inspector
 # attaches to it. Arguments after the switches go to the inspector with -Run: a pid, or --dump for a text snapshot.
 # SDL3 and SDL3_ttf are found as for examples\sdl3: third_party\SDL3\lib\x64, or the folder in SDL3_DIR.
+[CmdletBinding(PositionalBinding = $false)]   # so a bare argument goes to the program, not to -Name
 param([switch]$Run, [Parameter(ValueFromRemainingArguments = $true)][string[]]$ProgramArgs)
 
 $ErrorActionPreference = "Stop"
