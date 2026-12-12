@@ -1174,16 +1174,19 @@ void Sema::collect(Module& m) {
                 diag_.error(f.init->loc, "string fields can't have a default value yet; they start empty");
                 continue;
             }
-            if (f.type.type->isStruct()) {
-                diag_.error(f.init->loc, "struct fields can't have a default value yet; set the inner struct's own field defaults");
-                continue;
-            }
             if (f.type.type->isDynArray() || f.type.type->isHashTable()) {
                 diag_.error(f.init->loc, f.type.type->name + " fields can't have a default value; they start empty");
                 continue;
             }
-            if (f.type.type->isArray()) {
-                diag_.error(f.init->loc, "array fields can't have a default value yet; they start zeroed");
+            if (f.type.type->isStruct() || f.type.type->isArray()) { // e.g. "vec2 scale = { 1.0, 1.0 };"
+                const std::string what = "default value of '" + s->name + "." + f.name + "'";
+                if (needsDrop(f.type.type))
+                    diag_.error(f.init->loc, "a " + f.type.type->name + " field can't have a default value yet: only plain "
+                                             "data can, not anything that owns memory");
+                else if (f.init->kind != ExprKind::InitList)
+                    diag_.error(f.init->loc, "the " + what + " needs a { ... } list of constants");
+                else if (checkInitList(f.init, f.type.type, what))
+                    requireConst(*f.init);
                 continue;
             }
             checkExpr(f.init);
@@ -1631,6 +1634,36 @@ void Sema::checkStructCycles(Module& m) {
     for (auto& s : m.structs) visit(s.get());
 }
 
+// A global starts with its value already in the program's data, and so does a struct with its fields' defaults, so every
+// part of them must be a constant.
+void Sema::requireConst(const Expr& x) {
+    if (x.kind == ExprKind::InitList) {
+        auto& l = static_cast<const InitListExpr&>(x);
+        if (l.type && l.type->isStruct() && l.type->structDecl->isUnion && !l.items.empty()) {
+            diag_.error(l.loc, "a global union starts zeroed and can't be given values with { ... }; use {} "
+                               "and set a field in code");
+            return;
+        }
+        for (auto& item : l.items) requireConst(*item);
+        return;
+    }
+    if (x.kind == ExprKind::StringLit) return;
+    if (x.kind == ExprKind::Lambda) {
+        auto& l = static_cast<const LambdaExpr&>(x);
+        if (!l.captures.empty())
+            diag_.error(l.loc, "a global's lambda can't capture anything; it can use other globals directly");
+        return;
+    }
+    if (x.type && (x.type->isString() || x.type->isFunction())) {
+        diag_.error(x.loc, x.type->isString() ? "a global string must start with a literal, as in \"text\"; set it in "
+                                                "code for anything else"
+                                              : "a global function value must start with a lambda");
+        return;
+    }
+    ConstValue cv;
+    evalConstant(x, cv, &diag_);
+}
+
 void Sema::checkGlobal(GlobalVarDecl& g) {
     if (g.init && g.initIsBind && !g.type.isRef) {
         diag_.error(g.init->loc, "':=' binds references, and '" + g.name + "' is not a reference; use '='");
@@ -1658,34 +1691,6 @@ void Sema::checkGlobal(GlobalVarDecl& g) {
     }
     if (!g.init || !g.type.type) return;
     const Type* t = g.type.type;
-    // A global starts with its value already in the program's data, so every part of it must be a constant.
-    std::function<void(const Expr&)> requireConst = [&](const Expr& x) {
-        if (x.kind == ExprKind::InitList) {
-            auto& l = static_cast<const InitListExpr&>(x);
-            if (l.type && l.type->isStruct() && l.type->structDecl->isUnion && !l.items.empty()) {
-                diag_.error(l.loc, "a global union starts zeroed and can't be given values with { ... }; use {} "
-                                   "and set a field in code");
-                return;
-            }
-            for (auto& item : l.items) requireConst(*item);
-            return;
-        }
-        if (x.kind == ExprKind::StringLit) return;
-        if (x.kind == ExprKind::Lambda) {
-            auto& l = static_cast<const LambdaExpr&>(x);
-            if (!l.captures.empty())
-                diag_.error(l.loc, "a global's lambda can't capture anything; it can use other globals directly");
-            return;
-        }
-        if (x.type && (x.type->isString() || x.type->isFunction())) {
-            diag_.error(x.loc, x.type->isString() ? "a global string must start with a literal, as in \"text\"; set it in "
-                                                    "code for anything else"
-                                                  : "a global function value must start with a lambda");
-            return;
-        }
-        ConstValue cv;
-        evalConstant(x, cv, &diag_);
-    };
     if (t->isHashTable()) {
         diag_.error(g.init->loc, "a global hashtable starts empty; insert its items in code");
         return;

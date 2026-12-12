@@ -1,0 +1,5 @@
+// expect: constant
+struct Vec { f32 x; f32 y; };
+f32 half() { return 0.5; };
+struct S { Vec v = { 1.0, half() }; };
+i32 main() { return 0; };

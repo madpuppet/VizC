@@ -54,6 +54,7 @@ static bool isZeroDefault(const Type* t) {
 
 static bool isZeroField(const FieldDecl& f) {
     if (f.type.isRef) return true;
+    if (f.init && f.init->kind == ExprKind::InitList) return false;
     ConstValue cv;
     if (f.init && evalConstant(*f.init, cv, nullptr)) return cv.isFloat ? cv.f == 0 && !std::signbit(cv.f) : cv.i == 0;
     return isZeroDefault(f.type.type);
@@ -81,8 +82,32 @@ static std::string defaultValue(const Type* t) {
     return sd->fields.empty() ? "{}" : s + " }";
 }
 
+// A { ... } of constants for a struct or static array of plain data.
+static std::string constList(const Expr& e, const Type* t) {
+    if (e.kind != ExprKind::InitList) {
+        ConstValue cv;
+        return evalConstant(e, cv, nullptr) ? constText(cv, t) : "zeroinitializer";
+    }
+    auto& items = static_cast<const InitListExpr&>(e).items;
+    if (t->isArray()) {
+        std::string s = "[";
+        for (size_t i = 0; i < items.size(); ++i) s += (i ? ", " : "") + t->elem->llvmName + " " + constList(*items[i], t->elem);
+        return s + "]";
+    }
+    if (!t->isStruct() || t->structDecl->isUnion) return "zeroinitializer"; // Sema allows only {} for these
+    auto& fields = t->structDecl->fields;
+    std::string s = "{ ";
+    for (size_t i = 0; i < fields.size(); ++i)
+        s += (i ? ", " : "") + (fields[i].type.isRef ? std::string("ptr null") // Sema allows only nullptr here
+                                                     : fields[i].type.type->llvmName + " " +
+                                                           (i < items.size() ? constList(*items[i], fields[i].type.type)
+                                                                             : fieldDefault(fields[i])));
+    return fields.empty() ? "{}" : s + " }";
+}
+
 // A field's starting value: its default (e.g. "i32 count = 5;"), or its type's.
 static std::string fieldDefault(const FieldDecl& f) {
+    if (f.init && f.init->kind == ExprKind::InitList) return constList(*f.init, f.type.type);
     ConstValue cv;
     if (f.init && evalConstant(*f.init, cv, nullptr)) return constText(cv, f.type.type);
     return defaultValue(f.type.type);
@@ -2784,7 +2809,7 @@ void IrGen::emitNonZeroDefaults(const std::string& dst, const Type* t) {
             if (isZeroField(fields[i])) continue;
             const Type* ft = fields[i].type.type;
             std::string p = fieldAddr(t, dst, i);
-            if (isAggregate(ft)) emitNonZeroDefaults(p, ft);
+            if (isAggregate(ft) && !fields[i].init) emitNonZeroDefaults(p, ft);
             else body_ << "  store " << ft->llvmName << " " << fieldDefault(fields[i]) << ", ptr " << p << alignSuffix(ft) << "\n";
         }
         return;

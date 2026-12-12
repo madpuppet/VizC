@@ -620,7 +620,8 @@ i32 useIt()
   * Globals aren't locked: guard one that several threads use with a `mutex`. A `thread` can't be a global.
 * **Structs:** inside a method, a bare field or method name refers to the current object;
   `this.field` also works. Structs can nest, be copied (`Counter b = a;`) and be globals.
-  Fields can have constant default values (`i32 count = 5;`).
+  Fields can have constant default values (`i32 count = 5;`). Struct and static array fields take a list of constants
+  (`Colour tint = { 1.0, 1.0, 1.0 };`), unless they hold something that owns memory, such as a string.
   * `{ ... }` fills a struct's fields in order, and any left out keep their defaults:
     `Item item1 = { "Dog", 5 };`, `item1 = { "Cat" };`. Lists nest for struct and array fields
     (`Person p = { { "Ada", "Lovelace" }, 36 };`), and work as array elements and as the value of

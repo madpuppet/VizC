@@ -1,0 +1,56 @@
+// Struct and static array fields with { ... } defaults: in locals, globals, arrays, nested structs, new and lists that leave
+// them out.
+enum Kind { plain, fancy = 5 };
+struct Vec { f32 x; f32 y; f32 z = 9.0; };
+struct Box
+{
+    Vec low = { -1.0, -2.0, -3.0 };
+    Vec size = { 1.0, 2.0 };                  // z keeps its own default
+    array<i32, 3> steps = { 1, 2 + 3, -6 };
+    array<array<Vec, 2>, 2> rows = { { { 1.0 }, { 2.0 } }, { { 3.0 }, { 4.0, 5.0, 6.0 } } };
+    Vec zero = { 0.0, 0.0, 0.0 };
+    i32 after = 7;
+};
+struct Named { string name; Box box; Kind kind = Kind.fancy; array<Kind, 2> kinds = { Kind.fancy, Kind.plain }; };
+struct Outer { Named named; array<Box, 5> many; };
+
+Box gBox;
+array<Named, 2> gNamed;
+Outer gPart = { { "given", { { 10.0 } } } };
+
+void show(Vec &v) { print("({} {} {})", v.x, v.y, v.z); };
+void showBox(Box &b)
+{
+    show(b.low);
+    show(b.size);
+    print(" {} {} {} ", b.steps[0], b.steps[1], b.steps[2]);
+    show(b.rows[0][1]);
+    show(b.rows[1][1]);
+    show(b.zero);
+    print(" {}\n", b.after);
+};
+Box make() { Box b; b.size.x = 8.0; return b; };
+
+i32 main()
+{
+    Box local;
+    showBox(local);
+    showBox(gBox);
+    showBox(gNamed[1].box);
+    showBox(gPart.named.box);
+    showBox(gPart.many[4]);
+    Outer outer;
+    showBox(outer.many[4]);
+    print("{} {} {} {}\n", outer.named.kind, outer.named.kinds[0], outer.named.kinds[1], outer.named.name.size());
+    Outer &heap := new Outer;
+    showBox(heap.named.box);
+    heap.named.box = { { 1.5 } };
+    showBox(heap.named.box);
+    delete heap;
+    array<Named> list;
+    list.append({ "one" });
+    showBox(list[0].box);
+    local = make();
+    showBox(local);
+    return 0;
+};

@@ -41,6 +41,7 @@ private:
     void checkFunction(FuncDecl& fn, std::vector<Capture>* captures = nullptr);
     void checkLambda(LambdaExpr& l, const Type* fnType);
     bool checkInitList(ExprPtr& e, const Type* to, const std::string& target);
+    void requireConst(const Expr& x);
     bool checkSortCompare(ExprPtr& e, const Type* elem);
     bool storeLambda(ExprPtr& e, const Type* to, const std::string& target);
     bool capturable(const std::string& name) const;

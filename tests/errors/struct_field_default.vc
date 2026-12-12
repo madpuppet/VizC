@@ -1,0 +1,4 @@
+// expect: only plain data can
+struct Name { string text; };
+struct S { Name name = { "x" }; };
+i32 main() { return 0; };
