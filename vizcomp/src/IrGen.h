@@ -164,6 +164,7 @@ private:
     void emitDelete(const DeleteStmt& d);
     std::string emitSyncMethod(const MethodCallExpr& c); // atomics, mutex, semaphore and thread methods
     bool usesSync_ = false;
+    std::unordered_map<std::string, const Type*> structTemps_; // and those that are structs holding memory
     std::set<std::string> fnTemps_; // call temporaries that are function values (a lambda argument), not strings
     std::string emitRefCall(const Expr& e);        // T& f(): the address it returns, unchecked
     std::string emitDebugBuiltin(const CallExpr& c); // breakpoint(), assert(...), dump(x), stacktrace()

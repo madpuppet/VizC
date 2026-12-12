@@ -1,6 +1,7 @@
 #include "Parser.h"
 #include <cctype>
 #include <limits>
+#include <set>
 
 namespace viz {
 
@@ -193,6 +194,13 @@ void Parser::parseTopLevel(Module& m) {
     bool isExtern = match(Tok::KwExtern);
     if (!atTypeStart()) fail(peek().loc, "expected a declaration, found '" + peek().text + "'");
     TypeRef type = parseType();
+    SourceLoc opLoc = peek().loc;
+    if (std::string op = operatorName(); !op.empty()) { // vec3 operator+(vec3 &a, vec3 &b) { ... };
+        if (isExtern) fail(opLoc, "an operator can't be extern; write one that calls the C function");
+        m.funcs.push_back(parseFunctionRest(std::move(type), op, opLoc, false));
+        m.funcs.back()->isOperator = true;
+        return;
+    }
     const Token& name = expect(Tok::Ident, "after type in declaration");
 
     if (check(Tok::LParen)) {
@@ -211,6 +219,26 @@ void Parser::parseTopLevel(Module& m) {
     }
     expect(Tok::Semi, "after global variable declaration");
     m.globals.push_back(std::move(g));
+}
+
+// At "operator+" and the like (an identifier, then the operator's tokens): reads it and returns its name, or returns ""
+// and reads nothing. 'operator' is only a keyword here.
+std::string Parser::operatorName() {
+    if (!check(Tok::Ident) || peek().text != "operator" || peek(1).kind == Tok::LParen) return "";
+    std::string op;
+    size_t n = 1;
+    while (peek(n).kind != Tok::LParen && n < 4) op += peek(n++).text;
+    static const std::set<std::string> known = {"+", "-", "*", "/", "%", "&", "|", "^", "~", "<<", ">>",
+                                                "==", "!=", "<", ">", "<=", ">=", "[]"};
+    if (peek(n).kind != Tok::LParen) return "";
+    if (!known.count(op)) {
+        bool compound = op.size() > 1 && op.back() == '=' && known.count(op.substr(0, op.size() - 1));
+        fail(peek(1).loc, "operator" + op + " can't be declared" +
+                              (compound ? ": a " + op + " b uses operator" + op.substr(0, op.size() - 1)
+                                        : "; the operators are + - * / % & | ^ ~ << >> == != < > <= >= and []"));
+    }
+    while (n--) advance();
+    return "operator" + op;
 }
 
 // struct Name { fields and methods };  or  union Name { fields and methods };
@@ -236,6 +264,10 @@ std::unique_ptr<StructDecl> Parser::parseStruct() {
         TypeRef type = parseType();
         if (check(Tok::LParen))
             fail(peek().loc, "struct methods must have a name, e.g. 'i32 total(...)' (nameless methods are not supported)");
+        SourceLoc opLoc = peek().loc;
+        if (std::string op = operatorName(); !op.empty())
+            fail(opLoc, op + " is declared outside the struct, with every operand as a parameter, as in " + s->name +
+                            " operator+(" + s->name + " &a, " + s->name + " &b) { ... };");
         const Token& member = expect(Tok::Ident, "for struct member name");
         if (check(Tok::LParen)) {
             auto fn = parseFunctionRest(std::move(type), member.text, member.loc, false);

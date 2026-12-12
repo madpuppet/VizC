@@ -667,6 +667,8 @@ void IrGen::emitFunction(const FuncDecl& fn) {
     allocas_.str("");
     body_.str("");
     tmpCounter_ = 0;
+    fnTemps_.clear(); // slots are named by the counter, so these names come round again
+    structTemps_.clear();
     labelCounter_ = 0;
     curBlock_ = "entry";
     terminated_ = false;
@@ -849,6 +851,15 @@ void IrGen::emitStmt(const Stmt& s) {
         const Type* t = a.target->type;
         if (!a.compound.empty()) { // x op= v: x's address once, then load, operate and store
             std::string addr = emitAddr(*a.target);
+            if (a.value->kind == ExprKind::Call) { // a struct's operator: its result is built aside, then moved in
+                std::string saved = compoundAddr_, res = tempSlot(t);
+                compoundAddr_ = addr;
+                emitValueInto(*a.value, res);
+                compoundAddr_ = saved;
+                if (needsDrop(t)) emitDrop(addr, t);
+                emitMove(addr, res, t);
+                break;
+            }
             auto& b = static_cast<const BinaryExpr&>(*a.value);
             if (t->isString()) { // s += x appends in place
                 appendString(addr, *b.rhs);
@@ -1602,6 +1613,7 @@ std::string IrGen::emitAddr(const Expr& e) {
         if (check) refCheck(p, e, "the result of the call");
         return p;
     }
+    if (e.kind == ExprKind::CompoundTarget) return compoundAddr_;
     if (e.kind == ExprKind::New) return emitNew(static_cast<const NewExpr&>(e));
     switch (e.kind) {
     case ExprKind::VarRef: {
@@ -1827,7 +1839,8 @@ std::string IrGen::emitCallTo(const TypeRef& ret, const std::string& callee, std
     }
     if (isStruct && !isSret(ret)) body_ << "  store " << rt << " " << t << ", ptr " << slot << alignSuffix(ret.type) << "\n";
     for (auto& tmpStr : temps)
-        body_ << "  call void " << (fnTemps_.count(tmpStr) ? "@vizc_fn_release" : "@vizc_str_release") << "(ptr " << tmpStr
+        if (auto st = structTemps_.find(tmpStr); st != structTemps_.end()) emitDrop(tmpStr, st->second);
+        else body_ << "  call void " << (fnTemps_.count(tmpStr) ? "@vizc_fn_release" : "@vizc_str_release") << "(ptr " << tmpStr
               << ")\n";
     return isStruct ? slot : t;
 }
@@ -1873,6 +1886,14 @@ std::string IrGen::callArg(const Param& p, const Expr& arg, std::vector<std::str
         fnTemps_.insert(f);
         temps.push_back(f);
         return f;
+    }
+    if (arg.type->isStruct()) { // an operator's result passed on to another: (a + b) * c
+        std::string s = emitStructCall(arg, nullptr);
+        if (needsDrop(arg.type)) {
+            structTemps_[s] = arg.type;
+            temps.push_back(s);
+        }
+        return s;
     }
     std::string t = tempString();
     emitStringInto(arg, t);

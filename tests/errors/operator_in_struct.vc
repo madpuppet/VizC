@@ -1,0 +1,3 @@
+// expect: operator+ is declared outside the struct, with every operand as a parameter
+struct V { f32 x; V operator+(V &b) { return b; }; };
+i32 main() { return 0; };

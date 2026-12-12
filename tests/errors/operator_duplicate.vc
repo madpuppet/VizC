@@ -1,0 +1,5 @@
+// expect: operator+ is already declared for these types at line 3
+struct V { f32 x; f32 y; };
+V operator+(V &a, V &b) { return { a.x + b.x, a.y + b.y }; };
+V operator+(V a, V b) { return a; };
+i32 main() { return 0; };

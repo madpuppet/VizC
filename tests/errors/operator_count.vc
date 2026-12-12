@@ -1,0 +1,4 @@
+// expect: operator* takes two operands, not 1
+struct V { f32 x; };
+V operator*(V &a) { return a; };
+i32 main() { return 0; };

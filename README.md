@@ -618,6 +618,31 @@ i32 useIt()
     the struct is an array element or hashtable item. They start empty and can't have a default yet.
     A struct can hold an array or hashtable of its own type (`struct Node { i32 value; array<Node> children; };`).
     A struct that owns memory can't be a global or a lambda capture yet.
+* **Operators on structs:** any struct or union can have operators. Each is a function declared outside the struct,
+  named `operator` and the symbol, with every operand as a parameter:
+  ```c
+  struct vec3 { f32 x; f32 y; f32 z; };
+  vec3 operator+(vec3 &a, vec3 &b) { return { a.x + b.x, a.y + b.y, a.z + b.z }; };
+  vec3 operator*(vec3 &v, f32 s) { return { v.x * s, v.y * s, v.z * s }; };
+  vec3 operator*(f32 s, vec3 &v) { return v * s; };
+  vec3 operator-(vec3 &v) { return { -v.x, -v.y, -v.z }; };
+
+  vec3 p = a + b * 2.0;
+  p += -a;                                        // uses operator+
+  ```
+  * The operators are `+ - * / % & | ^ << >> == != < > <= >=`, `-` and `~` with one operand, and `[]`. The comparisons
+    return `bool`. `&&`, `||`, `!` and `=` can't be declared.
+  * One operator can be declared many times, for different operand types, and the types written pick which one runs. At
+    least one operand must be a struct or union, and it can be one from another file or a C library. A literal adapts when
+    only one operator takes a number there (`v * 2`).
+  * `a += b` is `a = a + b`, with `a` worked out once, and so are the other compound assignments. `a != b` is
+    `!(a == b)` unless `operator!=` is declared.
+  * Operands can be taken by reference or by value. An operator's reference parameter also takes a temporary, as in
+    `(a + b) * c`, and what a temporary owns is freed after the call. Other functions' reference parameters need a
+    variable, so take structs by value there to pass `a + b`.
+  * `f32 &operator[](vec3 &v, i32 i) { ... };` returns a reference, so `v[1] = 3.0;` works. An operator that returns
+    a reference can't be given a temporary.
+  * C sees them as `operator_add_vec3_vec3` and so on.
 * **Unions:** `union Name { ... };` is written like a struct, but every field starts at the same place
   (offset 0), so writing one field changes what the others read. Its size is its largest field's, rounded
   up to its strictest alignment, as a C union's is, so it can match a C union in a struct or `extern` call.

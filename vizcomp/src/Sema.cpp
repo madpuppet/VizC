@@ -1145,6 +1145,7 @@ void Sema::collect(Module& m) {
     }
 
     for (auto& fn : m.funcs) {
+        if (fn->isOperator) continue; // below
         fn->irName = "@" + fn->name;
         // main's command-line arguments belong to the runtime, which passes them by reference, so
         // 'i32 main(array<string> args)' means the same as 'i32 main(array<string> &args)'.
@@ -1158,6 +1159,12 @@ void Sema::collect(Module& m) {
         if (funcTypes_.count(fn->name)) diag_.error(fn->loc, "'" + fn->name + "' is already a function type name");
         if (claimIrName(fn->name, fn->loc, "function '" + fn->name + "'")) funcs_[fn->name] = fn.get();
         declareFunction(*fn);
+    }
+
+    for (auto& fn : m.funcs) {
+        if (!fn->isOperator) continue;
+        declareOperator(*fn);
+        if (!fn->irName.empty()) claimIrName(fn->irName.substr(1), fn->loc, fn->name + " (C name '" + fn->irName.substr(1) + "')");
     }
 
     // main is the program's entry point, called by the mainCRTStartup that IrGen emits. It takes nothing,
@@ -1310,6 +1317,142 @@ void Sema::declareFunction(FuncDecl& fn) {
             if (fn.params[j].name == p.name) diag_.error(p.loc, "duplicate parameter '" + p.name + "'");
     }
     checkByValueParams(fn);
+}
+
+// vec3 operator+(vec3 &a, vec3 &b) { ... };  Operators on structs are functions found by their operands' types, so
+// one operator can be declared many times. The C name is spelled from them: operator_add_vec3_vec3.
+void Sema::declareOperator(FuncDecl& fn) {
+    static const std::map<std::string, const char*> words = {
+        {"+", "add"}, {"-", "sub"}, {"*", "mul"}, {"/", "div"}, {"%", "mod"}, {"&", "and"}, {"|", "or"}, {"^", "xor"}, {"~", "not"},
+        {"<<", "shl"}, {">>", "shr"}, {"==", "eq"}, {"!=", "ne"}, {"<", "lt"}, {">", "gt"}, {"<=", "le"}, {">=", "ge"}, {"[]", "index"}};
+    declareFunction(fn);
+    std::string op = fn.name.substr(8), word = words.at(op);
+    size_t n = fn.params.size();
+    bool unary = n == 1 && (op == "-" || op == "~");
+    if (!unary && (n != 2 || op == "~")) {
+        diag_.error(fn.loc, fn.name + " takes " + (op == "~" ? "one operand" : op == "-" ? "one operand or two" : "two operands") +
+                                ", not " + std::to_string(n));
+        return;
+    }
+    if (unary && op == "-") word = "neg";
+    bool hasStruct = false;
+    std::string ir = "@operator_" + word;
+    for (auto& p : fn.params) {
+        if (!p.type.type) return; // its own error was reported
+        hasStruct |= p.type.type->isStruct() && !p.type.type->structDecl->builtin;
+        ir += "_";
+        for (char c : p.type.type->name) ir += isalnum(static_cast<unsigned char>(c)) ? c : '_';
+    }
+    if (!hasStruct || (op == "[]" && !fn.params[0].type.type->isStruct())) {
+        diag_.error(fn.loc, op == "[]" ? "operator[]'s first parameter must be a struct or union"
+                                       : fn.name + " needs a struct or union as an operand; the others' operators are built in");
+        return;
+    }
+    static const std::set<std::string> compares = {"==", "!=", "<", ">", "<=", ">="};
+    if (compares.count(op) && fn.ret.type && (fn.ret.type != Type::boolean() || fn.ret.isRef)) {
+        diag_.error(fn.ret.loc, fn.name + " must return bool");
+        return;
+    }
+    if (fn.ret.type && fn.ret.type->isVoid()) {
+        diag_.error(fn.ret.loc, fn.name + " must return a value");
+        return;
+    }
+    for (FuncDecl* other : operators_[fn.name]) {
+        if (other->params.size() != n) continue;
+        bool same = true;
+        for (size_t i = 0; i < n; ++i) same &= other->params[i].type.type == fn.params[i].type.type;
+        if (same) {
+            diag_.error(fn.loc, fn.name + " is already declared for these types at line " + std::to_string(other->loc.line));
+            return;
+        }
+    }
+    fn.irName = ir;
+    operators_[fn.name].push_back(&fn);
+}
+
+// If one of the operands (checked already) is a struct, makes e the call of the operator declared for their types, or
+// reports that there's none, and returns true. A literal operand adapts (v * 2) when just one operator takes a number
+// there. a != b is !(a == b) unless operator!= is declared.
+bool Sema::callOperator(ExprPtr& e, const std::string& op, std::vector<ExprPtr*> operands) {
+    bool hasStruct = false;
+    for (ExprPtr* o : operands) {
+        if (!(*o)->type) return false;
+        hasStruct |= (*o)->type->isStruct();
+    }
+    if (!hasStruct) return false;
+
+    auto find = [&](const std::string& name, bool adapt) {
+        std::vector<FuncDecl*> found;
+        auto it = operators_.find("operator" + name);
+        if (it == operators_.end()) return found;
+        for (FuncDecl* fn : it->second) {
+            bool ok = fn->params.size() == operands.size();
+            for (size_t i = 0; ok && i < operands.size(); ++i) {
+                const Expr& arg = **operands[i];
+                const Type* to = fn->params[i].type.type;
+                if (arg.type == to) continue;
+                ConstValue cv;
+                ok = adapt && !fn->params[i].type.isRef && to->isNumeric() && !to->typedefBase && isLiteral(arg) &&
+                     evalConstant(arg, cv, nullptr) &&
+                     (to->isFloat() || (arg.type->isInteger() && constFits(cv.i, arg.type, to)));
+            }
+            if (ok) found.push_back(fn);
+        }
+        return found;
+    };
+    SourceLoc loc = e->loc;
+    bool negate = false;
+    std::vector<FuncDecl*> found = find(op, false);
+    if (found.empty()) found = find(op, true);
+    if (found.empty() && op == "!=") {
+        found = find("==", false);
+        if (found.empty()) found = find("==", true);
+        negate = true;
+    }
+    auto spell = [&] {
+        auto name = [&](size_t i) { return (*operands[i])->type->name; };
+        return op == "[]" ? name(0) + "[" + name(1) + "]" : operands.size() == 1 ? op + name(0) : name(0) + " " + op + " " + name(1);
+    };
+    if (found.empty()) {
+        diag_.error(loc, "no operator" + op + " is declared for " + spell() + "; declare one outside the struct, as in RET operator" +
+                             op + "(" + (*operands[0])->type->name + " a" +
+                             (operands.size() > 1 ? ", " + (*operands[1])->type->name + " b" : "") + ") { ... };");
+        return true;
+    }
+    if (found.size() > 1) {
+        diag_.error(loc, "more than one operator" + op + " could take the literal in " + spell() + "; cast it to the type you mean");
+        return true;
+    }
+    FuncDecl& fn = *found[0];
+    auto call = std::make_unique<CallExpr>(loc, fn.name);
+    for (size_t i = 0; i < operands.size(); ++i) {
+        ExprPtr arg = std::move(*operands[i]);
+        const Param& p = fn.params[i];
+        std::string what = "operand " + std::to_string(i + 1) + " of " + fn.name;
+        bool ok = true;
+        if (!p.type.isRef) ok = coerce(arg, p.type.type, what);
+        else if (arg->kind == ExprKind::CompoundTarget) arg->cat = ValueCat::LValue; // x op= v: x itself
+        // A reference parameter can take a result, as in (a + b) * c: it's kept until the call returns. So a
+        // reference that's returned could outlive it.
+        else if (isLValue(*arg) || !(arg->type->isStruct() || arg->type->isString())) ok = bindReference(arg, p.type.type, what);
+        else if (fn.ret.isRef) {
+            diag_.error(arg->loc, fn.name + " returns a reference, which could be to part of this temporary " + arg->type->name +
+                                      "; store it in a variable first");
+            ok = false;
+        }
+        if (!ok) return true;
+        call->args.push_back(std::move(arg));
+    }
+    call->fn = &fn;
+    call->type = fn.ret.type;
+    call->cat = category(*call);
+    e = std::move(call);
+    if (negate) {
+        auto no = std::make_unique<UnaryExpr>(loc, Tok::Bang, std::move(e));
+        no->type = Type::boolean();
+        e = std::move(no);
+    }
+    return true;
 }
 
 // struct Circle : Shape, Named { ... };  Each listed name must be an interface, and the struct must have every one of
@@ -2744,6 +2887,7 @@ void Sema::checkExprKind(ExprPtr& e) {
             u.type = Type::boolean();
             break;
         }
+        if (callOperator(e, u.op == Tok::Tilde ? "~" : "-", {&u.operand})) break;
         if (u.op == Tok::Tilde) { // ~x: flips every bit of an integer or an enum's value, keeping its type
             if (!requireValue(*u.operand, "the operand of '~'")) break;
             if (!u.operand->type->isInteger() && !u.operand->type->isEnum()) {
@@ -2776,7 +2920,8 @@ void Sema::checkExprKind(ExprPtr& e) {
         checkExpr(b.rhs);
         // Strings: '+' concatenates, and both sides must be strings (literals are strings too).
         bool strL = b.lhs->type && b.lhs->type->isString(), strR = b.rhs->type && b.rhs->type->isString();
-        if (strL || strR) {
+        bool structs = (b.lhs->type && b.lhs->type->isStruct()) || (b.rhs->type && b.rhs->type->isStruct());
+        if ((strL || strR) && !structs) {
             if (b.op != Tok::Plus) {
                 diag_.error(b.loc, std::string("operator '") + opSpelling(b.op) + "' doesn't work on strings; only '+' joins them");
                 break;
@@ -2803,6 +2948,7 @@ void Sema::checkExprKind(ExprPtr& e) {
             if (ok && b.lhs->type && b.rhs->type) b.type = Type::boolean();
             break;
         }
+        if (callOperator(e, opSpelling(b.op), {&b.lhs, &b.rhs})) break;
         std::string what = std::string("an operand of '") + opSpelling(b.op) + "'";
         bool lok = requireValue(*b.lhs, what.c_str());
         bool rok = requireValue(*b.rhs, what.c_str());
@@ -3320,6 +3466,10 @@ void Sema::checkExprKind(ExprPtr& e) {
         checkExpr(ix.index);
         if (!ix.object->type || !ix.index->type) break;
         const Type* at = ix.object->type;
+        if (at->isStruct()) {
+            callOperator(e, "[]", {&ix.object, &ix.index});
+            break;
+        }
         if (at->isString() && !isLValue(*ix.object)) { // s[i]: byte i, a u8, like an array<u8>'s element
             diag_.error(ix.loc, "'[...]' needs a string variable, field or element; store this string in a variable first");
             break;

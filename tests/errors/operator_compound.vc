@@ -1,0 +1,4 @@
+// expect: operator+= can't be declared: a += b uses operator+
+struct V { f32 x; };
+V operator+=(V &a, V &b) { return a; };
+i32 main() { return 0; };

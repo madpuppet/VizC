@@ -1,0 +1,4 @@
+// expect: cannot convert f32 to V in '*='
+struct V { f32 x; };
+f32 operator*(V &a, V &b) { return a.x * b.x; };
+i32 main() { V a; a *= a; return 0; };

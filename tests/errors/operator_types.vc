@@ -1,0 +1,4 @@
+// expect: no operator+ is declared for V + f32
+struct V { f32 x; f32 y; };
+V operator+(V &a, V &b) { return { a.x + b.x, a.y + b.y }; };
+i32 main() { V a; f32 s = 1.0; a = a + s; return 0; };

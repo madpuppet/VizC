@@ -1,0 +1,3 @@
+// expect: operator+ needs a struct or union as an operand
+i32 operator+(i32 a, i32 b) { return 0; };
+i32 main() { return 0; };

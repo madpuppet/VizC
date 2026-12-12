@@ -1,0 +1,4 @@
+// expect: operator== must return bool
+struct V { f32 x; };
+i32 operator==(V &a, V &b) { return 0; };
+i32 main() { return 0; };

@@ -26,6 +26,7 @@ private:
     std::unique_ptr<StructDecl> parseStruct();
     std::unique_ptr<StructDecl> parseInterface();
     std::unique_ptr<EnumDecl> parseEnum();
+    std::string operatorName();
     std::unique_ptr<FuncDecl> parseFunctionRest(TypeRef ret, std::string name, SourceLoc loc, bool isExtern);
     std::vector<Param> parseParams(bool namesOptional = false);
     std::unique_ptr<FuncTypeDecl> parseFuncType();

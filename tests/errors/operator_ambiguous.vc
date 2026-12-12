@@ -1,0 +1,5 @@
+// expect: more than one operator* could take the literal in V * i32
+struct V { f32 x; };
+V operator*(V &a, f32 b) { return a; };
+V operator*(V &a, f64 b) { return a; };
+i32 main() { V a; a = a * 2; return 0; };

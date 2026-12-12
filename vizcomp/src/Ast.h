@@ -458,6 +458,7 @@ struct FuncDecl {
     bool imported = false;
     bool isRuntime = false;          // declared automatically: a vizrt function
     StructDecl* owner = nullptr;     // set for methods
+    bool isOperator = false;         // RET operator+(A a, B b) { ... };  name is "operator+"
     bool isLambda = false;           // takes the capture block as its first parameter, %env
     std::string irName;              // "@name" or "@Struct_method"
 };

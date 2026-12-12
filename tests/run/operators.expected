@@ -1,0 +1,23 @@
+5.0 7.0 9.0
+4.5 4.5 4.5
+2.0 4.0 6.0
+4.0 10.0 18.0
+6.0 4.0 0.0
+false true true false
+5.0 -63.0
+9.0 4.0
+7.0 9.0 4.0
+14.0 5.0 12.0
+24.0 5.0 24.0
+1.0 4.0 0.0
+11.0 14.0 10.0
+calls 1
+0.0 0.0 0.0
+[!=]425 225 true true
+fc 30 cc ffffff0f f00 f
+f03c
+one two three 3
+oneone two threeoneone two threeone two three! 12
+oneone two three?oneone two three? 10 24
+same
+allocations left 0

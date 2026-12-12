@@ -1,0 +1,4 @@
+// expect: no operator* is declared for V * V; declare one outside the struct, as in RET operator*(V a, V b)
+struct V { f32 x; f32 y; };
+V operator+(V &a, V &b) { return { a.x + b.x, a.y + b.y }; };
+i32 main() { V a; a = a * a; return 0; };

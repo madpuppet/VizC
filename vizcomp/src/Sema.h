@@ -82,6 +82,9 @@ private:
     std::vector<const Type*> seenTypes_;  // arrays and other types met while checking, for reflection ids
     std::unordered_map<std::string, VarSymbol*> globals_;
     std::unordered_map<std::string, FuncDecl*> funcs_;
+    std::unordered_map<std::string, std::vector<FuncDecl*>> operators_; // by name ("operator+"), told apart by parameters
+    void declareOperator(FuncDecl& fn);
+    bool callOperator(ExprPtr& e, const std::string& op, std::vector<ExprPtr*> operands);
     std::unordered_map<std::string, SourceLoc> irNames_; // every top-level IR symbol
 
     std::vector<std::unordered_map<std::string, VarSymbol*>> scopes_;

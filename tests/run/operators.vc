@@ -1,0 +1,128 @@
+// Operators on structs: functions named operator+ and so on, declared outside the struct and chosen by the types of
+// their operands. Must print exactly operators.expected.
+struct vec3 { f32 x; f32 y; f32 z; };
+struct mat3 { array<vec3, 3> rows; };
+struct Money { i32 cents; };          // 4 bytes: passed in a register
+union Bits { u32 whole; array<u8, 4> bytes; };
+
+vec3 operator+(vec3 &a, vec3 &b) { return { a.x + b.x, a.y + b.y, a.z + b.z }; };
+vec3 operator-(vec3 &a, vec3 &b) { return { a.x - b.x, a.y - b.y, a.z - b.z }; };
+vec3 operator-(vec3 &v) { return { -v.x, -v.y, -v.z }; };
+vec3 operator*(vec3 &v, f32 s) { return { v.x * s, v.y * s, v.z * s }; };
+vec3 operator*(f32 s, vec3 &v) { return v * s; };
+vec3 operator*(vec3 &a, vec3 &b) { return { a.x * b.x, a.y * b.y, a.z * b.z }; };
+bool operator==(vec3 &a, vec3 &b) { return a.x == b.x && a.y == b.y && a.z == b.z; };
+
+// v[i] refers to a part, so it can be assigned.
+f32 &operator[](vec3 &v, i32 i) { rawptr p := v; array<f32, 3> &parts := p; return parts[i]; };
+vec3 &operator[](mat3 &m, i32 row) { return m.rows[row]; };
+vec3 operator*(mat3 &m, vec3 &v) { return { dot(m[0], v), dot(m[1], v), dot(m[2], v) }; };
+mat3 operator*(mat3 &a, mat3 &b)
+{
+    mat3 r;
+    countup<i> 0..2 { countup<j> 0..2 { countup<k> 0..2 { r[i][j] += a[i][k] * b[k][j]; }; }; };
+    return r;
+};
+
+f32 dot(vec3 a, vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; };
+
+Money operator+(Money a, Money b) { return { a.cents + b.cents }; };   // by value works too
+Money operator%(Money a, i32 n) { return { a.cents % n }; };
+bool operator<(Money a, Money b) { return a.cents < b.cents; };
+bool operator!=(Money a, Money b) { print("[!=]"); return a.cents != b.cents; };
+
+Bits operator|(Bits a, Bits b) { Bits r; r.whole = a.whole | b.whole; return r; };
+Bits operator&(Bits a, Bits b) { Bits r; r.whole = a.whole & b.whole; return r; };
+Bits operator^(Bits a, Bits b) { Bits r; r.whole = a.whole ^ b.whole; return r; };
+Bits operator~(Bits a) { Bits r; r.whole = ~a.whole; return r; };
+Bits operator<<(Bits a, u8 n) { Bits r; r.whole = a.whole << n; return r; };
+Bits operator>>(Bits a, u8 n) { Bits r; r.whole = a.whole >> n; return r; };
+
+// A struct that owns memory: results and temporaries are freed, in any expression.
+struct Text { string s; array<i32> sizes; };
+Text operator+(Text &a, Text &b)
+{
+    Text r = a;
+    r.s += b.s;
+    iterate<i, n> b.sizes { r.sizes.append(n); };
+    return r;
+};
+Text operator+(Text &a, string &b) { Text r = a; r.s += b; r.sizes.append(b.size()); return r; };
+Text operator*(Text a, i32 n) { Text r; countup<i> 1..n { r += a; }; return r; };
+bool operator==(Text &a, Text &b) { return a.s.hash() == b.s.hash(); };
+
+void show(vec3 v) { print("{} {} {}\n", v.x, v.y, v.z); };
+
+i32 calls;
+i32 next() { calls += 1; return calls; };
+
+void text()
+{
+    Text a;
+    a = a + "one";
+    Text b = a + " two" + " three";
+    print("{} {}\n", b.s, b.sizes.size());
+    Text c = (a + b) * 2 + (b + "!");
+    print("{} {}\n", c.s, c.sizes.size());
+    c = c + c;
+    a += b;
+    a += "?";
+    a += a;
+    print("{} {} {}\n", a.s, a.sizes.size(), c.sizes.size());
+    if (a + "x" == a + "x" && a + "x" != a) { print("same\n"); };
+};
+
+i32 main()
+{
+    vec3 a = { 1.0, 2.0, 3.0 };
+    vec3 b = { 4.0, 5.0, 6.0 };
+    show(a + b);
+    show(-a + b * 2.0 - (a + b) * 0.5);
+    show(2 * a);                          // a literal adapts to the one operator that takes a number there
+    show(a * b);
+    vec3 c = a;
+    c += b;
+    c *= 2.0;
+    c -= a * b;
+    show(c);
+    print("{} {} {} {}\n", a == b, a != b, a + b == b + a, !(a == a));
+    print("{} {}\n", (a + b).x, dot(a + b, a - b));
+
+    a[1] = 9.0;
+    a[2] += 1.0;
+    print("{} {}\n", a[1], a[2]);
+    f32 &part := a[0];
+    part = 7.0;
+    show(a);
+
+    mat3 m = { { { 1.0, 2.0, 0.0 }, { 0.0, 1.0, 0.0 }, { 0.0, 0.0, 2.0 } } };
+    show(m * b);
+    show(m * m * b);
+    m *= m;
+    show(m[0]);
+
+    array<vec3> points = { a, b, c };
+    points[next()] += a;                  // the target is worked out once
+    show(points[1]);
+    print("calls {}\n", calls);
+    iterate<i, p&> points { p = p - a; };
+    show(points[0]);
+
+    Money x = { 150 };
+    Money y = { 275 };
+    print("{} {} {} {}\n", (x + y).cents, (x + y % 100).cents, x < y, x != y);
+
+    Bits p;
+    p.whole = 0xF0;
+    Bits q;
+    q.whole = 0x3C;
+    print("{:x} {:x} {:x} {:x} {:x} {:x}\n", (p | q).whole, (p & q).whole, (p ^ q).whole, (~p).whole, (p << 4).whole, (p >> 4).whole);
+    p <<= 8;
+    p |= q;
+    print("{:x}\n", p.whole);
+
+    points.free();
+    text();
+    print("allocations left {}\n", heapAllocations());
+    return 0;
+};

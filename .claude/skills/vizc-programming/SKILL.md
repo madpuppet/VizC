@@ -66,6 +66,7 @@ and `tests/run/*.vc` are working examples. Check them when this skill doesn't co
 | `hashtable<T>`, `hashtable<T&>` | Items (or references) keyed by an `i64` hash; see below |
 | `enum E { a, b = 5, c };` | Values written `E.a`, stored as `i32`; `enum F : u32 { ... }` picks the integer type. `E.count`, `E.max`. Comparisons, and `\| & ^ ~` (and `\|= &= ^=`) between values of one enum for flags; `cast<bool>(f & F.x)` tests a flag; no arithmetic |
 | `struct S { ... };` | Fields with constant defaults (not strings), and methods; `S s = { a, b };`; pass and return by value (a copy) or pass by `&` |
+| `V operator+(V &a, V &b) { ... };` | An operator on a struct, declared outside it, picked by the operand types (declare `V * f32`, `f32 * V` and `V * V` separately). Also `- * / % & \| ^ ~ << >> == != < > <= >= []`; `a += b` and `!=` come from `+` and `==`. `f32 &operator[](V &v, i32 i)` makes `v[i]` assignable |
 | `union U { ... };` | Like a struct, but every field is at offset 0 and the size is the largest field's (C layout). Plain data only (no strings, dynamic arrays, hashtables, function values or `pointer`s); no field defaults, starts zeroed; `U u = { v };` sets the first field. Keep your own tag field to know which is in use |
 | `function R Name(params);` | A function type; values are lambdas |
 | `pointer` | Points at an object of any type and remembers the type (see below) |

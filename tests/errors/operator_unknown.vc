@@ -1,0 +1,4 @@
+// expect: operator&& can't be declared; the operators are
+struct V { f32 x; };
+bool operator&&(V &a, V &b) { return true; };
+i32 main() { return 0; };
