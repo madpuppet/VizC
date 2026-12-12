@@ -2822,6 +2822,7 @@ void Sema::checkExprKind(ExprPtr& e) {
 
     case ExprKind::StringLit: {
         auto& s = static_cast<StringLitExpr&>(*e);
+        if (!s.irName.empty()) break; // checked before, as print(f("x")) checks its argument again once it's a call
         s.type = Type::string();
         s.irName = "@.str." + std::to_string(module_->strings.size());
         module_->strings.push_back(&s);
@@ -3788,7 +3789,8 @@ bool Sema::storeLambda(ExprPtr& e, const Type* to, const std::string& target) {
                                 " has type " + to->name);
         return false;
     }
-    checkLambda(static_cast<LambdaExpr&>(*e), to);
+    auto& l = static_cast<LambdaExpr&>(*e);
+    if (l.fn->irName.empty()) checkLambda(l, to); // once, though the call it's in can be checked again, as StringLit's can
     return true;
 }
 

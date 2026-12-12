@@ -1,0 +1,35 @@
+// Literals inside the one string given to print, string.format and fprint, and inside what a function value is called on:
+// each is checked twice, but has to make only one constant.
+function string Maker(i32 n);
+struct Job { Maker work; };
+
+string wrap(string &s) { return "<" + s + ">"; };
+string run(Maker &m) { return m(2); };
+Job &find(hashtable<Job> &jobs, string &name) { return jobs.find(name.hash()); };
+
+i32 main()
+{
+    print(wrap("print"));
+    print(wrap(wrap("twice") + "\n"));
+    string s = string.format(wrap("format"));
+    print("{}\n", s);
+    print(run([] (i32 n) { return string.format("lambda {}", n) + "\n"; }));
+    file f;
+    file_open("string_literal_args.tmp", file_open_mode.Create, f);
+    fprint(f, wrap("file"));
+    file_close(f);
+    file_open("string_literal_args.tmp", file_open_mode.Read, f);
+    i64 size;
+    file_size(f, size);
+    string text;
+    file_read(f, size, text, size);
+    file_close(f);
+    file_erase("string_literal_args.tmp");
+    print("{}\n", text);
+    hashtable<Job> jobs;
+    Job job;
+    job.work = [] (i32 n) { return string.format("job {}\n", n); };
+    jobs.insert("a".hash(), job);
+    print(find(jobs, "a").work(3));
+    return 0;
+};
