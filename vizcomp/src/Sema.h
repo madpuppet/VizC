@@ -53,6 +53,7 @@ private:
     ValueCat category(const Expr& e) const;
     bool coerce(ExprPtr& e, const Type* to, const std::string& context);
     bool bindReference(ExprPtr& e, const Type* to, const std::string& context);
+    void checkOutlives(const Expr& e, const std::string& context);
     bool bindPointer(ExprPtr& e, const std::string& context, bool raw = false, const Type* target = nullptr);
     // Shape s := circle; (and a Shape argument, element or return value): a struct whose declaration lists the
     // interface becomes an interface value referring to it. Also nullptr (empty) and another Shape (a copy).

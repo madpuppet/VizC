@@ -26,10 +26,12 @@ and `tests/run/*.vc` are working examples. Check them when this skill doesn't co
    - A struct or union parameter without `&` (`f32 len(Vec2 v)`) is a copy the function can change; the argument
      can be a `{ ... }` list. It follows the Windows x64 C convention (1/2/4/8 bytes in a register, else a pointer to
      a caller copy), so `extern`s can take C structs by value (`SDL_Color`), but only plain-data ones (no strings).
-   - Functions return numbers, bools, enums, rawptrs, structs and unions (`Vec2 f() { return { 1.0, 2.0 }; };`), or a
-     reference to anything (`Node &find(i32 v)`, not to a local), but not strings, arrays, hashtables or function
-     values by value. A returned struct that owns memory (a string field) can't be
-     used as a temporary (`make().name`): store it in a variable first. `return local;` moves it out.
+   - Functions return numbers, bools, enums, rawptrs, structs and unions (`Vec2 f() { return { 1.0, 2.0 }; };`),
+     strings, `array<T>`s, hashtables and function values (`string f()`, `array<i32> g() { return { 1, 2 }; };`), or a
+     reference to anything (`Node &find(i32 v)`, not to a local). Not static arrays. `return local;` moves it out.
+   - Results can be read in place: `f() + "x"`, `g()[0]`, `make().items[0].name`, `iterate<i, x> g()`, `total(g())` with an
+     `array<i32>&` parameter. They're freed when the statement ends, so they can't be changed, and
+     `T &r := make().first();` is an error: store the result in a variable first.
    - Strings, function values, dynamic arrays and hashtables can be struct fields (call a function value with
      `job.work()`). The struct owns them: copies copy them, and they're freed with it. They start empty, with no default.
      A struct can hold an array of its own type. Strings and function values can be array elements and hashtable items;

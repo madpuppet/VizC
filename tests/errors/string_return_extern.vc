@@ -1,0 +1,3 @@
+// expect: extern 'f' can't return string by value: it holds memory VIZC owns
+extern string f();
+i32 main() { return 0; };

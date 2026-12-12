@@ -58,6 +58,8 @@ private:
     std::string paramIrType(const TypeRef& t); // a parameter's LLVM type, following the C convention for structs
 
     void emitStmt(const Stmt& s);
+    void emitStmtKind(const Stmt& s);
+    void freeExprTemps(size_t mark = 0);
     std::string emitExpr(const Expr& e);   // returns an operand: constant or %temp
     std::string emitAddr(const Expr& e);   // returns a ptr operand for an lvalue
     std::string emitCast(const std::string& v, const Type* from, const Type* to);
@@ -72,7 +74,7 @@ private:
     bool usesIfaces_ = false;
     std::string emitCallTo(const TypeRef& ret, const std::string& callee, std::vector<std::string> ops,
                            const std::vector<std::string>& temps, const std::string* dst);
-    std::string emitStructCall(const Expr& e, const std::string* dst);
+    std::string emitValueCall(const Expr& e, const std::string* dst);
     void emitLambdaInto(const LambdaExpr& l, const std::string& dst);
     std::string emitFnCall(const MethodCallExpr& c, const std::string* dst = nullptr);
     void emitArrayMethod(const MethodCallExpr& c);
@@ -166,8 +168,8 @@ private:
     void emitDelete(const DeleteStmt& d);
     std::string emitSyncMethod(const MethodCallExpr& c); // atomics, mutex, semaphore and thread methods
     bool usesSync_ = false;
-    std::unordered_map<std::string, const Type*> structTemps_; // and those that are structs holding memory
-    std::set<std::string> fnTemps_; // call temporaries that are function values (a lambda argument), not strings
+    std::vector<std::pair<std::string, const Type*>> exprTemps_; // results this statement uses in place, to free
+    std::unordered_map<std::string, const Type*> fnTemps_; // call temporaries that are function values, not strings
     std::string emitRefCall(const Expr& e);        // T& f(): the address it returns, unchecked
     std::string emitDebugBuiltin(const CallExpr& c); // breakpoint(), assert(...), dump(x), stacktrace()
     std::vector<FormatSpec> fmtSpecs_;     // each {...} spec, emitted as a constant // debug: the message of each reference check

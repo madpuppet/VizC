@@ -729,8 +729,6 @@ i32 useIt()
     directly: `make().x`, `a.scaled(2.0).plus(b)`. It's built straight in its destination, so nothing is copied
     twice. `return v;` of a local (or a by-value parameter) moves it out rather than cloning what it owns;
     returning a global, a capture or a reference's object clones it. A result that's not used is freed at once.
-  * A returned struct that owns memory can't be used as a temporary (`make().name`, `make().m()`), since nothing
-    would free it: store it in a variable first.
   * Every function, method, lambda and `extern` passes and returns structs the way C does on Windows x64: one of
     1, 2, 4 or 8 bytes in an integer register (floats too); any other size is passed as a pointer to a copy the
     caller made, and returned through a hidden pointer to the caller's slot (`sret`, the first argument, before a
@@ -738,7 +736,30 @@ i32 useIt()
     (`SDL_Color`, `POINT`), and C can call VIZC functions that do.
   * An `extern` can only take or return plain-data structs by value: one holding a string (or anything else VIZC
     frees) is an error, since C can't copy, make or free it. Pass it by reference instead.
-  * Strings, arrays, hashtables and function values are still passed by reference, and can't be returned.
+  * Strings, arrays, hashtables and function values are returned by value too (below), but are passed by reference.
+* **Returning strings, arrays, hashtables and function values:** a function, method, operator or lambda can return
+  any of these by value, or a struct that holds them:
+  ```c
+  string label(i32 n) { return string.format("item {}", n); };
+  array<i32> primes() { return { 2, 3, 5 }; };
+  Op adder(i32 k) { return [k] (i32 x) { return x + k; }; };   // function i32 Op(i32 x);
+
+  string s = label(1) + ", " + label(2);
+  print("{} {} {}\n", label(3), primes()[1], adder(3)(4));     // item 3 3 7
+  iterate<i, p> primes() { print("{} ", p); };
+  ```
+  * The result is built straight in the variable, field or element it's for. `return v;` of a local moves it out;
+    returning a global, a field or a reference's object copies it.
+  * A result can be used in place: its fields, elements and methods (`make().items[0].name`, `names().size()`,
+    `table().find(h)`), `iterate`, and a reference parameter of its own type (`total(primes())`). It's freed when
+    the statement ends, at the end of the loop for `iterate`, or once a condition has been worked out. A result
+    that's not used is freed at once.
+  * A result can't be changed in place (`names().append("x")`), and `.cstr()` needs a variable. Binding a reference
+    or pointer to part of one (`Item &r := make().first();`) is an error, as it's about to be freed: store the
+    result in a variable first. The compiler can't tell when a function returns a reference to a temporary it was
+    passed (`string &r := longer("a" + b, c);`), so use such a reference only in the same statement.
+  * Static arrays (`array<T,N>`) can't be returned; return a struct with one in it. An `extern` can't return any of
+    these, as C can't make what VIZC frees.
 * **Pointers:** a `pointer` is like a reference that can point at an object of any type, and remembers which
   type it is.
   ```c
@@ -1203,7 +1224,7 @@ i32 useIt()
   * Escapes: `\n \t \r \0 \\ \" \'` and `\xHH`.
   * Every string owns its buffer. `string b = a;` and `b = a;` copy it, and a string's buffer is freed when its
     block ends or its function returns. Temporaries, like the middle of `"a" + s + "b"` or a string built for a
-    `string&` argument, are freed straight away.
+    `string&` argument, are freed straight away (or when the statement ends, if the function returns a reference).
   * Strings have every dynamic array method, with bytes (`u8`) as the elements: `s.capacity()`,
     `s.append(b)`, `s.insert(i, b)`, `s.set_size(n)`, `s.set_capacity(n)`, `s.clear()`, `s.free()` and
     `s.sort(less)`. These
@@ -1232,7 +1253,7 @@ i32 useIt()
     array's. `iterate<i, b> s { };` visits every byte, and `iterate<i, b&> s { };` can change them.
   * Strings can be local variables, globals, struct fields, array elements, hashtable items, references
     (`string &r := s;`) and reference parameters (`string &name`), and a `string&` parameter also accepts a
-    temporary. They can't be by-value parameters, return values or lambda captures yet. Use
+    temporary. Functions can return them, but they can't be by-value parameters or lambda captures yet. Use
     `string.format` to turn numbers into text.
 * **Function types and lambdas:** `function i32 Callback(i32);` declares a function type (parameter names are
   optional). A lambda, `[captures] RET (params) { body }`, can be stored in a variable of that type and called
@@ -1256,7 +1277,7 @@ i32 useIt()
     and reference parameters (`i32 callTwice(Callback &cb, i32 v)`), and a lambda can be passed straight to one
     (`callTwice([k] (i32 x) { return x + k; }, 1)`) or put in a `{ ... }` list. A field is called like a method:
     `struct Job { string name; Op op; };` then `job.op(5)`. A global can start with a lambda that
-    captures nothing. Function values can't be by-value parameters, return values or captures yet.
+    captures nothing. Functions can return them, but they can't be by-value parameters or captures yet.
 * **Threads:** `thread t; t.start(w.run, "name");` runs method `run` of `w` on a new thread (the name is
   optional). The method takes nothing and returns `void` or `i32`. `t.start(lambda)` runs a `thread_function`
   (`function void thread_function();`, made by the compiler) and `t.start(f)` any function value that takes nothing
@@ -1331,7 +1352,7 @@ i32 useIt()
   `S_m(S* this, args)`, and struct layout matches the
   equivalent C struct.
 
-Not there yet: pointers, string and array parameters by value, returning strings and arrays,
+Not there yet: pointers, string and array parameters by value,
 real destroy functions for captured values, and the visualisation features.
 
 ## Writing VIZC with Claude

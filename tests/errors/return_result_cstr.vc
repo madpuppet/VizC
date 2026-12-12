@@ -1,0 +1,3 @@
+// expect: '.cstr()' needs a string variable, field or element
+string make() { return "a"; };
+i32 main() { rawptr p = make().cstr(); return 0; };

@@ -1,2 +1,0 @@
-// expect: string is not supported as a return type yet
-string f() { return "a"; };

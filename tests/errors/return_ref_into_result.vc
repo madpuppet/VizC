@@ -1,0 +1,4 @@
+// expect: reference 'r' could be to part of this returned Bag, which is freed when the statement ends; store it in a variable first
+struct Bag { string name; string &get() { return name; }; };
+Bag make() { return { "a" }; };
+i32 main() { string &r := make().get(); return 0; };

@@ -1,0 +1,65 @@
+// Results used in place are freed however the statement using them ends: break, continue, return, && and ||.
+struct Item { string name; i32 count; Item &self() { return this; }; void show() { print("<{}>", name); }; };
+struct Bag { array<Item> items; Item one; array<string, 2> names; };
+function bool Less(Item &a, Item &b);
+function void Show(i32 i, Item &it);
+enum Kind { none, some };
+
+string name(i32 n) { return string.format("name {}, long enough to be on the heap", n); };
+Bag bag(i32 n) {
+    Bag b;
+    countdown<i> n..1 { b.items.append({ name(i), i }); };
+    b.one = { name(0), 0 }; b.names[0] = "first"; b.names[1] = name(99);
+    return b;
+};
+Item item(i32 n) { return { name(n), n }; };
+Less byCount() { return [] (Item &a, Item &b) { return a.count < b.count; }; };
+i32 find(i32 want) {
+    iterate<i, it&> bag(5).items {
+        if (it.count == want) { return i; };
+        iterate<k, c> it.self().name { if (k == 2) { break; }; if (c == 0) { return 0 - 2; }; };
+    };
+    return 0 - 1;
+};
+string deep(i32 want) {
+    iterate<i, it> bag(4).items { if (it.count == want) { return it.name; }; };
+    iterate<i, s> bag(1).names { if (i == want - 10) { return s; }; };
+    return "no " + name(want);
+};
+i32 count(array<Item> &a) { return a.size(); };
+i32 chars(string &s) { return s.size(); };
+string &same(string &s) { return s; };
+bool odd(i32 n) { return bag(n).items[0].count % 2 == 1; };
+
+i32 run() {
+    print("{} {} {}\n", find(2), find(5), find(9));
+    print("{}\n{}\n{}\n", deep(3), deep(11), deep(40));
+    i32 seen = 0;
+    while (true) {
+        if (bag(2).items[1].name.size() > 0 && seen == 3) { break; };
+        seen += 1;
+        if (bag(1).one.name.ends_with("x") || seen < 2) { continue; };
+        countup<i> bag(2).one.count..bag(3).items.size() step bag(1).items[0].count { if (i == 2) { break; }; print("{} ", i); };
+    };
+    print("seen {}\n", seen);
+    print("{} {} {}\n", count(bag(3).items), chars(bag(1).one.name), chars(same(name(1)) + same("b" + name(2))));
+    bag(1).one.show(); item(8).show(); bag(2).items[0].self().show(); item(4).self().self().show(); print("\n");
+    bool b = odd(3) && !odd(2) && (odd(4) || bag(1).items[0].self().count == 1); print("{}\n", b);
+    Bag all = bag(4);
+    all.items.sort(byCount()); print("{} {}\n", all.items[0].count, all.items[3].count);
+    all = bag(2); print("{} {}\n", all.items.size(), all.names[1]);
+    all.items = bag(3).items; all.one = bag(3).items[2]; print("{} {}\n", all.items.size(), all.one.name);
+    all.items[0] = item(7); all.items[0].name += name(1) + "!" + name(2); print("{}\n", all.items[0].name);
+    array<Item> list = { item(1), bag(2).items[0], { name(3), chars(name(3)) } };
+    iterate<i, x&> list { print("{}:{} ", x.name, x.count); }; print("\n");
+    dump(item(5)); dump(bag(1).names);
+    switch (name(1)) { case "other": print("other\n"); default: print("default\n"); };
+    switch (bag(2).items.size()) { case 2: print("two\n"); default: print("not two\n"); };
+    string &r := same(all.names[0]); r = item(6).name; print("{}\n", all.names[0]);
+    Item &n := new Item { name(5), bag(1).items[0].count }; print("{} {}\n", n.name, n.count); delete n;
+    hashtable<Item> t; t.insert(name(1).hash(), item(1)); print("{}\n", t.find(name(1).hash()).name);
+    assert(name(1).size() > 2, name(2));
+    return 0;
+};
+
+i32 main() { run(); print("left {}\n", heapAllocations()); return 0; };

@@ -1,0 +1,3 @@
+// expect: return value
+array<i32> make() { array<f32> a; return a; };
+i32 main() { return 0; };

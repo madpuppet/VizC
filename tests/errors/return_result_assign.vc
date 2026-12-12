@@ -1,0 +1,3 @@
+// expect: left side of '=' is not assignable
+array<i32> make() { return { 1 }; };
+i32 main() { make()[0] = 2; return 0; };

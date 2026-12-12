@@ -1,4 +1,0 @@
-// expect: a returned Named holds memory (a string or array) that has to be freed; store it in a variable first, then use .count
-struct Named { string name; i32 count; };
-Named make() { return { "a", 1 }; };
-i32 main() { return make().count; };

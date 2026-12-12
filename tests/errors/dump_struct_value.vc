@@ -1,4 +1,0 @@
-// expect: dump needs a variable, field or element of type 'P'
-struct P { i32 x; };
-P make() { P p; return p; };
-i32 main() { dump(make()); return 0; };

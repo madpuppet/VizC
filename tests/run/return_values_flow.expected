@@ -1,0 +1,24 @@
+3 0 -1
+name 3, long enough to be on the heap
+name 99, long enough to be on the heap
+no name 40, long enough to be on the heap
+0 1 0 1 seen 3
+3 37 75
+<name 0, long enough to be on the heap><name 8, long enough to be on the heap><name 2, long enough to be on the heap><name 4, long enough to be on the heap>
+true
+1 4
+2 name 99, long enough to be on the heap
+3 name 1, long enough to be on the heap
+name 7, long enough to be on the heapname 1, long enough to be on the heap!name 2, long enough to be on the heap
+name 1, long enough to be on the heap:1 name 2, long enough to be on the heap:2 name 3, long enough to be on the heap:37 
+Item {
+  name: "name 5, long enough to be on the heap"
+  count: 5
+}
+["first", "name 99, long enough to be on the heap"]
+default
+two
+name 6, long enough to be on the heap
+name 5, long enough to be on the heap 1
+name 1, long enough to be on the heap
+left 0

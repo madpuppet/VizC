@@ -9,6 +9,8 @@
 
 namespace viz {
 
+static bool isResultPart(const Expr& e);
+
 static bool isComparison(Tok op) {
     return op == Tok::EqEq || op == Tok::NotEq || op == Tok::Less || op == Tok::Greater || op == Tok::LessEq ||
            op == Tok::GreaterEq;
@@ -218,13 +220,15 @@ bool Sema::resolveType(TypeRef& t, const char* context, bool allowVoid, bool all
             return false;
         }
     }
+    // Functions return strings, array<T>s, hashtables and function values by value (only a return type can be void).
+    bool returned = allowVoid && !t.type->isArray();
     if ((t.type->isString() || t.type->isDynArray() || t.type->isArray() || t.type->isHashTable()) && !allowStruct &&
-        !t.isRef) {
+        !returned && !t.isRef) {
         diag_.error(t.loc, t.type->name + " is not supported as " + context + " yet (pass it by reference: " +
                                t.type->name + " &name)");
         return false;
     }
-    if (t.type->isFunction() && !allowStruct) {
+    if (t.type->isFunction() && !allowStruct && !returned) {
         diag_.error(t.loc, "function type '" + t.name + "' is not supported as " + context +
                                " yet (pass it by reference: " + t.name + " &name)");
         return false;
@@ -695,7 +699,7 @@ bool Sema::checkDebugBuiltin(CallExpr& c) {
         }
         bool plain = x.type->isNumeric() || x.type->isBool() || x.type->isEnum() || x.type->isString() ||
                      x.type->isRawPtr();
-        if (!x.addressable() && !plain) {
+        if (!x.addressable() && !plain && !isResultPart(x)) {
             diag_.error(x.loc, "dump needs a variable, field or element of type '" + x.type->name +
                                    "'; store the value in a variable first");
             break;
@@ -1303,7 +1307,7 @@ void Sema::collect(Module& m) {
 }
 
 void Sema::declareFunction(FuncDecl& fn) {
-    // A struct or union can be returned by value; T& returns a reference to an object of any type.
+    // Anything but a static array can be returned by value; T& returns a reference to an object of any type.
     resolveType(fn.ret, "a return type", true, fn.ret.isRef, true);
     if (fn.ret.type && !fn.ret.isRef && noCopy(fn.ret.type))
         diag_.error(fn.ret.loc, fn.ret.type->name + " can't be copied, so it can't be returned by value; return a "
@@ -1532,6 +1536,7 @@ bool Sema::bindInterface(ExprPtr& e, const Type* iface, const std::string& conte
         diag_.error(e->loc, context + " must refer to a variable, field, element or new object, not a temporary value");
         return false;
     }
+    checkOutlives(*e, context);
     seeType(e->type); // the vtable starts with the struct's reflect_type
     module_->usesReflection = module_->usesStrings = module_->usesArrays = true;
     std::pair<const StructDecl*, const StructDecl*> vt{sd, in};
@@ -1549,7 +1554,7 @@ bool Sema::bindInterface(ExprPtr& e, const Type* iface, const std::string& conte
 void Sema::checkByValueParams(FuncDecl& fn) {
     if (!fn.isExtern) return;
     const Type* rt = fn.ret.type;
-    if (rt && !fn.ret.isRef && rt->isStruct() && needsDrop(rt))
+    if (rt && !fn.ret.isRef && needsDrop(rt))
         diag_.error(fn.ret.loc, "extern '" + fn.name + "' can't return " + rt->name + " by value: it holds memory VIZC "
                                 "owns (a string or array), which C can't make or free; only plain-data structs can come "
                                 "back from C");
@@ -1742,11 +1747,13 @@ void Sema::checkStmt(Stmt& s) {
                 diag_.error(d.init->loc, "bind reference '" + d.name + "' with ':=', not '='");
             else {
                 checkExpr(d.init);
-                if (typeOk) bindReference(d.init, d.type.type, "reference '" + d.name + "'");
+                if (typeOk && bindReference(d.init, d.type.type, "reference '" + d.name + "'"))
+                    checkOutlives(*d.init, "reference '" + d.name + "'");
             }
         } else if (d.init && d.initIsBind && typeOk && (d.type.type->isPointer() || d.type.type->isRawPtr())) {
             checkExpr(d.init); // pointer p := object; rawptr p := object;
-            bindPointer(d.init, d.type.type->name + " '" + d.name + "'", d.type.type->isRawPtr(), d.type.type);
+            if (bindPointer(d.init, d.type.type->name + " '" + d.name + "'", d.type.type->isRawPtr(), d.type.type))
+                checkOutlives(*d.init, d.type.type->name + " '" + d.name + "'");
         } else if (d.init && d.initIsBind && typeOk && d.type.type->isInterface()) {
             checkExpr(d.init); // Shape s := circle;
             bindInterface(d.init, d.type.type, d.type.type->name + " '" + d.name + "'");
@@ -1804,7 +1811,8 @@ void Sema::checkStmt(Stmt& s) {
             !(a.target->kind == ExprKind::VarRef && static_cast<VarRefExpr&>(*a.target).sym &&
               static_cast<VarRefExpr&>(*a.target).sym->isRef)) {
             // p := object; points p at it (a pointer or rawptr field or element too)
-            bindPointer(a.value, "the " + a.target->type->name, a.target->type->isRawPtr(), a.target->type);
+            if (bindPointer(a.value, "the " + a.target->type->name, a.target->type->isRawPtr(), a.target->type))
+                checkOutlives(*a.value, "the " + a.target->type->name);
             break;
         }
         if (a.isBind && a.target->type->isInterface() && !isRefField(*a.target) && isLValue(*a.target) &&
@@ -1824,7 +1832,8 @@ void Sema::checkStmt(Stmt& s) {
                                        "' is part of read-only data built by the compiler and can't be re-pointed");
                 break;
             }
-            bindReference(a.value, a.target->type, "field '" + static_cast<MemberExpr&>(*a.target).member + "'");
+            std::string what = "field '" + static_cast<MemberExpr&>(*a.target).member + "'";
+            if (bindReference(a.value, a.target->type, what)) checkOutlives(*a.value, what);
             break;
         }
         if (a.isBind) {
@@ -1834,7 +1843,8 @@ void Sema::checkStmt(Stmt& s) {
                 diag_.error(a.loc, "':=' re-points a reference, and the left side is not a reference variable; use '='");
                 break;
             }
-            bindReference(a.value, a.target->type, "reference '" + v->name + "'");
+            if (bindReference(a.value, a.target->type, "reference '" + v->name + "'"))
+                checkOutlives(*a.value, "reference '" + v->name + "'");
             break;
         }
         if (!isLValue(*a.target)) {
@@ -1896,6 +1906,7 @@ void Sema::checkStmt(Stmt& s) {
             } else {
                 checkExpr(r.value);
                 if (rt && bindReference(r.value, rt, "the returned reference")) {
+                    checkOutlives(*r.value, "the returned reference");
                     // A local (or a by-value parameter, or part of one) is freed when the function returns.
                     const Expr* base = r.value.get();
                     while (base->kind == ExprKind::Member || base->kind == ExprKind::Index) {
@@ -1918,8 +1929,10 @@ void Sema::checkStmt(Stmt& s) {
                     }
                 }
             }
-        } else if (r.value && r.value->kind == ExprKind::InitList && rt && rt->isStruct()) {
+        } else if (r.value && r.value->kind == ExprKind::InitList && rt && (rt->isStruct() || rt->isDynArray())) {
             checkInitList(r.value, rt, "the return value"); // return { x, y };
+        } else if (r.value && r.value->kind == ExprKind::Lambda && rt && rt->isFunction()) {
+            storeLambda(r.value, rt, "the return value"); // return [x] (i32 y) { ... };
         } else if (r.value) {
             checkExpr(r.value);
             if (rt && rt->isVoid())
@@ -1977,7 +1990,7 @@ void Sema::checkStmt(Stmt& s) {
         const Type* elem = Type::i32();
         if (at && !at->isArray() && !at->isGrowable() && !at->isHashTable())
             diag_.error(it.array->loc, "iterate needs an array, a string or a hashtable, not " + at->name);
-        else if (at && !isLValue(*it.array))
+        else if (at && !isLValue(*it.array) && !isResultPart(*it.array))
             diag_.error(it.array->loc, "iterate needs an array variable, field or element; store this array in a variable first");
         else if (at) {
             elem = at->elem;
@@ -2330,15 +2343,41 @@ bool isRefField(const Expr& e) {
            !m.object->type->structDecl->builtin && m.object->type->structDecl->fields[m.fieldIndex].type.isRef;
 }
 
-// A call of a function, method or function value that returns a struct (a new value, not a built-in method's
-// reference such as table.find(h)).
-static bool isStructCallResult(const Expr& e) {
-    if (!e.type || !e.type->isStruct() || isRefCall(e)) return false;
-    if (e.kind == ExprKind::Call) return true;
+// A call of a function, method or function value that returns a struct, string, array<T>, hashtable or function
+// value: a new value, not a built-in method's reference such as table.find(h).
+static bool isResult(const Expr& e) {
+    if (!e.type || isRefCall(e)) return false;
+    if (!e.type->isStruct() && !e.type->isGrowable() && !e.type->isHashTable() && !e.type->isFunction()) return false;
+    if (e.kind == ExprKind::Call) return static_cast<const CallExpr&>(e).builtin == CallExpr::Builtin::None;
     if (e.kind != ExprKind::MethodCall) return false;
     auto& c = static_cast<const MethodCallExpr&>(e);
     return c.fn && c.arrayMethod == MethodCallExpr::ArrayMethod::None &&
            c.hashMethod == MethodCallExpr::HashMethod::None && c.stringMethod == MethodCallExpr::StringMethod::None;
+}
+
+// The object that x.field, x[i] and their fields and elements are part of.
+static const Expr& wholeObject(const Expr& e) {
+    const Expr* b = &e;
+    while (true) {
+        if (b->kind == ExprKind::Member && static_cast<const MemberExpr&>(*b).arrayProp < 0)
+            b = static_cast<const MemberExpr&>(*b).object.get();
+        else if (b->kind == ExprKind::Index) b = static_cast<const IndexExpr&>(*b).object.get();
+        else return *b;
+    }
+}
+
+// make(), make().items, make().items[2]: a result, or part of one. It has an address, as it's kept until the
+// statement using it ends, so it can be read in place.
+static bool isResultPart(const Expr& e) { return e.cat == ValueCat::Value && isResult(wholeObject(e)); }
+
+// T &r := make().first(); the reference could be to part of make()'s result, which is freed when the statement ends.
+void Sema::checkOutlives(const Expr& e, const std::string& context) {
+    const Expr* b = &wholeObject(e);
+    while (b->kind == ExprKind::MethodCall && b->cat == ValueCat::Ref)
+        b = &wholeObject(*static_cast<const MethodCallExpr&>(*b).object);
+    if (b == &wholeObject(e) || !isResult(*b) || !needsDrop(b->type)) return;
+    diag_.error(b->loc, context + " could be to part of this returned " + b->type->name + ", which is freed when the "
+                                  "statement ends; store it in a variable first");
 }
 
 // The value category of a checked expression (see ValueCat). Every built-in that gives storage, such as
@@ -2686,6 +2725,10 @@ void Sema::checkArgs(std::vector<ExprPtr>& args, FuncDecl& fn, SourceLoc loc) {
         if (fn.params[i].type.isRef && fn.params[i].type.type->isString() && args[i]->type &&
             args[i]->type->isString() && !isLValue(*args[i]))
             continue;
+        // So can a returned array, hashtable or function value, as in total(scores()).
+        if (fn.params[i].type.isRef && !fn.isRuntime && args[i]->type == fn.params[i].type.type &&
+            !args[i]->type->isStruct() && needsDrop(args[i]->type) && isResultPart(*args[i]))
+            continue;
         bindingForRuntime_ = fn.isRuntime;
         if (fn.params[i].type.isRef) bindReference(args[i], fn.params[i].type.type, what);
         else coerce(args[i], fn.params[i].type.type, what);
@@ -2795,11 +2838,6 @@ void Sema::checkExprKind(ExprPtr& e) {
         auto& m = static_cast<MemberExpr&>(*e);
         checkExpr(m.object);
         if (!m.object->type) break;
-        if (m.object->type->isStruct() && needsDrop(m.object->type) && isStructCallResult(*m.object)) {
-            diag_.error(m.loc, "a returned " + m.object->type->name + " holds memory (a string or array) that has to be "
-                               "freed; store it in a variable first, then use ." + m.member);
-            break;
-        }
         if (m.object->type->isHandle()) {
             diag_.error(m.loc, m.object->type->name + "s have no '." + m.member + "'; they have is_open()");
             break;
@@ -3338,7 +3376,8 @@ void Sema::checkExprKind(ExprPtr& e) {
                                                           "'; they have insert, find, contains, remove, clear and free");
                 break;
             }
-            if (!isLValue(*c.object)) {
+            bool reads = c.hashMethod == HM::Find || c.hashMethod == HM::Contains; // a returned table can be looked in
+            if (!isLValue(*c.object) && !(reads && isResultPart(*c.object))) {
                 diag_.error(c.loc, "hashtable methods can only be called on variables or references");
                 break;
             }
@@ -3440,13 +3479,7 @@ void Sema::checkExprKind(ExprPtr& e) {
                                        ", which is not a struct");
             break;
         }
-        bool callResult = isStructCallResult(*c.object);
-        if (callResult && needsDrop(c.object->type)) { // make().m(): fine for plain data, which needs no freeing
-            diag_.error(c.loc, "a returned " + c.object->type->name + " holds memory (a string or array) that has to be "
-                               "freed; store it in a variable first, then call ." + c.method + "()");
-            break;
-        }
-        if (!isLValue(*c.object) && !callResult) {
+        if (!isLValue(*c.object) && !isResultPart(*c.object)) {
             diag_.error(c.loc, "methods can only be called on variables or fields for now");
             break;
         }
@@ -3492,7 +3525,7 @@ void Sema::checkExprKind(ExprPtr& e) {
             callOperator(e, "[]", {&ix.object, &ix.index});
             break;
         }
-        if (at->isString() && !isLValue(*ix.object)) { // s[i]: byte i, a u8, like an array<u8>'s element
+        if (at->isString() && !isLValue(*ix.object) && !isResultPart(*ix.object)) { // s[i]: byte i, a u8, like an array<u8>'s element
             diag_.error(ix.loc, "'[...]' needs a string variable, field or element; store this string in a variable first");
             break;
         }
@@ -3683,7 +3716,7 @@ bool Sema::checkSortCompare(ExprPtr& e, const Type* elem) {
                                     e->type->name);
             return false;
         }
-        if (!isLValue(*e)) {
+        if (!isLValue(*e) && !isResultPart(*e)) {
             diag_.error(e->loc, "sort needs a function value stored in a variable or field, or a lambda");
             return false;
         }

@@ -1,0 +1,4 @@
+// expect: lambda
+function i32 Op(i32 x);
+Op make() { return [] f64 (i32 x) { return 1.5; }; };
+i32 main() { return 0; };

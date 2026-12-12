@@ -627,25 +627,31 @@ static std::string structRegister(const Type* t) {
     return n == 1 || n == 2 || n == 4 || n == 8 ? "i" + std::to_string(n * 8) : "";
 }
 
-static bool isStructValue(const TypeRef& t) { return !t.isRef && t.type && t.type->isStruct(); }
+// A type whose values a call builds in memory: a struct, or one that owns heap memory (a string, array<T>,
+// hashtable or function value, which are only ever returned by value, not passed).
+static bool builtInMemory(const Type* t) {
+    return t->isStruct() || t->isString() || t->isDynArray() || t->isHashTable() || t->isFunction();
+}
 
-// A struct return value too large for a register: the caller passes the address to build it at (sret).
-static bool isSret(const TypeRef& t) { return isStructValue(t) && structRegister(t.type).empty(); }
+static bool isMemoryValue(const TypeRef& t) { return !t.isRef && t.type && builtInMemory(t.type); }
+
+// Such a return value too large for a register: the caller passes the address to build it at (sret).
+static bool isSret(const TypeRef& t) { return isMemoryValue(t) && structRegister(t.type).empty(); }
 
 // A return type's LLVM type: a struct comes back in a register (iN), or through sret (void).
 static std::string retIrType(const TypeRef& t) {
     if (t.isRef) return "ptr"; // T& f(): the address of the object, or null for an empty reference
-    if (isStructValue(t)) {
+    if (isMemoryValue(t)) {
         std::string reg = structRegister(t.type);
         return reg.empty() ? "void" : reg;
     }
     return retExt(t.type) + t.type->llvmName;
 }
 
-// A call of a VIZC function, method, function value or extern that returns a struct (not a built-in method).
-static bool isStructCall(const Expr& e) {
-    if (!e.type || !e.type->isStruct() || isRefCall(e)) return false;
-    if (e.kind == ExprKind::Call) return true;
+// A call of a VIZC function, method, function value or extern whose result is built in memory (not a built-in's).
+static bool isValueCall(const Expr& e) {
+    if (!e.type || !builtInMemory(e.type) || isRefCall(e)) return false;
+    if (e.kind == ExprKind::Call) return static_cast<const CallExpr&>(e).builtin == CallExpr::Builtin::None;
     if (e.kind != ExprKind::MethodCall) return false;
     auto& c = static_cast<const MethodCallExpr&>(e);
     return c.fn && c.arrayMethod == MethodCallExpr::ArrayMethod::None &&
@@ -656,7 +662,7 @@ static bool isStructCall(const Expr& e) {
 // A struct in a register isn't noundef, as its padding bytes may be undefined (clang does the same).
 std::string IrGen::paramIrType(const TypeRef& t) {
     if (t.isRef) return "ptr noundef"; // references pass an address
-    if (isStructValue(t)) {
+    if (isMemoryValue(t)) {
         std::string reg = structRegister(t.type);
         return reg.empty() ? "ptr noundef" : reg;
     }
@@ -670,7 +676,7 @@ void IrGen::emitFunction(const FuncDecl& fn) {
     body_.str("");
     tmpCounter_ = 0;
     fnTemps_.clear(); // slots are named by the counter, so these names come round again
-    structTemps_.clear();
+    exprTemps_.clear();
     labelCounter_ = 0;
     curBlock_ = "entry";
     terminated_ = false;
@@ -746,7 +752,7 @@ void IrGen::emitFunction(const FuncDecl& fn) {
     int argNo = (fn.owner || fn.isLambda) ? 1 : 0;
     for (auto& p : fn.params) {
         ++argNo;
-        if (isStructValue(p.type)) {
+        if (isMemoryValue(p.type)) {
             // Its own copy: from the register's bytes, or from the copy the caller made (which the caller
             // doesn't free: whatever it owns now belongs to this function, and is freed when it returns).
             const Type* t = p.type.type;
@@ -797,6 +803,21 @@ void IrGen::emitFunction(const FuncDecl& fn) {
 
 void IrGen::emitStmt(const Stmt& s) {
     if (terminated_) return; // unreachable code after return
+    emitStmtKind(s);
+    if (!terminated_) freeExprTemps();
+}
+
+// Frees the results that the expression just emitted used in place (make().name), newest first, down to `mark`.
+// They live until the statement using them ends, or for a condition, until it's been worked out.
+void IrGen::freeExprTemps(size_t mark) {
+    while (exprTemps_.size() > mark) {
+        auto t = exprTemps_.back();
+        exprTemps_.pop_back();
+        emitDrop(t.first, t.second);
+    }
+}
+
+void IrGen::emitStmtKind(const Stmt& s) {
     if (s.kind != StmtKind::Block) dbgMark(s.loc);
     switch (s.kind) {
     case StmtKind::Block: {
@@ -851,6 +872,18 @@ void IrGen::emitStmt(const Stmt& s) {
             break;
         }
         const Type* t = a.target->type;
+        if (!a.compound.empty() && t->isString()) { // s += x appends in place
+            const Expr& v = *static_cast<const BinaryExpr&>(*a.value).rhs;
+            if (v.kind != ExprKind::StringLit && mayCall(v)) { // first, as a call could move the array s is in
+                std::string part = tempString();
+                emitStringInto(v, part);
+                std::string dst = emitAddr(*a.target);
+                body_ << "  call void @vizc_str_append_str(ptr " << dst << ", ptr " << part << ")\n";
+                body_ << "  call void @vizc_str_release(ptr " << part << ")\n";
+            } else
+                appendString(emitAddr(*a.target), v);
+            break;
+        }
         if (!a.compound.empty()) { // x op= v: x's address once, then load, operate and store
             std::string addr = emitAddr(*a.target);
             if (a.value->kind == ExprKind::Call) { // a struct's operator: its result is built aside, then moved in
@@ -860,11 +893,6 @@ void IrGen::emitStmt(const Stmt& s) {
                 compoundAddr_ = saved;
                 if (needsDrop(t)) emitDrop(addr, t);
                 emitMove(addr, res, t);
-                break;
-            }
-            auto& b = static_cast<const BinaryExpr&>(*a.value);
-            if (t->isString()) { // s += x appends in place
-                appendString(addr, *b.rhs);
                 break;
             }
             std::string saved = compoundAddr_;
@@ -888,7 +916,7 @@ void IrGen::emitStmt(const Stmt& s) {
             // The value is worked out before the target's address. If that address takes a call, which could
             // change the value or move the array it's in, the value is copied aside first.
             std::string src;
-            if (!isStructCall(*a.value) && mayCall(*a.target)) {
+            if (!isValueCall(*a.value) && mayCall(*a.target)) {
                 src = tempSlot(t);
                 emitValueInto(*a.value, src);
             } else
@@ -924,6 +952,7 @@ void IrGen::emitStmt(const Stmt& s) {
     case StmtKind::Lock: { // lock (m) { ... }: a scope whose only owned value unlocks m when it ends, however it ends
         auto& l = static_cast<const LockStmt&>(s);
         std::string m = emitAddr(*l.mutex), slot = tempSlot(Type::lockGuard());
+        freeExprTemps();
         body_ << "  call void @vizc_mutex_lock(ptr " << m << ")\n";
         body_ << "  store ptr " << m << ", ptr " << slot << ", align 8\n";
         owned_.emplace_back();
@@ -937,11 +966,12 @@ void IrGen::emitStmt(const Stmt& s) {
         auto& r = static_cast<const ReturnStmt&>(s);
         if (r.value && curRet_->isRef) { // return x; from a T& function: x's address (null for an empty one)
             std::string v = addrNoRefCheck(*r.value);
+            freeExprTemps();
             releaseScopes(0);
             emitProfileExit();
             body_ << "  ret ptr " << v << "\n";
-        } else if (r.value && isStructValue(*curRet_)) {
-            // A struct: built in the caller's slot (sret), or in a slot here and returned in a register.
+        } else if (r.value && isMemoryValue(*curRet_)) {
+            // A struct, string, array...: built in the caller's slot (sret), or in a slot here and returned in a register.
             const Type* t = curRet_->type;
             std::string reg = structRegister(t);
             std::string dst = reg.empty() ? std::string("%sret") : tempSlot(t);
@@ -955,6 +985,7 @@ void IrGen::emitStmt(const Stmt& s) {
             } else {
                 emitValueInto(*r.value, dst); // a copy (cloning what it owns), a { ... } list, or a call's result
             }
+            freeExprTemps();
             releaseScopes(0);
             emitProfileExit();
             if (reg.empty()) {
@@ -966,10 +997,12 @@ void IrGen::emitStmt(const Stmt& s) {
             }
         } else if (r.value) {
             std::string v = emitExpr(*r.value);
+            freeExprTemps();
             releaseScopes(0);
             emitProfileExit();
             body_ << "  ret " << r.value->type->llvmName << " " << v << "\n";
         } else {
+            freeExprTemps();
             releaseScopes(0);
             emitProfileExit();
             body_ << "  ret void\n";
@@ -986,6 +1019,7 @@ void IrGen::emitStmt(const Stmt& s) {
             auto& br = is.branches[i];
             bool lastTest = i + 1 == is.branches.size();
             std::string cond = emitExpr(*br.cond);
+            freeExprTemps();
             std::string then = newLabel("if.then");
             std::string next = !lastTest ? newLabel("if.elif") : is.elseBody ? newLabel("if.else") : end;
             if (next == end) reachesEnd = true;
@@ -1018,6 +1052,8 @@ void IrGen::emitStmt(const Stmt& s) {
         const Type* at = it.array->type;
         const Type* et = at->elem;
         std::string base = emitAddr(*it.array); // the array (or its header) stays put, so this is computed once
+        owned_.emplace_back(std::move(exprTemps_)); // a returned array is kept until the loop ends
+        exprTemps_.clear();
         std::string ctr = "%.iter" + std::to_string(++labelCounter_);
         allocas_ << "  " << ctr << " = alloca i64, align 8\n";
         std::string cursor;
@@ -1097,6 +1133,8 @@ void IrGen::emitStmt(const Stmt& s) {
         body_ << "  store i64 " << i3 << ", ptr " << ctr << ", align 8\n";
         body_ << "  br label %" << cond << "\n";
         startBlock(end);
+        releaseScopes(owned_.size() - 1);
+        owned_.pop_back();
         break;
     }
     case StmtKind::Loop: {
@@ -1109,6 +1147,7 @@ void IrGen::emitStmt(const Stmt& s) {
         std::string first = emitExpr(*lp.first);
         std::string last = emitExpr(*lp.last);
         std::string step = lp.step ? emitExpr(*lp.step) : "1";
+        freeExprTemps();
         if (!lp.stepChecked) { // a step known only when it runs: above 0 for countup, below 0 for countdown
             std::string ok = tmp(), wide = tmp();
             std::string good = newLabel("loop.step.ok"), bad = newLabel("loop.step.fail");
@@ -1168,6 +1207,7 @@ void IrGen::emitStmt(const Stmt& s) {
         body_ << "  br label %" << cond << "\n";
         startBlock(cond);
         std::string c = emitExpr(*w.cond);
+        freeExprTemps();
         body_ << "  br i1 " << c << ", label %" << bodyL << ", label %" << end << "\n";
         startBlock(bodyL);
         breakTargets_.push_back({end, owned_.size(), false, cond});
@@ -1183,8 +1223,8 @@ void IrGen::emitStmt(const Stmt& s) {
             emitRefCall(e);
             break;
         }
-        if (isStructCall(e)) { // make(); on its own: the result is freed at once
-            std::string slot = emitStructCall(e, nullptr);
+        if (isValueCall(e)) { // make(); on its own: the result is freed at once
+            std::string slot = emitValueCall(e, nullptr);
             if (needsDrop(e.type)) emitDrop(slot, e.type);
             break;
         }
@@ -1228,11 +1268,13 @@ void IrGen::emitSwitch(const SwitchStmt& sw) {
                 pick = sel;
             }
         for (auto& tmpStr : temps) body_ << "  call void @vizc_str_release(ptr " << tmpStr << ")\n";
+        freeExprTemps();
         for (size_t k = 0; k < sw.cases.size(); ++k)
             if (!sw.cases[k].values.empty()) arms << " i32 " << k << ", label %" << labels[k];
         body_ << "  switch i32 " << pick << ", label %" << defaultLabel << " [" << arms.str() << " ]\n";
     } else {
         std::string v = emitExpr(*sw.value);
+        freeExprTemps();
         for (size_t k = 0; k < sw.cases.size(); ++k)
             for (int64_t c : sw.cases[k].consts) arms << " " << t->llvmName << " " << c << ", label %" << labels[k];
         // One line, so a debug location can go on the end of it.
@@ -1544,7 +1586,9 @@ std::string IrGen::emitDebugBuiltin(const CallExpr& c) {
         std::string msg = "null";
         if (c.args.size() == 2) {
             std::vector<std::string> temps; // never freed: the program stops
+            size_t mark = exprTemps_.size();
             msg = stringPtr(*c.args[1], temps);
+            exprTemps_.resize(mark);
         }
         body_ << "  call void @vizc_assert_fail(ptr " << message("at " + where(c.loc)) << ", ptr " << msg << ")\n";
         body_ << "  unreachable\n";
@@ -1556,7 +1600,7 @@ std::string IrGen::emitDebugBuiltin(const CallExpr& c) {
         std::string addr;
         std::vector<std::string> temps;
         if (x.type->isString()) addr = stringPtr(x, temps);
-        else if (x.addressable()) addr = addrNoRefCheck(x);
+        else if (x.addressable() || isAggregate(x.type) || needsDrop(x.type)) addr = addrNoRefCheck(x);
         else {
             addr = tempSlot(x.type);
             emitValueInto(x, addr);
@@ -1609,7 +1653,11 @@ std::string IrGen::emitAddr(const Expr& e) {
     // reference parameter) and testing .valid only copy or compare its address, so they don't check.
     bool check = debug_ && !skipRefCheck_;
     skipRefCheck_ = false;
-    if (isStructCall(e)) return emitStructCall(e, nullptr); // make().x: the result, in a slot of its own
+    if (isValueCall(e)) { // make().x: the result, in a slot of its own, freed when the statement ends
+        std::string slot = emitValueCall(e, nullptr);
+        if (needsDrop(e.type)) exprTemps_.push_back({slot, e.type});
+        return slot;
+    }
     if (isRefCall(e)) { // find(x).y: the object the returned reference refers to
         std::string p = emitRefCall(e);
         if (check) refCheck(p, e, "the result of the call");
@@ -1823,7 +1871,7 @@ void IrGen::emitVTables(const Module& m) {
 // or is built there by the callee (sret, a hidden first argument).
 std::string IrGen::emitCallTo(const TypeRef& ret, const std::string& callee, std::vector<std::string> ops,
                               const std::vector<std::string>& temps, const std::string* dst) {
-    bool isStruct = isStructValue(ret);
+    bool isStruct = isMemoryValue(ret);
     std::string slot = isStruct ? (dst ? *dst : tempSlot(ret.type)) : std::string();
     if (isSret(ret))
         ops.insert(ops.begin(), "ptr dead_on_unwind writable sret(" + ret.type->llvmName + ") align " +
@@ -1841,14 +1889,15 @@ std::string IrGen::emitCallTo(const TypeRef& ret, const std::string& callee, std
     }
     if (isStruct && !isSret(ret)) body_ << "  store " << rt << " " << t << ", ptr " << slot << alignSuffix(ret.type) << "\n";
     for (auto& tmpStr : temps)
-        if (auto st = structTemps_.find(tmpStr); st != structTemps_.end()) emitDrop(tmpStr, st->second);
+        if (ret.isRef) // the reference could be to a temporary argument, so that lasts as long as it's used
+            exprTemps_.push_back({tmpStr, fnTemps_.count(tmpStr) ? fnTemps_[tmpStr] : Type::string()});
         else body_ << "  call void " << (fnTemps_.count(tmpStr) ? "@vizc_fn_release" : "@vizc_str_release") << "(ptr " << tmpStr
               << ")\n";
     return isStruct ? slot : t;
 }
 
-// A call that returns a struct (isStructCall), built at dst or a fresh slot; returns its address.
-std::string IrGen::emitStructCall(const Expr& e, const std::string* dst) {
+// A call whose result is built in memory (isValueCall), built at dst or a fresh slot; returns its address.
+std::string IrGen::emitValueCall(const Expr& e, const std::string* dst) {
     if (e.kind == ExprKind::Call) {
         auto& c = static_cast<const CallExpr&>(e);
         return emitCall(*c.fn, nullptr, c.args, dst);
@@ -1863,7 +1912,7 @@ std::string IrGen::emitStructCall(const Expr& e, const std::string* dst) {
 // An argument's operand. A string temporary passed to a string& parameter is built in a temporary
 // slot that the caller releases after the call.
 std::string IrGen::callArg(const Param& p, const Expr& arg, std::vector<std::string>& temps) {
-    if (isStructValue(p.type)) {
+    if (isMemoryValue(p.type)) {
         // A struct by value. In a register: its bytes, loaded as an integer (it's plain data, as anything
         // that owns memory is at least 16 bytes). Otherwise: a fresh copy for the callee, which frees it.
         const Type* t = p.type.type;
@@ -1885,18 +1934,11 @@ std::string IrGen::callArg(const Param& p, const Expr& arg, std::vector<std::str
     if (arg.kind == ExprKind::Lambda) { // a lambda argument: a function value made for the call
         std::string f = tempSlot(arg.type);
         emitValueInto(arg, f);
-        fnTemps_.insert(f);
+        fnTemps_[f] = arg.type;
         temps.push_back(f);
         return f;
     }
-    if (arg.type->isStruct()) { // an operator's result passed on to another: (a + b) * c
-        std::string s = emitStructCall(arg, nullptr);
-        if (needsDrop(arg.type)) {
-            structTemps_[s] = arg.type;
-            temps.push_back(s);
-        }
-        return s;
-    }
+    if (!arg.type->isString()) return emitAddr(arg); // a result passed straight on: (a + b) * c, total(scores())
     std::string t = tempString();
     emitStringInto(arg, t);
     temps.push_back(t);
@@ -1909,8 +1951,8 @@ std::string IrGen::emitExpr(const Expr& e) {
         body_ << "  " << v << " = load " << e.type->llvmName << ", ptr " << p << alignSuffix(e.type) << "\n";
         return v;
     }
-    if (isStructCall(e)) { // a struct result: built in a slot, then loaded
-        std::string slot = emitStructCall(e, nullptr), v = tmp();
+    if (isValueCall(e)) { // a result in a slot, then loaded
+        std::string slot = emitValueCall(e, nullptr), v = tmp();
         body_ << "  " << v << " = load " << e.type->llvmName << ", ptr " << slot << alignSuffix(e.type) << "\n";
         return v;
     }
@@ -2209,7 +2251,9 @@ std::string IrGen::emitLogical(const BinaryExpr& b) {
     if (isAnd) body_ << "  br i1 " << l << ", label %" << rhs << ", label %" << end << "\n";
     else body_ << "  br i1 " << l << ", label %" << end << ", label %" << rhs << "\n";
     startBlock(rhs);
+    size_t mark = exprTemps_.size();
     std::string r = emitExpr(*b.rhs);
+    freeExprTemps(mark); // only made when the right side is evaluated
     std::string rBlock = curBlock_;
     body_ << "  br label %" << end << "\n";
     startBlock(end);
@@ -2342,12 +2386,12 @@ void IrGen::emitSortThunks() {
             std::string v = std::string("%v") + char('a' + i);
             if (p.isRef) {
                 v = src[i];
-            } else if (isStructValue(p) && structRegister(t).empty()) { // passed as a pointer to a copy of plain data
+            } else if (isMemoryValue(p) && structRegister(t).empty()) { // passed as a pointer to a copy of plain data
                 b << "  " << v << " = alloca " << t->llvmName << alignSuffix(t) << "\n";
                 b << "  call void @llvm.memcpy.p0.p0.i64(ptr " << v << ", ptr " << src[i] << ", i64 " << typeSize(t)
                   << ", i1 false)\n";
             } else {
-                std::string lt = isStructValue(p) ? structRegister(t) : t->llvmName;
+                std::string lt = isMemoryValue(p) ? structRegister(t) : t->llvmName;
                 b << "  " << v << " = load " << lt << ", ptr " << src[i] << alignSuffix(t) << "\n";
             }
             ops += ", " + paramIrType(p) + " " + v;
@@ -2458,6 +2502,15 @@ std::string IrGen::tempString() {
 // Builds the string value of `e` at `dst`, which holds nothing that needs releasing.
 // "a" + s + "b" builds "a" at dst and appends s and "b" to it, with no other temporaries.
 void IrGen::emitStringInto(const Expr& e, const std::string& dst) {
+    if (isValueCall(e)) { // a function that returns a string builds it there itself
+        emitValueCall(e, &dst);
+        return;
+    }
+    if (isRefCall(e)) { // string& f(): copy the string it refers to
+        std::string src = emitAddr(e);
+        body_ << "  call void @vizc_str_copy(ptr " << dst << ", ptr " << src << ")\n";
+        return;
+    }
     switch (e.kind) {
     case ExprKind::StringLit: {
         auto& s = static_cast<const StringLitExpr&>(e);
@@ -2497,10 +2550,14 @@ void IrGen::emitStringInto(const Expr& e, const std::string& dst) {
 // The arguments are evaluated once each, left to right, then the pieces are appended to dst (which holds nothing).
 void IrGen::emitFormatInto(const FormatExpr& f, const std::string& dst) {
     std::vector<std::string> vals, temps;
-    for (auto& a : f.args) {
+    for (size_t i = 0; i < f.args.size(); ++i) {
+        const Expr* a = f.args[i].get();
         const Type* t = a->type;
         if (t->isString()) {
-            if (a->addressable()) vals.push_back(emitAddr(*a));
+            // Its address will do, unless a later argument's call could change it, or move the array it's in.
+            bool fixed = true;
+            for (size_t k = i + 1; k < f.args.size(); ++k) fixed = fixed && !mayCall(*f.args[k]);
+            if (a->addressable() && fixed) vals.push_back(emitAddr(*a));
             else {
                 std::string s = tempString();
                 emitStringInto(*a, s);
@@ -2591,8 +2648,8 @@ void IrGen::emitValueInto(const Expr& e, const std::string& dst) {
         else emitStructInto(l, dst);
         return;
     }
-    if (isStructCall(e)) { // the call builds its result at dst: nothing to copy
-        emitStructCall(e, &dst);
+    if (isValueCall(e)) { // the call builds its result at dst: nothing to copy
+        emitValueCall(e, &dst);
         return;
     }
     if (needsDrop(t)) {

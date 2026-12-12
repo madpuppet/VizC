@@ -1,0 +1,4 @@
+// expect: pointer 'p' could be to part of this returned Bag
+struct Bag { string name; string &get() { return name; }; };
+Bag make() { return { "a" }; };
+i32 main() { pointer p := make().get(); return 0; };

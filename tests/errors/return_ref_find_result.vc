@@ -1,0 +1,3 @@
+// expect: reference 'r' could be to part of this returned hashtable<i32>, which is freed when the statement ends
+hashtable<i32> make() { hashtable<i32> t; return t; };
+i32 main() { i32 &r := make().find(1); return 0; };

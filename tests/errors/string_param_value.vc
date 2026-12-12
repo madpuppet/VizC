@@ -1,0 +1,3 @@
+// expect: string is not supported as a parameter type yet
+void f(string s) { };
+i32 main() { return 0; };

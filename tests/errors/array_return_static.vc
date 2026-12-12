@@ -1,0 +1,3 @@
+// expect: array<i32,4> is not supported as a return type yet
+array<i32, 4> f() { array<i32, 4> a; return a; };
+i32 main() { return 0; };

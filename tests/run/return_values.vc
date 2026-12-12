@@ -1,0 +1,83 @@
+// Functions returning strings, arrays, hashtables and function values by value, and their results used in place.
+struct Item { string name; i32 count; string label() { return name + "#" + string.format("{}", count); }; string &ref() { return name; }; };
+struct Bag { array<Item> items; hashtable<string> names; i32 total() { i32 n = 0; iterate<i, x&> items { n += x.count; }; return n; };
+             Item &first() { return items[0]; }; };
+function i32 Op(i32 x);
+function string Namer(i32 x);
+function Op Maker(i32 k);
+interface Titled { string title(); array<i32> digits(i32 n); };
+struct Doc : Titled { string name; string title() { return "doc " + name; }; array<i32> digits(i32 n) { array<i32> a; countup<i> 1..n { a.append(i); }; return a; }; };
+
+string gName = "global";
+array<string> gList = { "x", "y" };
+
+string hello(i32 n) { return string.format("hello {}, a string long enough to need the heap", n); };
+string pick(bool a) { if (a) { return "yes"; }; return gName; };
+string local(i32 n) { string s = "n"; s += hello(n); return s; };
+string nested(i32 n) { if (n == 0) { return "."; }; return nested(n - 1) + "."; };
+string &longer(string &a, string &b) { if (a.size() > b.size()) { return a; }; return b; };
+array<string> words(i32 n) { array<string> a; countup<i> 1..n { a.append("word" + string.format("{}", i)); }; return a; };
+array<i32> listed() { return { 4, 5, 6 }; };
+array<string> global() { return gList; };
+hashtable<string> table() { hashtable<string> t; t.insert(1, "one"); t.insert(2, "two"); return t; };
+Bag bag() { Bag b; b.items.append({ "nut", 3 }); b.items.append({ "bolt", 4 }); b.names.insert(7, "seven"); return b; };
+Op adder(i32 k) { return [k] (i32 x) { return x + k; }; };
+Op big(i32 k) { i64 a = 1; i64 b = 2; i64 c = 3; Op o = [a, b, c, k] (i32 x) { return x * k + cast<i32>(a + b + c); }; return o; };
+i32 total(array<i32> &a) { i32 n = 0; iterate<i, x> a { n += x; }; return n; };
+i32 apply(Op &o, i32 x) { return o(x); };
+string grow() { countup<i> 1..100 { gList.append("more"); }; return "grown"; };
+bool loud(string &s) { print("[{}]", s); return true; };
+string operator*(Item &a, i32 n) { string s; countup<i> 1..n { s += a.name; }; return s; };
+
+i32 run() {
+    string a = hello(1);
+    print("{}\n{}\n{}\n", a, hello(2), pick(false));
+    a = a + pick(true); print("{}\n", a);
+    a = pick(true) + "/" + pick(false) + "/" + nested(5); print("{}\n", a);
+    a += nested(3); print("{} {}\n", a, local(3).size());
+    hello(9); words(3); bag(); adder(1); table(); // unused: freed
+    print("{} {} {}\n", words(3)[1], words(4).size(), hello(5)[0]);
+    print("{} {} {}\n", hello(3).lower().size(), hello(3).ends_with("heap"), pick(true).ends_with("yes"));
+    print(nested(2)); print("\n");
+    iterate<i, w&> words(3) { if (i == 2) { break; }; print("{} ", w); };
+    iterate<i, w> words(3) { if (i == 0) { continue; }; print("{} ", w); };
+    iterate<i, it&> bag().items { print("{} ", it.label()); };
+    iterate<i, n> table() { print("{} ", n.size()); };
+    iterate<i, c> pick(true) { print("{} ", c); };
+    print("\n");
+    print("{} {} {} {}\n", bag().total(), bag().items[1].name, bag().items[1].label(), bag().first().name);
+    print("{} {} {}\n", table().find(2), table().contains(3), bag().names.find(7));
+    print("{} {} {} {}\n", total(listed()), adder(3)(4), big(2)(10), apply(adder(5), 6));
+    print("{}\n", longer("a" + nested(1), hello(7)));
+    print("{}\n", longer(words(2)[0], hello(8)).size());
+    if (pick(true).ends_with("yes") && words(2).size() == 2 || loud(hello(1))) { print("if\n"); };
+    if (pick(true).ends_with("no") && loud(words(1)[0])) { print("never\n"); };
+    i32 n = 0;
+    while (n < 3 && bag().items[0].count == 3) { n += words(1).size(); };
+    countup<i> 1..words(2).size() { print("{} ", i); };
+    print("{}\n", n);
+    array<string> all = words(2); all = global(); all.append(pick(true)); all.append(all[0] + pick(true));
+    print("{} {}\n", all.size(), all[3]);
+    Item it = { pick(false), listed()[1] }; print("{} {}\n", it.label(), it * 3);
+    Doc d; d.name = "x"; Titled t := d;
+    print("{} {}\n", t.title(), t.digits(4).size());
+    Namer nm = [] string (i32 x) { return hello(x); };
+    print("{}\n", nm(4));
+    Maker mk = [] Op (i32 k) { return adder(k); };
+    print("{}\n", mk(10)(1));
+    gList[0] += grow(); print("{} {}\n", gList[0], gList.size());
+    gList.set_size(1); gList.set_capacity(1);
+    print("{} {}\n", gList[0], grow());
+    array<i32> ns = { 3, 1, 2 };
+    dump(listed()); dump(pick(true));
+    hashtable<string> tt = table(); tt.insert(5, pick(true)); print("{}{}\n", tt.size(), tt.find(5));
+    gList = words(1);
+    gList.free(); gName = "";
+    return bag().total();
+};
+
+i32 main() {
+    i32 r = run();
+    print("left {} {}\n", heapAllocations(), r);
+    return 0;
+};
