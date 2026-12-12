@@ -1,0 +1,305 @@
+VkExtent2D 8: width 0 height 4
+VkExtent3D 12: width 0 height 4 depth 8
+VkOffset2D 8: x 0 y 4
+VkOffset3D 12: x 0 y 4 z 8
+VkRect2D 16: offset 0 extent 8
+VkBaseInStructure 16: sType 0 pNext 8
+VkBaseOutStructure 16: sType 0 pNext 8
+VkBufferMemoryBarrier 56: sType 0 pNext 8 srcAccessMask 16 dstAccessMask 20 srcQueueFamilyIndex 24 dstQueueFamilyIndex 28 buffer 32 offset 40 size 48
+VkImageSubresourceRange 20: aspectMask 0 baseMipLevel 4 levelCount 8 baseArrayLayer 12 layerCount 16
+VkImageMemoryBarrier 72: sType 0 pNext 8 srcAccessMask 16 dstAccessMask 20 oldLayout 24 newLayout 28 srcQueueFamilyIndex 32 dstQueueFamilyIndex 36 image 40 subresourceRange 48
+VkMemoryBarrier 24: sType 0 pNext 8 srcAccessMask 16 dstAccessMask 20
+VkAllocationCallbacks 48: pUserData 0 pfnAllocation 8 pfnReallocation 16 pfnFree 24 pfnInternalAllocation 32 pfnInternalFree 40
+VkApplicationInfo 48: sType 0 pNext 8 pApplicationName 16 applicationVersion 24 pEngineName 32 engineVersion 40 apiVersion 44
+VkFormatProperties 12: linearTilingFeatures 0 optimalTilingFeatures 4 bufferFeatures 8
+VkImageFormatProperties 32: maxExtent 0 maxMipLevels 12 maxArrayLayers 16 sampleCounts 20 maxResourceSize 24
+VkInstanceCreateInfo 64: sType 0 pNext 8 flags 16 pApplicationInfo 24 enabledLayerCount 32 ppEnabledLayerNames 40 enabledExtensionCount 48 ppEnabledExtensionNames 56
+VkMemoryHeap 16: size 0 flags 8
+VkMemoryType 8: propertyFlags 0 heapIndex 4
+VkPhysicalDeviceFeatures 220: robustBufferAccess 0 fullDrawIndexUint32 4 imageCubeArray 8 independentBlend 12 geometryShader 16 tessellationShader 20 sampleRateShading 24 dualSrcBlend 28 logicOp 32 multiDrawIndirect 36 drawIndirectFirstInstance 40 depthClamp 44 depthBiasClamp 48 fillModeNonSolid 52 depthBounds 56 wideLines 60 largePoints 64 alphaToOne 68 multiViewport 72 samplerAnisotropy 76 textureCompressionETC2 80 textureCompressionASTC_LDR 84 textureCompressionBC 88 occlusionQueryPrecise 92 pipelineStatisticsQuery 96 vertexPipelineStoresAndAtomics 100 fragmentStoresAndAtomics 104 shaderTessellationAndGeometryPointSize 108 shaderImageGatherExtended 112 shaderStorageImageExtendedFormats 116 shaderStorageImageMultisample 120 shaderStorageImageReadWithoutFormat 124 shaderStorageImageWriteWithoutFormat 128 shaderUniformBufferArrayDynamicIndexing 132 shaderSampledImageArrayDynamicIndexing 136 shaderStorageBufferArrayDynamicIndexing 140 shaderStorageImageArrayDynamicIndexing 144 shaderClipDistance 148 shaderCullDistance 152 shaderFloat64 156 shaderInt64 160 shaderInt16 164 shaderResourceResidency 168 shaderResourceMinLod 172 sparseBinding 176 sparseResidencyBuffer 180 sparseResidencyImage2D 184 sparseResidencyImage3D 188 sparseResidency2Samples 192 sparseResidency4Samples 196 sparseResidency8Samples 200 sparseResidency16Samples 204 sparseResidencyAliased 208 variableMultisampleRate 212 inheritedQueries 216
+VkPhysicalDeviceLimits 504: maxImageDimension1D 0 maxImageDimension2D 4 maxImageDimension3D 8 maxImageDimensionCube 12 maxImageArrayLayers 16 maxTexelBufferElements 20 maxUniformBufferRange 24 maxStorageBufferRange 28 maxPushConstantsSize 32 maxMemoryAllocationCount 36 maxSamplerAllocationCount 40 bufferImageGranularity 48 sparseAddressSpaceSize 56 maxBoundDescriptorSets 64 maxPerStageDescriptorSamplers 68 maxPerStageDescriptorUniformBuffers 72 maxPerStageDescriptorStorageBuffers 76 maxPerStageDescriptorSampledImages 80 maxPerStageDescriptorStorageImages 84 maxPerStageDescriptorInputAttachments 88 maxPerStageResources 92 maxDescriptorSetSamplers 96 maxDescriptorSetUniformBuffers 100 maxDescriptorSetUniformBuffersDynamic 104 maxDescriptorSetStorageBuffers 108 maxDescriptorSetStorageBuffersDynamic 112 maxDescriptorSetSampledImages 116 maxDescriptorSetStorageImages 120 maxDescriptorSetInputAttachments 124 maxVertexInputAttributes 128 maxVertexInputBindings 132 maxVertexInputAttributeOffset 136 maxVertexInputBindingStride 140 maxVertexOutputComponents 144 maxTessellationGenerationLevel 148 maxTessellationPatchSize 152 maxTessellationControlPerVertexInputComponents 156 maxTessellationControlPerVertexOutputComponents 160 maxTessellationControlPerPatchOutputComponents 164 maxTessellationControlTotalOutputComponents 168 maxTessellationEvaluationInputComponents 172 maxTessellationEvaluationOutputComponents 176 maxGeometryShaderInvocations 180 maxGeometryInputComponents 184 maxGeometryOutputComponents 188 maxGeometryOutputVertices 192 maxGeometryTotalOutputComponents 196 maxFragmentInputComponents 200 maxFragmentOutputAttachments 204 maxFragmentDualSrcAttachments 208 maxFragmentCombinedOutputResources 212 maxComputeSharedMemorySize 216 maxComputeWorkGroupCount 220 maxComputeWorkGroupInvocations 232 maxComputeWorkGroupSize 236 subPixelPrecisionBits 248 subTexelPrecisionBits 252 mipmapPrecisionBits 256 maxDrawIndexedIndexValue 260 maxDrawIndirectCount 264 maxSamplerLodBias 268 maxSamplerAnisotropy 272 maxViewports 276 maxViewportDimensions 280 viewportBoundsRange 288 viewportSubPixelBits 296 minMemoryMapAlignment 304 minTexelBufferOffsetAlignment 312 minUniformBufferOffsetAlignment 320 minStorageBufferOffsetAlignment 328 minTexelOffset 336 maxTexelOffset 340 minTexelGatherOffset 344 maxTexelGatherOffset 348 minInterpolationOffset 352 maxInterpolationOffset 356 subPixelInterpolationOffsetBits 360 maxFramebufferWidth 364 maxFramebufferHeight 368 maxFramebufferLayers 372 framebufferColorSampleCounts 376 framebufferDepthSampleCounts 380 framebufferStencilSampleCounts 384 framebufferNoAttachmentsSampleCounts 388 maxColorAttachments 392 sampledImageColorSampleCounts 396 sampledImageIntegerSampleCounts 400 sampledImageDepthSampleCounts 404 sampledImageStencilSampleCounts 408 storageImageSampleCounts 412 maxSampleMaskWords 416 timestampComputeAndGraphics 420 timestampPeriod 424 maxClipDistances 428 maxCullDistances 432 maxCombinedClipAndCullDistances 436 discreteQueuePriorities 440 pointSizeRange 444 lineWidthRange 452 pointSizeGranularity 460 lineWidthGranularity 464 strictLines 468 standardSampleLocations 472 optimalBufferCopyOffsetAlignment 480 optimalBufferCopyRowPitchAlignment 488 nonCoherentAtomSize 496
+VkPhysicalDeviceMemoryProperties 520: memoryTypeCount 0 memoryTypes 4 memoryHeapCount 260 memoryHeaps 264
+VkPhysicalDeviceSparseProperties 20: residencyStandard2DBlockShape 0 residencyStandard2DMultisampleBlockShape 4 residencyStandard3DBlockShape 8 residencyAlignedMipSize 12 residencyNonResidentStrict 16
+VkPhysicalDeviceProperties 824: apiVersion 0 driverVersion 4 vendorID 8 deviceID 12 deviceType 16 deviceName 20 pipelineCacheUUID 276 limits 296 sparseProperties 800
+VkQueueFamilyProperties 24: queueFlags 0 queueCount 4 timestampValidBits 8 minImageTransferGranularity 12
+VkDeviceQueueCreateInfo 40: sType 0 pNext 8 flags 16 queueFamilyIndex 20 queueCount 24 pQueuePriorities 32
+VkDeviceCreateInfo 72: sType 0 pNext 8 flags 16 queueCreateInfoCount 20 pQueueCreateInfos 24 enabledLayerCount 32 ppEnabledLayerNames 40 enabledExtensionCount 48 ppEnabledExtensionNames 56 pEnabledFeatures 64
+VkExtensionProperties 260: extensionName 0 specVersion 256
+VkLayerProperties 520: layerName 0 specVersion 256 implementationVersion 260 description 264
+VkSubmitInfo 72: sType 0 pNext 8 waitSemaphoreCount 16 pWaitSemaphores 24 pWaitDstStageMask 32 commandBufferCount 40 pCommandBuffers 48 signalSemaphoreCount 56 pSignalSemaphores 64
+VkMappedMemoryRange 40: sType 0 pNext 8 memory 16 offset 24 size 32
+VkMemoryAllocateInfo 32: sType 0 pNext 8 allocationSize 16 memoryTypeIndex 24
+VkMemoryRequirements 24: size 0 alignment 8 memoryTypeBits 16
+VkSparseMemoryBind 40: resourceOffset 0 size 8 memory 16 memoryOffset 24 flags 32
+VkSparseBufferMemoryBindInfo 24: buffer 0 bindCount 8 pBinds 16
+VkSparseImageOpaqueMemoryBindInfo 24: image 0 bindCount 8 pBinds 16
+VkImageSubresource 12: aspectMask 0 mipLevel 4 arrayLayer 8
+VkSparseImageMemoryBind 64: subresource 0 offset 12 extent 24 memory 40 memoryOffset 48 flags 56
+VkSparseImageMemoryBindInfo 24: image 0 bindCount 8 pBinds 16
+VkBindSparseInfo 96: sType 0 pNext 8 waitSemaphoreCount 16 pWaitSemaphores 24 bufferBindCount 32 pBufferBinds 40 imageOpaqueBindCount 48 pImageOpaqueBinds 56 imageBindCount 64 pImageBinds 72 signalSemaphoreCount 80 pSignalSemaphores 88
+VkSparseImageFormatProperties 20: aspectMask 0 imageGranularity 4 flags 16
+VkSparseImageMemoryRequirements 48: formatProperties 0 imageMipTailFirstLod 20 imageMipTailSize 24 imageMipTailOffset 32 imageMipTailStride 40
+VkFenceCreateInfo 24: sType 0 pNext 8 flags 16
+VkSemaphoreCreateInfo 24: sType 0 pNext 8 flags 16
+VkQueryPoolCreateInfo 32: sType 0 pNext 8 flags 16 queryType 20 queryCount 24 pipelineStatistics 28
+VkBufferCreateInfo 56: sType 0 pNext 8 flags 16 size 24 usage 32 sharingMode 36 queueFamilyIndexCount 40 pQueueFamilyIndices 48
+VkImageCreateInfo 88: sType 0 pNext 8 flags 16 imageType 20 format 24 extent 28 mipLevels 40 arrayLayers 44 samples 48 tiling 52 usage 56 sharingMode 60 queueFamilyIndexCount 64 pQueueFamilyIndices 72 initialLayout 80
+VkSubresourceLayout 40: offset 0 size 8 rowPitch 16 arrayPitch 24 depthPitch 32
+VkComponentMapping 16: r 0 g 4 b 8 a 12
+VkImageViewCreateInfo 80: sType 0 pNext 8 flags 16 image 24 viewType 32 format 36 components 40 subresourceRange 56
+VkCommandPoolCreateInfo 24: sType 0 pNext 8 flags 16 queueFamilyIndex 20
+VkCommandBufferAllocateInfo 32: sType 0 pNext 8 commandPool 16 level 24 commandBufferCount 28
+VkCommandBufferInheritanceInfo 56: sType 0 pNext 8 renderPass 16 subpass 24 framebuffer 32 occlusionQueryEnable 40 queryFlags 44 pipelineStatistics 48
+VkCommandBufferBeginInfo 32: sType 0 pNext 8 flags 16 pInheritanceInfo 24
+VkBufferCopy 24: srcOffset 0 dstOffset 8 size 16
+VkImageSubresourceLayers 16: aspectMask 0 mipLevel 4 baseArrayLayer 8 layerCount 12
+VkBufferImageCopy 56: bufferOffset 0 bufferRowLength 8 bufferImageHeight 12 imageSubresource 16 imageOffset 32 imageExtent 44
+VkImageCopy 68: srcSubresource 0 srcOffset 16 dstSubresource 28 dstOffset 44 extent 56
+VkDispatchIndirectCommand 12: x 0 y 4 z 8
+VkPipelineCacheHeaderVersionOne 32: headerSize 0 headerVersion 4 vendorID 8 deviceID 12 pipelineCacheUUID 16
+VkEventCreateInfo 24: sType 0 pNext 8 flags 16
+VkBufferViewCreateInfo 56: sType 0 pNext 8 flags 16 buffer 24 format 32 offset 40 range 48
+VkShaderModuleCreateInfo 40: sType 0 pNext 8 flags 16 codeSize 24 pCode 32
+VkPipelineCacheCreateInfo 40: sType 0 pNext 8 flags 16 initialDataSize 24 pInitialData 32
+VkSpecializationMapEntry 16: constantID 0 offset 4 size 8
+VkSpecializationInfo 32: mapEntryCount 0 pMapEntries 8 dataSize 16 pData 24
+VkPipelineShaderStageCreateInfo 48: sType 0 pNext 8 flags 16 stage 20 module 24 pName 32 pSpecializationInfo 40
+VkComputePipelineCreateInfo 96: sType 0 pNext 8 flags 16 stage 24 layout 72 basePipelineHandle 80 basePipelineIndex 88
+VkPushConstantRange 12: stageFlags 0 offset 4 size 8
+VkPipelineLayoutCreateInfo 48: sType 0 pNext 8 flags 16 setLayoutCount 20 pSetLayouts 24 pushConstantRangeCount 32 pPushConstantRanges 40
+VkSamplerCreateInfo 80: sType 0 pNext 8 flags 16 magFilter 20 minFilter 24 mipmapMode 28 addressModeU 32 addressModeV 36 addressModeW 40 mipLodBias 44 anisotropyEnable 48 maxAnisotropy 52 compareEnable 56 compareOp 60 minLod 64 maxLod 68 borderColor 72 unnormalizedCoordinates 76
+VkCopyDescriptorSet 56: sType 0 pNext 8 srcSet 16 srcBinding 24 srcArrayElement 28 dstSet 32 dstBinding 40 dstArrayElement 44 descriptorCount 48
+VkDescriptorBufferInfo 24: buffer 0 offset 8 range 16
+VkDescriptorImageInfo 24: sampler 0 imageView 8 imageLayout 16
+VkDescriptorPoolSize 8: type 0 descriptorCount 4
+VkDescriptorPoolCreateInfo 40: sType 0 pNext 8 flags 16 maxSets 20 poolSizeCount 24 pPoolSizes 32
+VkDescriptorSetAllocateInfo 40: sType 0 pNext 8 descriptorPool 16 descriptorSetCount 24 pSetLayouts 32
+VkDescriptorSetLayoutBinding 24: binding 0 descriptorType 4 descriptorCount 8 stageFlags 12 pImmutableSamplers 16
+VkDescriptorSetLayoutCreateInfo 32: sType 0 pNext 8 flags 16 bindingCount 20 pBindings 24
+VkWriteDescriptorSet 64: sType 0 pNext 8 dstSet 16 dstBinding 24 dstArrayElement 28 descriptorCount 32 descriptorType 36 pImageInfo 40 pBufferInfo 48 pTexelBufferView 56
+VkClearColorValue 16: float32 0 int32 0 uint32 0
+VkDrawIndexedIndirectCommand 20: indexCount 0 instanceCount 4 firstIndex 8 vertexOffset 12 firstInstance 16
+VkDrawIndirectCommand 16: vertexCount 0 instanceCount 4 firstVertex 8 firstInstance 12
+VkVertexInputBindingDescription 12: binding 0 stride 4 inputRate 8
+VkVertexInputAttributeDescription 16: location 0 binding 4 format 8 offset 12
+VkPipelineVertexInputStateCreateInfo 48: sType 0 pNext 8 flags 16 vertexBindingDescriptionCount 20 pVertexBindingDescriptions 24 vertexAttributeDescriptionCount 32 pVertexAttributeDescriptions 40
+VkPipelineInputAssemblyStateCreateInfo 32: sType 0 pNext 8 flags 16 topology 20 primitiveRestartEnable 24
+VkPipelineTessellationStateCreateInfo 24: sType 0 pNext 8 flags 16 patchControlPoints 20
+VkViewport 24: x 0 y 4 width 8 height 12 minDepth 16 maxDepth 20
+VkPipelineViewportStateCreateInfo 48: sType 0 pNext 8 flags 16 viewportCount 20 pViewports 24 scissorCount 32 pScissors 40
+VkPipelineRasterizationStateCreateInfo 64: sType 0 pNext 8 flags 16 depthClampEnable 20 rasterizerDiscardEnable 24 polygonMode 28 cullMode 32 frontFace 36 depthBiasEnable 40 depthBiasConstantFactor 44 depthBiasClamp 48 depthBiasSlopeFactor 52 lineWidth 56
+VkPipelineMultisampleStateCreateInfo 48: sType 0 pNext 8 flags 16 rasterizationSamples 20 sampleShadingEnable 24 minSampleShading 28 pSampleMask 32 alphaToCoverageEnable 40 alphaToOneEnable 44
+VkStencilOpState 28: failOp 0 passOp 4 depthFailOp 8 compareOp 12 compareMask 16 writeMask 20 reference 24
+VkPipelineDepthStencilStateCreateInfo 104: sType 0 pNext 8 flags 16 depthTestEnable 20 depthWriteEnable 24 depthCompareOp 28 depthBoundsTestEnable 32 stencilTestEnable 36 front 40 back 68 minDepthBounds 96 maxDepthBounds 100
+VkPipelineColorBlendAttachmentState 32: blendEnable 0 srcColorBlendFactor 4 dstColorBlendFactor 8 colorBlendOp 12 srcAlphaBlendFactor 16 dstAlphaBlendFactor 20 alphaBlendOp 24 colorWriteMask 28
+VkPipelineColorBlendStateCreateInfo 56: sType 0 pNext 8 flags 16 logicOpEnable 20 logicOp 24 attachmentCount 28 pAttachments 32 blendConstants 40
+VkPipelineDynamicStateCreateInfo 32: sType 0 pNext 8 flags 16 dynamicStateCount 20 pDynamicStates 24
+VkGraphicsPipelineCreateInfo 144: sType 0 pNext 8 flags 16 stageCount 20 pStages 24 pVertexInputState 32 pInputAssemblyState 40 pTessellationState 48 pViewportState 56 pRasterizationState 64 pMultisampleState 72 pDepthStencilState 80 pColorBlendState 88 pDynamicState 96 layout 104 renderPass 112 subpass 120 basePipelineHandle 128 basePipelineIndex 136
+VkAttachmentDescription 36: flags 0 format 4 samples 8 loadOp 12 storeOp 16 stencilLoadOp 20 stencilStoreOp 24 initialLayout 28 finalLayout 32
+VkAttachmentReference 8: attachment 0 layout 4
+VkFramebufferCreateInfo 64: sType 0 pNext 8 flags 16 renderPass 24 attachmentCount 32 pAttachments 40 width 48 height 52 layers 56
+VkSubpassDescription 72: flags 0 pipelineBindPoint 4 inputAttachmentCount 8 pInputAttachments 16 colorAttachmentCount 24 pColorAttachments 32 pResolveAttachments 40 pDepthStencilAttachment 48 preserveAttachmentCount 56 pPreserveAttachments 64
+VkSubpassDependency 28: srcSubpass 0 dstSubpass 4 srcStageMask 8 dstStageMask 12 srcAccessMask 16 dstAccessMask 20 dependencyFlags 24
+VkRenderPassCreateInfo 64: sType 0 pNext 8 flags 16 attachmentCount 20 pAttachments 24 subpassCount 32 pSubpasses 40 dependencyCount 48 pDependencies 56
+VkClearDepthStencilValue 8: depth 0 stencil 4
+VkClearValue 16: color 0 depthStencil 0
+VkClearAttachment 24: aspectMask 0 colorAttachment 4 clearValue 8
+VkClearRect 24: rect 0 baseArrayLayer 16 layerCount 20
+VkImageBlit 80: srcSubresource 0 srcOffsets 16 dstSubresource 40 dstOffsets 56
+VkImageResolve 68: srcSubresource 0 srcOffset 16 dstSubresource 28 dstOffset 44 extent 56
+VkRenderPassBeginInfo 64: sType 0 pNext 8 renderPass 16 framebuffer 24 renderArea 32 clearValueCount 48 pClearValues 56
+VkBindBufferMemoryInfo 40: sType 0 pNext 8 buffer 16 memory 24 memoryOffset 32
+VkBindImageMemoryInfo 40: sType 0 pNext 8 image 16 memory 24 memoryOffset 32
+VkMemoryDedicatedRequirements 24: sType 0 pNext 8 prefersDedicatedAllocation 16 requiresDedicatedAllocation 20
+VkMemoryDedicatedAllocateInfo 32: sType 0 pNext 8 image 16 buffer 24
+VkMemoryAllocateFlagsInfo 24: sType 0 pNext 8 flags 16 deviceMask 20
+VkDeviceGroupCommandBufferBeginInfo 24: sType 0 pNext 8 deviceMask 16
+VkDeviceGroupSubmitInfo 64: sType 0 pNext 8 waitSemaphoreCount 16 pWaitSemaphoreDeviceIndices 24 commandBufferCount 32 pCommandBufferDeviceMasks 40 signalSemaphoreCount 48 pSignalSemaphoreDeviceIndices 56
+VkDeviceGroupBindSparseInfo 24: sType 0 pNext 8 resourceDeviceIndex 16 memoryDeviceIndex 20
+VkBindBufferMemoryDeviceGroupInfo 32: sType 0 pNext 8 deviceIndexCount 16 pDeviceIndices 24
+VkBindImageMemoryDeviceGroupInfo 48: sType 0 pNext 8 deviceIndexCount 16 pDeviceIndices 24 splitInstanceBindRegionCount 32 pSplitInstanceBindRegions 40
+VkPhysicalDeviceGroupProperties 288: sType 0 pNext 8 physicalDeviceCount 16 physicalDevices 24 subsetAllocation 280
+VkDeviceGroupDeviceCreateInfo 32: sType 0 pNext 8 physicalDeviceCount 16 pPhysicalDevices 24
+VkBufferMemoryRequirementsInfo2 24: sType 0 pNext 8 buffer 16
+VkImageMemoryRequirementsInfo2 24: sType 0 pNext 8 image 16
+VkImageSparseMemoryRequirementsInfo2 24: sType 0 pNext 8 image 16
+VkMemoryRequirements2 40: sType 0 pNext 8 memoryRequirements 16
+VkSparseImageMemoryRequirements2 64: sType 0 pNext 8 memoryRequirements 16
+VkPhysicalDeviceFeatures2 240: sType 0 pNext 8 features 16
+VkPhysicalDeviceProperties2 840: sType 0 pNext 8 properties 16
+VkFormatProperties2 32: sType 0 pNext 8 formatProperties 16
+VkImageFormatProperties2 48: sType 0 pNext 8 imageFormatProperties 16
+VkPhysicalDeviceImageFormatInfo2 40: sType 0 pNext 8 format 16 type 20 tiling 24 usage 28 flags 32
+VkQueueFamilyProperties2 40: sType 0 pNext 8 queueFamilyProperties 16
+VkPhysicalDeviceMemoryProperties2 536: sType 0 pNext 8 memoryProperties 16
+VkSparseImageFormatProperties2 40: sType 0 pNext 8 properties 16
+VkPhysicalDeviceSparseImageFormatInfo2 40: sType 0 pNext 8 format 16 type 20 samples 24 usage 28 tiling 32
+VkImageViewUsageCreateInfo 24: sType 0 pNext 8 usage 16
+VkPhysicalDeviceProtectedMemoryFeatures 24: sType 0 pNext 8 protectedMemory 16
+VkPhysicalDeviceProtectedMemoryProperties 24: sType 0 pNext 8 protectedNoFault 16
+VkDeviceQueueInfo2 32: sType 0 pNext 8 flags 16 queueFamilyIndex 20 queueIndex 24
+VkProtectedSubmitInfo 24: sType 0 pNext 8 protectedSubmit 16
+VkBindImagePlaneMemoryInfo 24: sType 0 pNext 8 planeAspect 16
+VkImagePlaneMemoryRequirementsInfo 24: sType 0 pNext 8 planeAspect 16
+VkExternalMemoryProperties 12: externalMemoryFeatures 0 exportFromImportedHandleTypes 4 compatibleHandleTypes 8
+VkPhysicalDeviceExternalImageFormatInfo 24: sType 0 pNext 8 handleType 16
+VkExternalImageFormatProperties 32: sType 0 pNext 8 externalMemoryProperties 16
+VkPhysicalDeviceExternalBufferInfo 32: sType 0 pNext 8 flags 16 usage 20 handleType 24
+VkExternalBufferProperties 32: sType 0 pNext 8 externalMemoryProperties 16
+VkPhysicalDeviceIDProperties 64: sType 0 pNext 8 deviceUUID 16 driverUUID 32 deviceLUID 48 deviceNodeMask 56 deviceLUIDValid 60
+VkExternalMemoryImageCreateInfo 24: sType 0 pNext 8 handleTypes 16
+VkExternalMemoryBufferCreateInfo 24: sType 0 pNext 8 handleTypes 16
+VkExportMemoryAllocateInfo 24: sType 0 pNext 8 handleTypes 16
+VkPhysicalDeviceExternalFenceInfo 24: sType 0 pNext 8 handleType 16
+VkExternalFenceProperties 32: sType 0 pNext 8 exportFromImportedHandleTypes 16 compatibleHandleTypes 20 externalFenceFeatures 24
+VkExportFenceCreateInfo 24: sType 0 pNext 8 handleTypes 16
+VkExportSemaphoreCreateInfo 24: sType 0 pNext 8 handleTypes 16
+VkPhysicalDeviceExternalSemaphoreInfo 24: sType 0 pNext 8 handleType 16
+VkExternalSemaphoreProperties 32: sType 0 pNext 8 exportFromImportedHandleTypes 16 compatibleHandleTypes 20 externalSemaphoreFeatures 24
+VkPhysicalDeviceSubgroupProperties 32: sType 0 pNext 8 subgroupSize 16 supportedStages 20 supportedOperations 24 quadOperationsInAllStages 28
+VkPhysicalDevice16BitStorageFeatures 32: sType 0 pNext 8 storageBuffer16BitAccess 16 uniformAndStorageBuffer16BitAccess 20 storagePushConstant16 24 storageInputOutput16 28
+VkPhysicalDeviceVariablePointersFeatures 24: sType 0 pNext 8 variablePointersStorageBuffer 16 variablePointers 20
+VkDescriptorUpdateTemplateEntry 32: dstBinding 0 dstArrayElement 4 descriptorCount 8 descriptorType 12 offset 16 stride 24
+VkDescriptorUpdateTemplateCreateInfo 72: sType 0 pNext 8 flags 16 descriptorUpdateEntryCount 20 pDescriptorUpdateEntries 24 templateType 32 descriptorSetLayout 40 pipelineBindPoint 48 pipelineLayout 56 set 64
+VkPhysicalDeviceMaintenance3Properties 32: sType 0 pNext 8 maxPerSetDescriptors 16 maxMemoryAllocationSize 24
+VkDescriptorSetLayoutSupport 24: sType 0 pNext 8 supported 16
+VkSamplerYcbcrConversionCreateInfo 64: sType 0 pNext 8 format 16 ycbcrModel 20 ycbcrRange 24 components 28 xChromaOffset 44 yChromaOffset 48 chromaFilter 52 forceExplicitReconstruction 56
+VkSamplerYcbcrConversionInfo 24: sType 0 pNext 8 conversion 16
+VkPhysicalDeviceSamplerYcbcrConversionFeatures 24: sType 0 pNext 8 samplerYcbcrConversion 16
+VkSamplerYcbcrConversionImageFormatProperties 24: sType 0 pNext 8 combinedImageSamplerDescriptorCount 16
+VkDeviceGroupRenderPassBeginInfo 32: sType 0 pNext 8 deviceMask 16 deviceRenderAreaCount 20 pDeviceRenderAreas 24
+VkPhysicalDevicePointClippingProperties 24: sType 0 pNext 8 pointClippingBehavior 16
+VkInputAttachmentAspectReference 12: subpass 0 inputAttachmentIndex 4 aspectMask 8
+VkRenderPassInputAttachmentAspectCreateInfo 32: sType 0 pNext 8 aspectReferenceCount 16 pAspectReferences 24
+VkPipelineTessellationDomainOriginStateCreateInfo 24: sType 0 pNext 8 domainOrigin 16
+VkRenderPassMultiviewCreateInfo 64: sType 0 pNext 8 subpassCount 16 pViewMasks 24 dependencyCount 32 pViewOffsets 40 correlationMaskCount 48 pCorrelationMasks 56
+VkPhysicalDeviceMultiviewFeatures 32: sType 0 pNext 8 multiview 16 multiviewGeometryShader 20 multiviewTessellationShader 24
+VkPhysicalDeviceMultiviewProperties 24: sType 0 pNext 8 maxMultiviewViewCount 16 maxMultiviewInstanceIndex 20
+VkPhysicalDeviceShaderDrawParametersFeatures 24: sType 0 pNext 8 shaderDrawParameters 16
+VkPhysicalDeviceVulkan11Features 64: sType 0 pNext 8 storageBuffer16BitAccess 16 uniformAndStorageBuffer16BitAccess 20 storagePushConstant16 24 storageInputOutput16 28 multiview 32 multiviewGeometryShader 36 multiviewTessellationShader 40 variablePointersStorageBuffer 44 variablePointers 48 protectedMemory 52 samplerYcbcrConversion 56 shaderDrawParameters 60
+VkPhysicalDeviceVulkan11Properties 112: sType 0 pNext 8 deviceUUID 16 driverUUID 32 deviceLUID 48 deviceNodeMask 56 deviceLUIDValid 60 subgroupSize 64 subgroupSupportedStages 68 subgroupSupportedOperations 72 subgroupQuadOperationsInAllStages 76 pointClippingBehavior 80 maxMultiviewViewCount 84 maxMultiviewInstanceIndex 88 protectedNoFault 92 maxPerSetDescriptors 96 maxMemoryAllocationSize 104
+VkPhysicalDeviceVulkan12Features 208: sType 0 pNext 8 samplerMirrorClampToEdge 16 drawIndirectCount 20 storageBuffer8BitAccess 24 uniformAndStorageBuffer8BitAccess 28 storagePushConstant8 32 shaderBufferInt64Atomics 36 shaderSharedInt64Atomics 40 shaderFloat16 44 shaderInt8 48 descriptorIndexing 52 shaderInputAttachmentArrayDynamicIndexing 56 shaderUniformTexelBufferArrayDynamicIndexing 60 shaderStorageTexelBufferArrayDynamicIndexing 64 shaderUniformBufferArrayNonUniformIndexing 68 shaderSampledImageArrayNonUniformIndexing 72 shaderStorageBufferArrayNonUniformIndexing 76 shaderStorageImageArrayNonUniformIndexing 80 shaderInputAttachmentArrayNonUniformIndexing 84 shaderUniformTexelBufferArrayNonUniformIndexing 88 shaderStorageTexelBufferArrayNonUniformIndexing 92 descriptorBindingUniformBufferUpdateAfterBind 96 descriptorBindingSampledImageUpdateAfterBind 100 descriptorBindingStorageImageUpdateAfterBind 104 descriptorBindingStorageBufferUpdateAfterBind 108 descriptorBindingUniformTexelBufferUpdateAfterBind 112 descriptorBindingStorageTexelBufferUpdateAfterBind 116 descriptorBindingUpdateUnusedWhilePending 120 descriptorBindingPartiallyBound 124 descriptorBindingVariableDescriptorCount 128 runtimeDescriptorArray 132 samplerFilterMinmax 136 scalarBlockLayout 140 imagelessFramebuffer 144 uniformBufferStandardLayout 148 shaderSubgroupExtendedTypes 152 separateDepthStencilLayouts 156 hostQueryReset 160 timelineSemaphore 164 bufferDeviceAddress 168 bufferDeviceAddressCaptureReplay 172 bufferDeviceAddressMultiDevice 176 vulkanMemoryModel 180 vulkanMemoryModelDeviceScope 184 vulkanMemoryModelAvailabilityVisibilityChains 188 shaderOutputViewportIndex 192 shaderOutputLayer 196 subgroupBroadcastDynamicId 200
+VkConformanceVersion 4: major 0 minor 1 subminor 2 patch 3
+VkPhysicalDeviceVulkan12Properties 736: sType 0 pNext 8 driverID 16 driverName 20 driverInfo 276 conformanceVersion 532 denormBehaviorIndependence 536 roundingModeIndependence 540 shaderSignedZeroInfNanPreserveFloat16 544 shaderSignedZeroInfNanPreserveFloat32 548 shaderSignedZeroInfNanPreserveFloat64 552 shaderDenormPreserveFloat16 556 shaderDenormPreserveFloat32 560 shaderDenormPreserveFloat64 564 shaderDenormFlushToZeroFloat16 568 shaderDenormFlushToZeroFloat32 572 shaderDenormFlushToZeroFloat64 576 shaderRoundingModeRTEFloat16 580 shaderRoundingModeRTEFloat32 584 shaderRoundingModeRTEFloat64 588 shaderRoundingModeRTZFloat16 592 shaderRoundingModeRTZFloat32 596 shaderRoundingModeRTZFloat64 600 maxUpdateAfterBindDescriptorsInAllPools 604 shaderUniformBufferArrayNonUniformIndexingNative 608 shaderSampledImageArrayNonUniformIndexingNative 612 shaderStorageBufferArrayNonUniformIndexingNative 616 shaderStorageImageArrayNonUniformIndexingNative 620 shaderInputAttachmentArrayNonUniformIndexingNative 624 robustBufferAccessUpdateAfterBind 628 quadDivergentImplicitLod 632 maxPerStageDescriptorUpdateAfterBindSamplers 636 maxPerStageDescriptorUpdateAfterBindUniformBuffers 640 maxPerStageDescriptorUpdateAfterBindStorageBuffers 644 maxPerStageDescriptorUpdateAfterBindSampledImages 648 maxPerStageDescriptorUpdateAfterBindStorageImages 652 maxPerStageDescriptorUpdateAfterBindInputAttachments 656 maxPerStageUpdateAfterBindResources 660 maxDescriptorSetUpdateAfterBindSamplers 664 maxDescriptorSetUpdateAfterBindUniformBuffers 668 maxDescriptorSetUpdateAfterBindUniformBuffersDynamic 672 maxDescriptorSetUpdateAfterBindStorageBuffers 676 maxDescriptorSetUpdateAfterBindStorageBuffersDynamic 680 maxDescriptorSetUpdateAfterBindSampledImages 684 maxDescriptorSetUpdateAfterBindStorageImages 688 maxDescriptorSetUpdateAfterBindInputAttachments 692 supportedDepthResolveModes 696 supportedStencilResolveModes 700 independentResolveNone 704 independentResolve 708 filterMinmaxSingleComponentFormats 712 filterMinmaxImageComponentMapping 716 maxTimelineSemaphoreValueDifference 720 framebufferIntegerColorSampleCounts 728
+VkImageFormatListCreateInfo 32: sType 0 pNext 8 viewFormatCount 16 pViewFormats 24
+VkPhysicalDeviceDriverProperties 536: sType 0 pNext 8 driverID 16 driverName 20 driverInfo 276 conformanceVersion 532
+VkPhysicalDeviceVulkanMemoryModelFeatures 32: sType 0 pNext 8 vulkanMemoryModel 16 vulkanMemoryModelDeviceScope 20 vulkanMemoryModelAvailabilityVisibilityChains 24
+VkPhysicalDeviceHostQueryResetFeatures 24: sType 0 pNext 8 hostQueryReset 16
+VkPhysicalDeviceTimelineSemaphoreFeatures 24: sType 0 pNext 8 timelineSemaphore 16
+VkPhysicalDeviceTimelineSemaphoreProperties 24: sType 0 pNext 8 maxTimelineSemaphoreValueDifference 16
+VkSemaphoreTypeCreateInfo 32: sType 0 pNext 8 semaphoreType 16 initialValue 24
+VkTimelineSemaphoreSubmitInfo 48: sType 0 pNext 8 waitSemaphoreValueCount 16 pWaitSemaphoreValues 24 signalSemaphoreValueCount 32 pSignalSemaphoreValues 40
+VkSemaphoreWaitInfo 40: sType 0 pNext 8 flags 16 semaphoreCount 20 pSemaphores 24 pValues 32
+VkSemaphoreSignalInfo 32: sType 0 pNext 8 semaphore 16 value 24
+VkPhysicalDeviceBufferDeviceAddressFeatures 32: sType 0 pNext 8 bufferDeviceAddress 16 bufferDeviceAddressCaptureReplay 20 bufferDeviceAddressMultiDevice 24
+VkBufferDeviceAddressInfo 24: sType 0 pNext 8 buffer 16
+VkBufferOpaqueCaptureAddressCreateInfo 24: sType 0 pNext 8 opaqueCaptureAddress 16
+VkMemoryOpaqueCaptureAddressAllocateInfo 24: sType 0 pNext 8 opaqueCaptureAddress 16
+VkDeviceMemoryOpaqueCaptureAddressInfo 24: sType 0 pNext 8 memory 16
+VkPhysicalDevice8BitStorageFeatures 32: sType 0 pNext 8 storageBuffer8BitAccess 16 uniformAndStorageBuffer8BitAccess 20 storagePushConstant8 24
+VkPhysicalDeviceShaderAtomicInt64Features 24: sType 0 pNext 8 shaderBufferInt64Atomics 16 shaderSharedInt64Atomics 20
+VkPhysicalDeviceShaderFloat16Int8Features 24: sType 0 pNext 8 shaderFloat16 16 shaderInt8 20
+VkPhysicalDeviceFloatControlsProperties 88: sType 0 pNext 8 denormBehaviorIndependence 16 roundingModeIndependence 20 shaderSignedZeroInfNanPreserveFloat16 24 shaderSignedZeroInfNanPreserveFloat32 28 shaderSignedZeroInfNanPreserveFloat64 32 shaderDenormPreserveFloat16 36 shaderDenormPreserveFloat32 40 shaderDenormPreserveFloat64 44 shaderDenormFlushToZeroFloat16 48 shaderDenormFlushToZeroFloat32 52 shaderDenormFlushToZeroFloat64 56 shaderRoundingModeRTEFloat16 60 shaderRoundingModeRTEFloat32 64 shaderRoundingModeRTEFloat64 68 shaderRoundingModeRTZFloat16 72 shaderRoundingModeRTZFloat32 76 shaderRoundingModeRTZFloat64 80
+VkDescriptorSetLayoutBindingFlagsCreateInfo 32: sType 0 pNext 8 bindingCount 16 pBindingFlags 24
+VkPhysicalDeviceDescriptorIndexingFeatures 96: sType 0 pNext 8 shaderInputAttachmentArrayDynamicIndexing 16 shaderUniformTexelBufferArrayDynamicIndexing 20 shaderStorageTexelBufferArrayDynamicIndexing 24 shaderUniformBufferArrayNonUniformIndexing 28 shaderSampledImageArrayNonUniformIndexing 32 shaderStorageBufferArrayNonUniformIndexing 36 shaderStorageImageArrayNonUniformIndexing 40 shaderInputAttachmentArrayNonUniformIndexing 44 shaderUniformTexelBufferArrayNonUniformIndexing 48 shaderStorageTexelBufferArrayNonUniformIndexing 52 descriptorBindingUniformBufferUpdateAfterBind 56 descriptorBindingSampledImageUpdateAfterBind 60 descriptorBindingStorageImageUpdateAfterBind 64 descriptorBindingStorageBufferUpdateAfterBind 68 descriptorBindingUniformTexelBufferUpdateAfterBind 72 descriptorBindingStorageTexelBufferUpdateAfterBind 76 descriptorBindingUpdateUnusedWhilePending 80 descriptorBindingPartiallyBound 84 descriptorBindingVariableDescriptorCount 88 runtimeDescriptorArray 92
+VkPhysicalDeviceDescriptorIndexingProperties 112: sType 0 pNext 8 maxUpdateAfterBindDescriptorsInAllPools 16 shaderUniformBufferArrayNonUniformIndexingNative 20 shaderSampledImageArrayNonUniformIndexingNative 24 shaderStorageBufferArrayNonUniformIndexingNative 28 shaderStorageImageArrayNonUniformIndexingNative 32 shaderInputAttachmentArrayNonUniformIndexingNative 36 robustBufferAccessUpdateAfterBind 40 quadDivergentImplicitLod 44 maxPerStageDescriptorUpdateAfterBindSamplers 48 maxPerStageDescriptorUpdateAfterBindUniformBuffers 52 maxPerStageDescriptorUpdateAfterBindStorageBuffers 56 maxPerStageDescriptorUpdateAfterBindSampledImages 60 maxPerStageDescriptorUpdateAfterBindStorageImages 64 maxPerStageDescriptorUpdateAfterBindInputAttachments 68 maxPerStageUpdateAfterBindResources 72 maxDescriptorSetUpdateAfterBindSamplers 76 maxDescriptorSetUpdateAfterBindUniformBuffers 80 maxDescriptorSetUpdateAfterBindUniformBuffersDynamic 84 maxDescriptorSetUpdateAfterBindStorageBuffers 88 maxDescriptorSetUpdateAfterBindStorageBuffersDynamic 92 maxDescriptorSetUpdateAfterBindSampledImages 96 maxDescriptorSetUpdateAfterBindStorageImages 100 maxDescriptorSetUpdateAfterBindInputAttachments 104
+VkDescriptorSetVariableDescriptorCountAllocateInfo 32: sType 0 pNext 8 descriptorSetCount 16 pDescriptorCounts 24
+VkDescriptorSetVariableDescriptorCountLayoutSupport 24: sType 0 pNext 8 maxVariableDescriptorCount 16
+VkPhysicalDeviceScalarBlockLayoutFeatures 24: sType 0 pNext 8 scalarBlockLayout 16
+VkSamplerReductionModeCreateInfo 24: sType 0 pNext 8 reductionMode 16
+VkPhysicalDeviceSamplerFilterMinmaxProperties 24: sType 0 pNext 8 filterMinmaxSingleComponentFormats 16 filterMinmaxImageComponentMapping 20
+VkPhysicalDeviceUniformBufferStandardLayoutFeatures 24: sType 0 pNext 8 uniformBufferStandardLayout 16
+VkPhysicalDeviceShaderSubgroupExtendedTypesFeatures 24: sType 0 pNext 8 shaderSubgroupExtendedTypes 16
+VkAttachmentDescription2 56: sType 0 pNext 8 flags 16 format 20 samples 24 loadOp 28 storeOp 32 stencilLoadOp 36 stencilStoreOp 40 initialLayout 44 finalLayout 48
+VkAttachmentReference2 32: sType 0 pNext 8 attachment 16 layout 20 aspectMask 24
+VkSubpassDescription2 88: sType 0 pNext 8 flags 16 pipelineBindPoint 20 viewMask 24 inputAttachmentCount 28 pInputAttachments 32 colorAttachmentCount 40 pColorAttachments 48 pResolveAttachments 56 pDepthStencilAttachment 64 preserveAttachmentCount 72 pPreserveAttachments 80
+VkSubpassDependency2 48: sType 0 pNext 8 srcSubpass 16 dstSubpass 20 srcStageMask 24 dstStageMask 28 srcAccessMask 32 dstAccessMask 36 dependencyFlags 40 viewOffset 44
+VkRenderPassCreateInfo2 80: sType 0 pNext 8 flags 16 attachmentCount 20 pAttachments 24 subpassCount 32 pSubpasses 40 dependencyCount 48 pDependencies 56 correlatedViewMaskCount 64 pCorrelatedViewMasks 72
+VkSubpassBeginInfo 24: sType 0 pNext 8 contents 16
+VkSubpassEndInfo 16: sType 0 pNext 8
+VkSubpassDescriptionDepthStencilResolve 32: sType 0 pNext 8 depthResolveMode 16 stencilResolveMode 20 pDepthStencilResolveAttachment 24
+VkPhysicalDeviceDepthStencilResolveProperties 32: sType 0 pNext 8 supportedDepthResolveModes 16 supportedStencilResolveModes 20 independentResolveNone 24 independentResolve 28
+VkImageStencilUsageCreateInfo 24: sType 0 pNext 8 stencilUsage 16
+VkPhysicalDeviceImagelessFramebufferFeatures 24: sType 0 pNext 8 imagelessFramebuffer 16
+VkFramebufferAttachmentImageInfo 48: sType 0 pNext 8 flags 16 usage 20 width 24 height 28 layerCount 32 viewFormatCount 36 pViewFormats 40
+VkFramebufferAttachmentsCreateInfo 32: sType 0 pNext 8 attachmentImageInfoCount 16 pAttachmentImageInfos 24
+VkRenderPassAttachmentBeginInfo 32: sType 0 pNext 8 attachmentCount 16 pAttachments 24
+VkPhysicalDeviceSeparateDepthStencilLayoutsFeatures 24: sType 0 pNext 8 separateDepthStencilLayouts 16
+VkAttachmentReferenceStencilLayout 24: sType 0 pNext 8 stencilLayout 16
+VkAttachmentDescriptionStencilLayout 24: sType 0 pNext 8 stencilInitialLayout 16 stencilFinalLayout 20
+VkPhysicalDeviceVulkan13Features 80: sType 0 pNext 8 robustImageAccess 16 inlineUniformBlock 20 descriptorBindingInlineUniformBlockUpdateAfterBind 24 pipelineCreationCacheControl 28 privateData 32 shaderDemoteToHelperInvocation 36 shaderTerminateInvocation 40 subgroupSizeControl 44 computeFullSubgroups 48 synchronization2 52 textureCompressionASTC_HDR 56 shaderZeroInitializeWorkgroupMemory 60 dynamicRendering 64 shaderIntegerDotProduct 68 maintenance4 72
+VkPhysicalDeviceVulkan13Properties 216: sType 0 pNext 8 minSubgroupSize 16 maxSubgroupSize 20 maxComputeWorkgroupSubgroups 24 requiredSubgroupSizeStages 28 maxInlineUniformBlockSize 32 maxPerStageDescriptorInlineUniformBlocks 36 maxPerStageDescriptorUpdateAfterBindInlineUniformBlocks 40 maxDescriptorSetInlineUniformBlocks 44 maxDescriptorSetUpdateAfterBindInlineUniformBlocks 48 maxInlineUniformTotalSize 52 integerDotProduct8BitUnsignedAccelerated 56 integerDotProduct8BitSignedAccelerated 60 integerDotProduct8BitMixedSignednessAccelerated 64 integerDotProduct4x8BitPackedUnsignedAccelerated 68 integerDotProduct4x8BitPackedSignedAccelerated 72 integerDotProduct4x8BitPackedMixedSignednessAccelerated 76 integerDotProduct16BitUnsignedAccelerated 80 integerDotProduct16BitSignedAccelerated 84 integerDotProduct16BitMixedSignednessAccelerated 88 integerDotProduct32BitUnsignedAccelerated 92 integerDotProduct32BitSignedAccelerated 96 integerDotProduct32BitMixedSignednessAccelerated 100 integerDotProduct64BitUnsignedAccelerated 104 integerDotProduct64BitSignedAccelerated 108 integerDotProduct64BitMixedSignednessAccelerated 112 integerDotProductAccumulatingSaturating8BitUnsignedAccelerated 116 integerDotProductAccumulatingSaturating8BitSignedAccelerated 120 integerDotProductAccumulatingSaturating8BitMixedSignednessAccelerated 124 integerDotProductAccumulatingSaturating4x8BitPackedUnsignedAccelerated 128 integerDotProductAccumulatingSaturating4x8BitPackedSignedAccelerated 132 integerDotProductAccumulatingSaturating4x8BitPackedMixedSignednessAccelerated 136 integerDotProductAccumulatingSaturating16BitUnsignedAccelerated 140 integerDotProductAccumulatingSaturating16BitSignedAccelerated 144 integerDotProductAccumulatingSaturating16BitMixedSignednessAccelerated 148 integerDotProductAccumulatingSaturating32BitUnsignedAccelerated 152 integerDotProductAccumulatingSaturating32BitSignedAccelerated 156 integerDotProductAccumulatingSaturating32BitMixedSignednessAccelerated 160 integerDotProductAccumulatingSaturating64BitUnsignedAccelerated 164 integerDotProductAccumulatingSaturating64BitSignedAccelerated 168 integerDotProductAccumulatingSaturating64BitMixedSignednessAccelerated 172 storageTexelBufferOffsetAlignmentBytes 176 storageTexelBufferOffsetSingleTexelAlignment 184 uniformTexelBufferOffsetAlignmentBytes 192 uniformTexelBufferOffsetSingleTexelAlignment 200 maxBufferSize 208
+VkPhysicalDeviceToolProperties 1048: sType 0 pNext 8 name 16 version 272 purposes 528 description 532 layer 788
+VkPhysicalDevicePrivateDataFeatures 24: sType 0 pNext 8 privateData 16
+VkDevicePrivateDataCreateInfo 24: sType 0 pNext 8 privateDataSlotRequestCount 16
+VkPrivateDataSlotCreateInfo 24: sType 0 pNext 8 flags 16
+VkMemoryBarrier2 48: sType 0 pNext 8 srcStageMask 16 srcAccessMask 24 dstStageMask 32 dstAccessMask 40
+VkBufferMemoryBarrier2 80: sType 0 pNext 8 srcStageMask 16 srcAccessMask 24 dstStageMask 32 dstAccessMask 40 srcQueueFamilyIndex 48 dstQueueFamilyIndex 52 buffer 56 offset 64 size 72
+VkImageMemoryBarrier2 96: sType 0 pNext 8 srcStageMask 16 srcAccessMask 24 dstStageMask 32 dstAccessMask 40 oldLayout 48 newLayout 52 srcQueueFamilyIndex 56 dstQueueFamilyIndex 60 image 64 subresourceRange 72
+VkDependencyInfo 64: sType 0 pNext 8 dependencyFlags 16 memoryBarrierCount 20 pMemoryBarriers 24 bufferMemoryBarrierCount 32 pBufferMemoryBarriers 40 imageMemoryBarrierCount 48 pImageMemoryBarriers 56
+VkSemaphoreSubmitInfo 48: sType 0 pNext 8 semaphore 16 value 24 stageMask 32 deviceIndex 40
+VkCommandBufferSubmitInfo 32: sType 0 pNext 8 commandBuffer 16 deviceMask 24
+VkSubmitInfo2 64: sType 0 pNext 8 flags 16 waitSemaphoreInfoCount 20 pWaitSemaphoreInfos 24 commandBufferInfoCount 32 pCommandBufferInfos 40 signalSemaphoreInfoCount 48 pSignalSemaphoreInfos 56
+VkPhysicalDeviceSynchronization2Features 24: sType 0 pNext 8 synchronization2 16
+VkBufferCopy2 40: sType 0 pNext 8 srcOffset 16 dstOffset 24 size 32
+VkCopyBufferInfo2 48: sType 0 pNext 8 srcBuffer 16 dstBuffer 24 regionCount 32 pRegions 40
+VkImageCopy2 88: sType 0 pNext 8 srcSubresource 16 srcOffset 32 dstSubresource 44 dstOffset 60 extent 72
+VkCopyImageInfo2 56: sType 0 pNext 8 srcImage 16 srcImageLayout 24 dstImage 32 dstImageLayout 40 regionCount 44 pRegions 48
+VkBufferImageCopy2 72: sType 0 pNext 8 bufferOffset 16 bufferRowLength 24 bufferImageHeight 28 imageSubresource 32 imageOffset 48 imageExtent 60
+VkCopyBufferToImageInfo2 48: sType 0 pNext 8 srcBuffer 16 dstImage 24 dstImageLayout 32 regionCount 36 pRegions 40
+VkCopyImageToBufferInfo2 56: sType 0 pNext 8 srcImage 16 srcImageLayout 24 dstBuffer 32 regionCount 40 pRegions 48
+VkPhysicalDeviceTextureCompressionASTCHDRFeatures 24: sType 0 pNext 8 textureCompressionASTC_HDR 16
+VkFormatProperties3 40: sType 0 pNext 8 linearTilingFeatures 16 optimalTilingFeatures 24 bufferFeatures 32
+VkPhysicalDeviceMaintenance4Features 24: sType 0 pNext 8 maintenance4 16
+VkPhysicalDeviceMaintenance4Properties 24: sType 0 pNext 8 maxBufferSize 16
+VkDeviceBufferMemoryRequirements 24: sType 0 pNext 8 pCreateInfo 16
+VkDeviceImageMemoryRequirements 32: sType 0 pNext 8 pCreateInfo 16 planeAspect 24
+VkPipelineCreationFeedback 16: flags 0 duration 8
+VkPipelineCreationFeedbackCreateInfo 40: sType 0 pNext 8 pPipelineCreationFeedback 16 pipelineStageCreationFeedbackCount 24 pPipelineStageCreationFeedbacks 32
+VkPhysicalDeviceShaderTerminateInvocationFeatures 24: sType 0 pNext 8 shaderTerminateInvocation 16
+VkPhysicalDeviceShaderDemoteToHelperInvocationFeatures 24: sType 0 pNext 8 shaderDemoteToHelperInvocation 16
+VkPhysicalDevicePipelineCreationCacheControlFeatures 24: sType 0 pNext 8 pipelineCreationCacheControl 16
+VkPhysicalDeviceZeroInitializeWorkgroupMemoryFeatures 24: sType 0 pNext 8 shaderZeroInitializeWorkgroupMemory 16
+VkPhysicalDeviceImageRobustnessFeatures 24: sType 0 pNext 8 robustImageAccess 16
+VkPhysicalDeviceSubgroupSizeControlFeatures 24: sType 0 pNext 8 subgroupSizeControl 16 computeFullSubgroups 20
+VkPhysicalDeviceSubgroupSizeControlProperties 32: sType 0 pNext 8 minSubgroupSize 16 maxSubgroupSize 20 maxComputeWorkgroupSubgroups 24 requiredSubgroupSizeStages 28
+VkPipelineShaderStageRequiredSubgroupSizeCreateInfo 24: sType 0 pNext 8 requiredSubgroupSize 16
+VkPhysicalDeviceInlineUniformBlockFeatures 24: sType 0 pNext 8 inlineUniformBlock 16 descriptorBindingInlineUniformBlockUpdateAfterBind 20
+VkPhysicalDeviceInlineUniformBlockProperties 40: sType 0 pNext 8 maxInlineUniformBlockSize 16 maxPerStageDescriptorInlineUniformBlocks 20 maxPerStageDescriptorUpdateAfterBindInlineUniformBlocks 24 maxDescriptorSetInlineUniformBlocks 28 maxDescriptorSetUpdateAfterBindInlineUniformBlocks 32
+VkWriteDescriptorSetInlineUniformBlock 32: sType 0 pNext 8 dataSize 16 pData 24
+VkDescriptorPoolInlineUniformBlockCreateInfo 24: sType 0 pNext 8 maxInlineUniformBlockBindings 16
+VkPhysicalDeviceShaderIntegerDotProductFeatures 24: sType 0 pNext 8 shaderIntegerDotProduct 16
+VkPhysicalDeviceShaderIntegerDotProductProperties 136: sType 0 pNext 8 integerDotProduct8BitUnsignedAccelerated 16 integerDotProduct8BitSignedAccelerated 20 integerDotProduct8BitMixedSignednessAccelerated 24 integerDotProduct4x8BitPackedUnsignedAccelerated 28 integerDotProduct4x8BitPackedSignedAccelerated 32 integerDotProduct4x8BitPackedMixedSignednessAccelerated 36 integerDotProduct16BitUnsignedAccelerated 40 integerDotProduct16BitSignedAccelerated 44 integerDotProduct16BitMixedSignednessAccelerated 48 integerDotProduct32BitUnsignedAccelerated 52 integerDotProduct32BitSignedAccelerated 56 integerDotProduct32BitMixedSignednessAccelerated 60 integerDotProduct64BitUnsignedAccelerated 64 integerDotProduct64BitSignedAccelerated 68 integerDotProduct64BitMixedSignednessAccelerated 72 integerDotProductAccumulatingSaturating8BitUnsignedAccelerated 76 integerDotProductAccumulatingSaturating8BitSignedAccelerated 80 integerDotProductAccumulatingSaturating8BitMixedSignednessAccelerated 84 integerDotProductAccumulatingSaturating4x8BitPackedUnsignedAccelerated 88 integerDotProductAccumulatingSaturating4x8BitPackedSignedAccelerated 92 integerDotProductAccumulatingSaturating4x8BitPackedMixedSignednessAccelerated 96 integerDotProductAccumulatingSaturating16BitUnsignedAccelerated 100 integerDotProductAccumulatingSaturating16BitSignedAccelerated 104 integerDotProductAccumulatingSaturating16BitMixedSignednessAccelerated 108 integerDotProductAccumulatingSaturating32BitUnsignedAccelerated 112 integerDotProductAccumulatingSaturating32BitSignedAccelerated 116 integerDotProductAccumulatingSaturating32BitMixedSignednessAccelerated 120 integerDotProductAccumulatingSaturating64BitUnsignedAccelerated 124 integerDotProductAccumulatingSaturating64BitSignedAccelerated 128 integerDotProductAccumulatingSaturating64BitMixedSignednessAccelerated 132
+VkPhysicalDeviceTexelBufferAlignmentProperties 48: sType 0 pNext 8 storageTexelBufferOffsetAlignmentBytes 16 storageTexelBufferOffsetSingleTexelAlignment 24 uniformTexelBufferOffsetAlignmentBytes 32 uniformTexelBufferOffsetSingleTexelAlignment 40
+VkImageBlit2 96: sType 0 pNext 8 srcSubresource 16 srcOffsets 32 dstSubresource 56 dstOffsets 72
+VkBlitImageInfo2 64: sType 0 pNext 8 srcImage 16 srcImageLayout 24 dstImage 32 dstImageLayout 40 regionCount 44 pRegions 48 filter 56
+VkImageResolve2 88: sType 0 pNext 8 srcSubresource 16 srcOffset 32 dstSubresource 44 dstOffset 60 extent 72
+VkResolveImageInfo2 56: sType 0 pNext 8 srcImage 16 srcImageLayout 24 dstImage 32 dstImageLayout 40 regionCount 44 pRegions 48
+VkRenderingAttachmentInfo 72: sType 0 pNext 8 imageView 16 imageLayout 24 resolveMode 28 resolveImageView 32 resolveImageLayout 40 loadOp 44 storeOp 48 clearValue 52
+VkRenderingInfo 72: sType 0 pNext 8 flags 16 renderArea 20 layerCount 36 viewMask 40 colorAttachmentCount 44 pColorAttachments 48 pDepthAttachment 56 pStencilAttachment 64
+VkPipelineRenderingCreateInfo 40: sType 0 pNext 8 viewMask 16 colorAttachmentCount 20 pColorAttachmentFormats 24 depthAttachmentFormat 32 stencilAttachmentFormat 36
+VkPhysicalDeviceDynamicRenderingFeatures 24: sType 0 pNext 8 dynamicRendering 16
+VkCommandBufferInheritanceRenderingInfo 56: sType 0 pNext 8 flags 16 viewMask 20 colorAttachmentCount 24 pColorAttachmentFormats 32 depthAttachmentFormat 40 stencilAttachmentFormat 44 rasterizationSamples 48
+VkSurfaceCapabilitiesKHR 52: minImageCount 0 maxImageCount 4 currentExtent 8 minImageExtent 16 maxImageExtent 24 maxImageArrayLayers 32 supportedTransforms 36 currentTransform 40 supportedCompositeAlpha 44 supportedUsageFlags 48
+VkSurfaceFormatKHR 8: format 0 colorSpace 4
+VkSwapchainCreateInfoKHR 104: sType 0 pNext 8 flags 16 surface 24 minImageCount 32 imageFormat 36 imageColorSpace 40 imageExtent 44 imageArrayLayers 52 imageUsage 56 imageSharingMode 60 queueFamilyIndexCount 64 pQueueFamilyIndices 72 preTransform 80 compositeAlpha 84 presentMode 88 clipped 92 oldSwapchain 96
+VkPresentInfoKHR 64: sType 0 pNext 8 waitSemaphoreCount 16 pWaitSemaphores 24 swapchainCount 32 pSwapchains 40 pImageIndices 48 pResults 56
+VkImageSwapchainCreateInfoKHR 24: sType 0 pNext 8 swapchain 16
+VkBindImageMemorySwapchainInfoKHR 32: sType 0 pNext 8 swapchain 16 imageIndex 24
+VkAcquireNextImageInfoKHR 56: sType 0 pNext 8 swapchain 16 timeout 24 semaphore 32 fence 40 deviceMask 48
+VkDeviceGroupPresentCapabilitiesKHR 152: sType 0 pNext 8 presentMask 16 modes 144
+VkDeviceGroupPresentInfoKHR 40: sType 0 pNext 8 swapchainCount 16 pDeviceMasks 24 mode 32
+VkDeviceGroupSwapchainCreateInfoKHR 24: sType 0 pNext 8 modes 16
+VkDebugUtilsLabelEXT 40: sType 0 pNext 8 pLabelName 16 color 24
+VkDebugUtilsObjectNameInfoEXT 40: sType 0 pNext 8 objectType 16 objectHandle 24 pObjectName 32
+VkDebugUtilsMessengerCallbackDataEXT 96: sType 0 pNext 8 flags 16 pMessageIdName 24 messageIdNumber 32 pMessage 40 queueLabelCount 48 pQueueLabels 56 cmdBufLabelCount 64 pCmdBufLabels 72 objectCount 80 pObjects 88
+VkDebugUtilsMessengerCreateInfoEXT 48: sType 0 pNext 8 flags 16 messageSeverity 20 messageType 24 pfnUserCallback 32 pUserData 40
+VkDebugUtilsObjectTagInfoEXT 56: sType 0 pNext 8 objectType 16 objectHandle 24 tagName 32 tagSize 40 pTag 48
+VkPhysicalDeviceExtendedDynamicStateFeaturesEXT 24: sType 0 pNext 8 extendedDynamicState 16
+VkPhysicalDeviceExtendedDynamicState3FeaturesEXT 144: sType 0 pNext 8 extendedDynamicState3TessellationDomainOrigin 16 extendedDynamicState3DepthClampEnable 20 extendedDynamicState3PolygonMode 24 extendedDynamicState3RasterizationSamples 28 extendedDynamicState3SampleMask 32 extendedDynamicState3AlphaToCoverageEnable 36 extendedDynamicState3AlphaToOneEnable 40 extendedDynamicState3LogicOpEnable 44 extendedDynamicState3ColorBlendEnable 48 extendedDynamicState3ColorBlendEquation 52 extendedDynamicState3ColorWriteMask 56 extendedDynamicState3RasterizationStream 60 extendedDynamicState3ConservativeRasterizationMode 64 extendedDynamicState3ExtraPrimitiveOverestimationSize 68 extendedDynamicState3DepthClipEnable 72 extendedDynamicState3SampleLocationsEnable 76 extendedDynamicState3ColorBlendAdvanced 80 extendedDynamicState3ProvokingVertexMode 84 extendedDynamicState3LineRasterizationMode 88 extendedDynamicState3LineStippleEnable 92 extendedDynamicState3DepthClipNegativeOneToOne 96 extendedDynamicState3ViewportWScalingEnable 100 extendedDynamicState3ViewportSwizzle 104 extendedDynamicState3CoverageToColorEnable 108 extendedDynamicState3CoverageToColorLocation 112 extendedDynamicState3CoverageModulationMode 116 extendedDynamicState3CoverageModulationTableEnable 120 extendedDynamicState3CoverageModulationTable 124 extendedDynamicState3CoverageReductionMode 128 extendedDynamicState3RepresentativeFragmentTestEnable 132 extendedDynamicState3ShadingRateImageEnable 136
+VkPhysicalDeviceExtendedDynamicState3PropertiesEXT 24: sType 0 pNext 8 dynamicPrimitiveTopologyUnrestricted 16
+VkColorBlendEquationEXT 24: srcColorBlendFactor 0 dstColorBlendFactor 4 colorBlendOp 8 srcAlphaBlendFactor 12 dstAlphaBlendFactor 16 alphaBlendOp 20
+VkColorBlendAdvancedEXT 20: advancedBlendOp 0 srcPremultiplied 4 dstPremultiplied 8 blendOverlap 12 clampResults 16
+VkPhysicalDeviceMeshShaderFeaturesEXT 40: sType 0 pNext 8 taskShader 16 meshShader 20 multiviewMeshShader 24 primitiveFragmentShadingRateMeshShader 28 meshShaderQueries 32
+VkPhysicalDeviceMeshShaderPropertiesEXT 160: sType 0 pNext 8 maxTaskWorkGroupTotalCount 16 maxTaskWorkGroupCount 20 maxTaskWorkGroupInvocations 32 maxTaskWorkGroupSize 36 maxTaskPayloadSize 48 maxTaskSharedMemorySize 52 maxTaskPayloadAndSharedMemorySize 56 maxMeshWorkGroupTotalCount 60 maxMeshWorkGroupCount 64 maxMeshWorkGroupInvocations 76 maxMeshWorkGroupSize 80 maxMeshSharedMemorySize 92 maxMeshPayloadAndSharedMemorySize 96 maxMeshOutputMemorySize 100 maxMeshPayloadAndOutputMemorySize 104 maxMeshOutputComponents 108 maxMeshOutputVertices 112 maxMeshOutputPrimitives 116 maxMeshOutputLayers 120 maxMeshMultiviewViewCount 124 meshOutputPerVertexGranularity 128 meshOutputPerPrimitiveGranularity 132 maxPreferredTaskWorkGroupInvocations 136 maxPreferredMeshWorkGroupInvocations 140 prefersLocalInvocationVertexOutput 144 prefersLocalInvocationPrimitiveOutput 148 prefersCompactVertexOutput 152 prefersCompactPrimitiveOutput 156
+VkDrawMeshTasksIndirectCommandEXT 12: groupCountX 0 groupCountY 4 groupCountZ 8

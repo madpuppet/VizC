@@ -363,6 +363,15 @@ thread_context &ctx := thread_context.current();   // index (0 = main), os_id, n
 - `lib/jobs.vc` is a job system: `import` it, then `job_system jobs; jobs.start(0);`,
   `job_group g; jobs.run(g, [i] () { ... });`, `g.wait();` (helps run jobs), `jobs.stop();` (always call it).
 
+## Vulkan
+
+- `lib/vulkan.vc` is Vulkan 1.3 with C names (read the comment at its top). Link `-lvulkan-1 -L%VULKAN_SDK%\Lib`; EXT
+  functions also need `lib/vulkan_ext.c` on the command line and `vk_load_extensions(instance);`. It's generated: change
+  `tools/vkgen/vkgen.py`, never the files. `examples/vulkan/gpu_info.vc` is a complete program.
+- `sType` is set by default. Pointer parameters are references (`nullptr` for none, `items[0]` for an array), pointer
+  fields bind with `:=`, and `pNext`, C strings and arrays of pointers are `rawptr`.
+- Flags and flag bits are one enum: `VkBufferUsageFlags.VK_BUFFER_USAGE_TRANSFER_DST_BIT`. No flags: `cast<VkDependencyFlags>(0)`.
+
 ## Reflection
 
 - `x.reflect`, or `MyStruct.reflect` on a type name, gives a read-only `reflect_type &`. The expression

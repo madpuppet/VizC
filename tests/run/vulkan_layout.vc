@@ -1,0 +1,17 @@
+// Every struct in lib/vulkan.vc has the size and field offsets it has in C. The expected file is the output of the C
+// program that tools/vkgen/vkgen.py --check writes. This needs no Vulkan: it only looks at the types.
+import "../../lib/vulkan.vc";
+
+i32 main()
+{
+    iterate<i, t&> reflect_types()
+    {
+        if (t.name.size() < 3) { continue; };
+        if (t.name[0] != 86 || t.name[1] != 107) { continue; };   // "Vk"
+        if (t.type != ReflectionType.struct && t.type != ReflectionType.union) { continue; };
+        print("{} {}:", t.name, t.size);
+        iterate<j, m&> t.members { print(" {} {}", m.name, m.offset); };
+        print("\n");
+    };
+    return 0;
+};

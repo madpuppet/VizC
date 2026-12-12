@@ -1269,6 +1269,26 @@ i32 useIt()
   Jobs can run more jobs and wait for them (capture a `pointer` to the `job_system`); a waiting job helps run
   the queue instead of blocking its worker. `tests/run/jobs.vc` sums 64 chunks, splits a range recursively and
   nests groups.
+* **Vulkan:** `lib/vulkan.vc` declares Vulkan 1.3 with its C names, plus the surface, swapchain, debug utils,
+  robustness 2, extended dynamic state and mesh shader extensions. `import` it and link the Vulkan loader
+  (`-lvulkan-1 -L%VULKAN_SDK%\Lib` on Windows):
+
+  ```c
+  VkApplicationInfo app;                          // sType is already right, in every struct
+  app.apiVersion = VK_API_VERSION_1_3;
+  VkInstanceCreateInfo info;
+  info.pApplicationInfo := app;                   // C pointers are references, bound with :=
+  VkInstance instance;                            // every handle is a type of its own
+  if (vkCreateInstance(info, nullptr, instance) != VkResult.VK_SUCCESS) { return 1; };
+  ```
+
+  The comment at its top has the few rules for how C types are written. EXT functions, and messages from the validation
+  layers as calls to a lambda (`vk_create_messenger`), also need `lib/vulkan_ext.c` on the command line and a call to
+  `vk_load_extensions(instance)`. Nothing in it belongs to one window system. `examples/vulkan/gpu_info.vc` goes from
+  an instance to a buffer filled by the GPU.
+
+  Both files are generated from the Vulkan registry by `tools/vkgen/vkgen.py`, where the Vulkan version and the
+  extensions are listed. `tests/run/vulkan_layout.vc` checks every struct's size and field offsets against C's.
 * **Linking:** globals and functions keep their names. A method `S.m(args)` is the C-callable function
   `S_m(S* this, args)`, and struct layout matches the
   equivalent C struct.
@@ -1313,5 +1333,7 @@ must appear in cdb's output; these are skipped if cdb (Windows SDK Debugging Too
 | `docs/debugging/` | Plans for debugging features, done and to come |
 | `lib/jobs.vc` | A job system (worker threads running queued lambdas), to `import` |
 | `lib/inspect_client.vc` | A client for the live inspector's pipe, to `import` |
+| `lib/vulkan.vc`, `lib/vulkan_ext.c` | The Vulkan bindings, to `import`, and the extension functions to compile with them (both generated) |
+| `tools/vkgen/vkgen.py` | Generates the Vulkan bindings from the Vulkan SDK's `vk.xml` (needs Python 3) |
 | `examples/inspector/` | The live inspector, a VIZC + SDL3 program, and its `build.ps1` |
 | `examples/` | Example programs, such as `print_vc_files.vc` (prints every .vc file in the current folder) |

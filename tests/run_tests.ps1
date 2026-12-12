@@ -7,6 +7,7 @@
 #    functions are stripped from the exe.
 # 3. Builds tests\multi (two files importing one file) and checks it runs, and builds tests\lib\mathlib.vc into a
 #    static library that tests\lib\app.vc links.
+#    Also runs examples\vulkan\gpu_info.vc on the GPU, if the Vulkan SDK and a Vulkan device are there.
 # 4. Checks that every tests\errors\*.vc fails with the message on its "// expect:" line.
 # vizcomp finds Visual Studio's clang itself ("C++ Clang Compiler for Windows" component).
 param([string]$VizComp = "$PSScriptRoot\..\bin\x64\Debug\vizcomp.exe")
@@ -139,6 +140,21 @@ else {
         if (($run.Out -replace "`r`n", "`n") -ne "5`nhello from the library: 42`n") { Write-Host "FAIL lib: got:`n$($run.Out)"; $fail = $true }
         elseif ($run.ExitCode -ne 2) { Write-Host "FAIL lib: exit code $($run.ExitCode), expected 2"; $fail = $true }
         else { Write-Host "ok   lib (mathlib.lib built and linked into app.exe)" }
+    }
+}
+
+# The Vulkan bindings: examples\vulkan\gpu_info.vc has the GPU fill a buffer and checks it, with the validation layer if
+# it's installed. Skipped without the Vulkan SDK (VULKAN_SDK) or a Vulkan device (exit code 2).
+$vkLib = "$env:VULKAN_SDK\Lib"
+if (-not $env:VULKAN_SDK -or -not (Test-Path "$vkLib\vulkan-1.lib")) { Write-Host "skip vulkan (the Vulkan SDK isn't installed)" }
+else {
+    $vk = Invoke-Captured $VizComp @("$PSScriptRoot\..\examples\vulkan\gpu_info.vc", "$PSScriptRoot\..\lib\vulkan_ext.c", "-lvulkan-1", "-L$vkLib", "-o", "$out\vulkan\gpu_info.exe", "--debug")
+    if ($vk.ExitCode -ne 0) { Write-Host "FAIL vulkan (build):`n$($vk.Out)$($vk.Err)"; $fail = $true }
+    else {
+        $run = Invoke-Captured "$out\vulkan\gpu_info.exe" @()
+        if ($run.ExitCode -eq 2) { Write-Host "skip vulkan (no Vulkan device here)" }
+        elseif ($run.ExitCode -ne 0 -or -not $run.Out.Contains("debug messages work")) { Write-Host "FAIL vulkan: exit code $($run.ExitCode), got:`n$($run.Out)"; $fail = $true }
+        else { Write-Host "ok   vulkan (the GPU filled a buffer, and a debug message came through)" }
     }
 }
 

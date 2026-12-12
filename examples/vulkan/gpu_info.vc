@@ -1,0 +1,232 @@
+// gpu_info: lists the Vulkan devices, then has the first one fill a buffer and checks what it wrote. No window and no
+// shaders: it shows how lib/vulkan.vc is used, from creating an instance to waiting for a submit.
+//
+// Build and run with build.ps1 here. It needs the Vulkan SDK to link. The validation layer is used if it's installed.
+// Exits with 0 if it all worked, 1 if something failed and 2 if there's no Vulkan device.
+import "../../lib/vulkan.vc";
+
+// The text of a C string in a byte array (a name in a Vulkan struct).
+void text_of(array<u8, 256> &bytes, string &out)
+{
+    out.clear();
+    iterate<i, b> bytes { if (b == 0) { return; }; out.append(b); };
+};
+
+// Prints what failed and returns false, unless the result is a success.
+bool ok(VkResult result, string &what)
+{
+    if (result == VkResult.VK_SUCCESS) { return true; };
+    print("{} failed: {}\n", what, result);
+    return false;
+};
+
+bool has_layer(string &name)
+{
+    u32 count;
+    vkEnumerateInstanceLayerProperties(count, nullptr);
+    if (count == 0) { return false; };
+    array<VkLayerProperties> layers;
+    layers.set_size(cast<i32>(count));
+    vkEnumerateInstanceLayerProperties(count, layers[0]);
+    iterate<i, layer&> layers
+    {
+        string found;
+        text_of(layer.layerName, found);
+        if (found.hash() == name.hash()) { return true; };
+    };
+    return false;
+};
+
+// The index of a kind of memory that's allowed by typeBits and has all of `wanted`, or -1.
+i32 find_memory(VkPhysicalDevice gpu, u32 typeBits, VkMemoryPropertyFlags wanted)
+{
+    VkPhysicalDeviceMemoryProperties memory;
+    vkGetPhysicalDeviceMemoryProperties(gpu, memory);
+    u32 bit = 1;
+    iterate<i, kind&> memory.memoryTypes
+    {
+        if (cast<u32>(i) < memory.memoryTypeCount && (typeBits & bit) != 0 && (kind.propertyFlags & wanted) == wanted) { return i; };
+        bit += bit;
+    };
+    return -1;
+};
+
+void list_devices(array<VkPhysicalDevice> &gpus)
+{
+    iterate<i, gpu> gpus
+    {
+        VkPhysicalDeviceProperties about;
+        vkGetPhysicalDeviceProperties(gpu, about);
+        string name;
+        text_of(about.deviceName, name);
+        u32 v = about.apiVersion;
+        print("{}: {}, {}, Vulkan {}.{}.{}\n", i, name, about.deviceType, v >> 22, (v >> 12) & 1023, v & 4095);
+    };
+};
+
+// Has the GPU fill a buffer of `count` numbers with `value`, and checks every one of them.
+bool fill_buffer(VkPhysicalDevice gpu, VkDevice device, VkQueue queue, u32 family, i32 count, u32 value)
+{
+    u64 bytes = cast<u64>(count) * 4;
+    VkBufferCreateInfo bufferInfo;
+    bufferInfo.size = bytes;
+    bufferInfo.usage = VkBufferUsageFlags.VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    VkBuffer buffer;
+    if (!ok(vkCreateBuffer(device, bufferInfo, nullptr, buffer), "vkCreateBuffer")) { return false; };
+
+    VkMemoryRequirements needs;
+    vkGetBufferMemoryRequirements(device, buffer, needs);
+    i32 kind = find_memory(gpu, needs.memoryTypeBits, VkMemoryPropertyFlags.VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                                      VkMemoryPropertyFlags.VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    if (kind < 0) { print("no memory the CPU can read\n"); return false; };
+    VkMemoryAllocateInfo allocInfo;
+    allocInfo.allocationSize = needs.size;
+    allocInfo.memoryTypeIndex = cast<u32>(kind);
+    VkDeviceMemory memory;
+    if (!ok(vkAllocateMemory(device, allocInfo, nullptr, memory), "vkAllocateMemory")) { return false; };
+    vkBindBufferMemory(device, buffer, memory, 0);
+
+    VkCommandPoolCreateInfo poolInfo;
+    poolInfo.queueFamilyIndex = family;
+    VkCommandPool pool;
+    if (!ok(vkCreateCommandPool(device, poolInfo, nullptr, pool), "vkCreateCommandPool")) { return false; };
+    VkCommandBufferAllocateInfo commandsInfo;
+    commandsInfo.commandPool = pool;
+    commandsInfo.commandBufferCount = 1;
+    VkCommandBuffer commands;
+    if (!ok(vkAllocateCommandBuffers(device, commandsInfo, commands), "vkAllocateCommandBuffers")) { return false; };
+
+    VkCommandBufferBeginInfo begin;
+    begin.flags = VkCommandBufferUsageFlags.VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    vkBeginCommandBuffer(commands, begin);
+    string label = "fill";
+    VkDebugUtilsLabelEXT region;
+    region.pLabelName = label.cstr();
+    vkCmdBeginDebugUtilsLabelEXT(commands, region);   // an extension function: it goes through vulkan_ext.c
+    vkCmdFillBuffer(commands, buffer, 0, VK_WHOLE_SIZE, value);
+    VkMemoryBarrier barrier;
+    barrier.srcAccessMask = VkAccessFlags.VK_ACCESS_TRANSFER_WRITE_BIT;
+    barrier.dstAccessMask = VkAccessFlags.VK_ACCESS_HOST_READ_BIT;
+    vkCmdPipelineBarrier(commands, VkPipelineStageFlags.VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         VkPipelineStageFlags.VK_PIPELINE_STAGE_HOST_BIT, cast<VkDependencyFlags>(0),
+                         1, barrier, 0, nullptr, 0, nullptr);
+    vkCmdEndDebugUtilsLabelEXT(commands);
+    vkEndCommandBuffer(commands);
+
+    VkFenceCreateInfo fenceInfo;
+    VkFence fence;
+    vkCreateFence(device, fenceInfo, nullptr, fence);
+    VkSubmitInfo submit;
+    submit.commandBufferCount = 1;
+    submit.pCommandBuffers := commands;
+    bool good = ok(vkQueueSubmit(queue, 1, submit, fence), "vkQueueSubmit") &&
+                ok(vkWaitForFences(device, 1, fence, VK_TRUE, 5000000000), "vkWaitForFences");   // 5 seconds
+
+    rawptr mapped;
+    if (good && ok(vkMapMemory(device, memory, 0, VK_WHOLE_SIZE, cast<VkMemoryMapFlags>(0), mapped), "vkMapMemory"))
+    {
+        array<u32, 1024> &numbers := mapped;
+        i32 right = 0;
+        iterate<i, n> numbers { if (n == value) { right += 1; }; };
+        print("the GPU filled {} of {} numbers\n", right, count);
+        good = right == count;
+        vkUnmapMemory(device, memory);
+    }
+    else { good = false; };
+
+    vkDestroyFence(device, fence, nullptr);
+    vkDestroyCommandPool(device, pool, nullptr);
+    vkDestroyBuffer(device, buffer, nullptr);
+    vkFreeMemory(device, memory, nullptr);
+    return good;
+};
+
+i32 main()
+{
+    // The instance, with debug messages and the validation layer.
+    string appName = "gpu_info";
+    VkApplicationInfo app;
+    app.pApplicationName = appName.cstr();
+    app.apiVersion = VK_API_VERSION_1_3;
+    string debugUtils = "VK_EXT_debug_utils";
+    string validation = "VK_LAYER_KHRONOS_validation";
+    array<rawptr, 1> extensions = { debugUtils.cstr() };
+    array<rawptr, 1> layers = { validation.cstr() };
+    VkInstanceCreateInfo instanceInfo;
+    instanceInfo.pApplicationInfo := app;
+    instanceInfo.enabledExtensionCount = 1;
+    instanceInfo.ppEnabledExtensionNames := extensions;
+    if (has_layer(validation))
+    {
+        instanceInfo.enabledLayerCount = 1;
+        instanceInfo.ppEnabledLayerNames := layers;
+    };
+    VkInstance instance;
+    if (!ok(vkCreateInstance(instanceInfo, nullptr, instance), "vkCreateInstance")) { return 2; };
+    vk_load_extensions(instance);
+
+    atomic<i32> problems;   // warnings and errors from the validation layer
+    pointer problemCount := problems;
+    VkMessageHandler onMessage = [problemCount] (VkDebugUtilsMessageSeverityFlagsEXT severity, rawptr text)
+    {
+        array<u8, 4096> &bytes := text;
+        string s;
+        iterate<i, b&> bytes { if (b == 0) { break; }; s.append(b); };
+        print("{}: {}\n", severity, s);
+        atomic<i32> &total := problemCount;
+        if (severity != VkDebugUtilsMessageSeverityFlagsEXT.VK_DEBUG_UTILS_MESSAGE_SEVERITY_VERBOSE_BIT_EXT) { total.add(1); };
+    };
+    VkDebugUtilsMessengerCreateInfoEXT messengerInfo;
+    messengerInfo.messageSeverity = VkDebugUtilsMessageSeverityFlagsEXT.VK_DEBUG_UTILS_MESSAGE_SEVERITY_VERBOSE_BIT_EXT |
+                                    VkDebugUtilsMessageSeverityFlagsEXT.VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT |
+                                    VkDebugUtilsMessageSeverityFlagsEXT.VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
+    messengerInfo.messageType = VkDebugUtilsMessageTypeFlagsEXT.VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT;
+    VkDebugUtilsMessengerEXT messenger;
+    if (!ok(vk_create_messenger(instance, messengerInfo, onMessage, messenger), "vk_create_messenger")) { return 1; };
+    string hello = "debug messages work";   // a message of our own, to show where they arrive
+    VkDebugUtilsMessengerCallbackDataEXT note;
+    note.pMessage = hello.cstr();
+    vkSubmitDebugUtilsMessageEXT(instance, VkDebugUtilsMessageSeverityFlagsEXT.VK_DEBUG_UTILS_MESSAGE_SEVERITY_VERBOSE_BIT_EXT,
+                                 VkDebugUtilsMessageTypeFlagsEXT.VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT, note);
+
+    u32 gpuCount;
+    vkEnumeratePhysicalDevices(instance, gpuCount, nullptr);
+    if (gpuCount == 0) { print("no Vulkan device\n"); return 2; };
+    array<VkPhysicalDevice> gpus;
+    gpus.set_size(cast<i32>(gpuCount));
+    vkEnumeratePhysicalDevices(instance, gpuCount, gpus[0]);
+    list_devices(gpus);
+
+    // A device with one queue, from the first family that can do graphics (and so transfers too).
+    u32 familyCount;
+    vkGetPhysicalDeviceQueueFamilyProperties(gpus[0], familyCount, nullptr);
+    array<VkQueueFamilyProperties> families;
+    families.set_size(cast<i32>(familyCount));
+    vkGetPhysicalDeviceQueueFamilyProperties(gpus[0], familyCount, families[0]);
+    u32 family = 0;
+    iterate<i, f&> families
+    {
+        if (cast<bool>(f.queueFlags & VkQueueFlags.VK_QUEUE_GRAPHICS_BIT)) { family = cast<u32>(i); break; };
+    };
+    f32 priority = 1.0;
+    VkDeviceQueueCreateInfo queueInfo;
+    queueInfo.queueFamilyIndex = family;
+    queueInfo.queueCount = 1;
+    queueInfo.pQueuePriorities := priority;
+    VkDeviceCreateInfo deviceInfo;
+    deviceInfo.queueCreateInfoCount = 1;
+    deviceInfo.pQueueCreateInfos := queueInfo;
+    VkDevice device;
+    if (!ok(vkCreateDevice(gpus[0], deviceInfo, nullptr, device), "vkCreateDevice")) { return 1; };
+    VkQueue queue;
+    vkGetDeviceQueue(device, family, 0, queue);
+
+    bool good = fill_buffer(gpus[0], device, queue, family, 1024, 12345);
+
+    vkDestroyDevice(device, nullptr);
+    vkDestroyDebugUtilsMessengerEXT(instance, messenger, nullptr);
+    vkDestroyInstance(instance, nullptr);
+    print("{} validation problems\n", problems.load());
+    if (good && problems.load() == 0) { return 0; };
+    return 1;
+};
