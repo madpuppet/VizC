@@ -80,6 +80,7 @@ private:
     void emitArrayMethod(const MethodCallExpr& c);
     std::string sortThunk(const Type* fnType); // @vizc.less.N for a.sort(less), made once per function type
     void emitSortThunks();
+    void emitCaptureManager(const LambdaExpr& l);
     struct SortThunk { const Type* fnType; std::string name; };
     std::vector<SortThunk> sortThunks_;
     std::unordered_map<const Type*, std::string> sortThunkNames_;

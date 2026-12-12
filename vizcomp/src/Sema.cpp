@@ -1446,8 +1446,11 @@ bool Sema::callOperator(ExprPtr& e, const std::string& op, std::vector<ExprPtr*>
                                       "; store it in a variable first");
             ok = false;
         }
-        if (!ok) return true;
         call->args.push_back(std::move(arg));
+        if (!ok) { // the expression stays as it was, without a type
+            for (size_t k = 0; k <= i; ++k) *operands[k] = std::move(call->args[k]);
+            return true;
+        }
     }
     call->fn = &fn;
     call->type = fn.ret.type;
@@ -3171,7 +3174,8 @@ void Sema::checkExprKind(ExprPtr& e) {
             break;
         }
         if (capturable(c.callee)) {
-            diag_.error(c.loc, "'" + c.callee + "' is not captured by the lambda; function values can't be captured yet");
+            diag_.error(c.loc, "'" + c.callee + "' is not captured by the lambda; add it to the captures, e.g. [" +
+                                   c.callee + "]");
             for (auto& a : c.args) checkExpr(a);
             break;
         }
@@ -3772,19 +3776,10 @@ void Sema::checkLambda(LambdaExpr& l, const Type* fnType) {
         ExprPtr v = std::make_unique<VarRefExpr>(c.loc, c.name);
         checkExpr(v); // a bare field name inside a method captures this.field
         if (!v->type) continue;
-        if (v->type->isFunction()) {
-            diag_.error(c.loc, "function values can't be captured yet ('" + c.name + "' is a " + v->type->name + ")");
-            continue;
-        }
         if (noCopy(v->type)) {
             diag_.error(c.loc, "'" + c.name + "' can't be captured: " + v->type->name +
                                    " can't be copied. Capture a pointer to it (pointer p := " + c.name + ";) and bind a "
                                    "reference to that inside the lambda");
-            continue;
-        }
-        if (needsDrop(v->type)) {
-            diag_.error(c.loc, v->type->name + " values can't be captured yet ('" + c.name + "' is a " + v->type->name +
-                                   (v->type->ownsHeap() ? "" : ", which owns memory: a string, array or hashtable") + ")");
             continue;
         }
         unsigned a = typeAlign(v->type);

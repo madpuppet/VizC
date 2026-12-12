@@ -19,7 +19,7 @@ std::string llvmDouble(double d) {
 
 // The value a variable of type t starts with when it has no initialiser: zero, or for a
 // struct, each field's default value (e.g. "i32 count = 5;") and zero for the rest.
-// An empty function value: no captures (byte 15 = 0xff marks them as inline), no destroy function,
+// An empty function value: no captures (byte 15 = 0xff marks them as inline), no manage function,
 // and an action that reports the call of an empty function and exits.
 static const char* kEmptyFn =
     "{ [16 x i8] c\"\\00\\00\\00\\00\\00\\00\\00\\00\\00\\00\\00\\00\\00\\00\\00\\FF\", ptr null, ptr @vizc_fn_empty }";
@@ -119,6 +119,13 @@ static std::string ext(const Type* t) {
     if (t->isEnum()) t = t->elem; // an enum : u8 is passed like a u8
     if (!t->isInteger() || t->bits >= 32) return "";
     return t->isSigned ? " signext" : " zeroext";
+}
+
+// Does the lambda capture anything that owns heap memory?
+static bool ownsCaptures(const LambdaExpr& l) {
+    for (auto& c : l.captures)
+        if (c.value && needsDrop(c.sym.type)) return true;
+    return false;
 }
 
 static std::string retExt(const Type* t) {
@@ -266,7 +273,7 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
 
     // Function values and the capture blocks of lambdas.
     if (!m.funcTypes.empty() || !m.hiddenFuncTypes.empty()) {
-        out_ << "%vizc.fn = type { [16 x i8], ptr, ptr } ; captures (or heap ptr + size), destroy, action\n";
+        out_ << "%vizc.fn = type { [16 x i8], ptr, ptr } ; captures (or heap ptr + size), manage, action\n";
         for (auto* l : m.lambdas) {
             if (l->envType.empty()) continue;
             out_ << l->envType << " = type { ";
@@ -280,7 +287,6 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
         }
         out_ << "\n";
         out_ << "declare ptr @vizc_fn_alloc(i64)\n"
-                "declare void @vizc_fn_destroy(ptr)\n"
                 "declare void @vizc_fn_release(ptr)\n"
                 "declare void @vizc_fn_copy(ptr, ptr)\n"
                 "declare void @vizc_fn_assign(ptr, ptr)\n"
@@ -296,7 +302,10 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
 
     for (auto& s : m.structs)
         for (auto& meth : s->methods) emitFunction(*meth);
-    for (auto* l : m.lambdas) emitFunction(*l->fn);
+    for (auto* l : m.lambdas) {
+        emitFunction(*l->fn);
+        if (ownsCaptures(*l)) emitCaptureManager(*l);
+    }
     const FuncDecl* mainFn = nullptr;
     for (auto& fn : m.funcs) {
         if (fn->isExtern) continue;
@@ -2195,6 +2204,35 @@ void IrGen::releaseScopes(size_t downTo) {
 }
 
 // Builds a function value at `dst` (which holds nothing that needs releasing).
+// manage(captures, from): makes captures (a new block) a copy of from's, cloning what they own; with a null
+// from, frees what they own. The runtime calls it to copy and release function values.
+void IrGen::emitCaptureManager(const LambdaExpr& l) {
+    allocas_.str("");
+    body_.str("");
+    tmpCounter_ = 0;
+    auto each = [&](bool clone) {
+        for (auto& c : l.captures) {
+            if (!c.value || !needsDrop(c.sym.type)) continue;
+            auto field = [&](const char* base) {
+                std::string p = tmp();
+                body_ << "  " << p << " = getelementptr inbounds " << l.envType << ", ptr " << base << ", i32 0, i32 "
+                      << c.sym.captureIndex << "\n";
+                return p;
+            };
+            std::string d = field("%d");
+            if (clone) emitClone(d, field("%s"), c.sym.type);
+            else emitDrop(d, c.sym.type);
+        }
+        body_ << "  ret void\n";
+    };
+    body_ << "  %drop = icmp eq ptr %s, null\n  br i1 %drop, label %free, label %copy\nfree:\n";
+    each(false);
+    body_ << "copy:\n  call void @llvm.memcpy.p0.p0.i64(ptr %d, ptr %s, i64 " << l.dataSize << ", i1 false)\n";
+    each(true);
+    out_ << "define internal void " << l.fn->irName << ".manage(ptr %d, ptr %s) {\nentry:\n"
+         << allocas_.str() << body_.str() << "}\n\n";
+}
+
 void IrGen::emitLambdaInto(const LambdaExpr& l, const std::string& dst) {
     std::string env = dst;
     if (!l.onHeap) {
@@ -2214,8 +2252,8 @@ void IrGen::emitLambdaInto(const LambdaExpr& l, const std::string& dst) {
               << c.sym.captureIndex << "\n";
         emitValueInto(*c.value, p);
     }
-    std::string destroyPtr = bytePtr(dst, 16);
-    body_ << "  store ptr @vizc_fn_destroy, ptr " << destroyPtr << ", align 8\n";
+    std::string managePtr = bytePtr(dst, 16);
+    body_ << "  store ptr " << (ownsCaptures(l) ? l.fn->irName + ".manage" : "null") << ", ptr " << managePtr << ", align 8\n";
     std::string actionPtr = bytePtr(dst, 24);
     body_ << "  store ptr " << l.fn->irName << ", ptr " << actionPtr << ", align 8\n";
 }

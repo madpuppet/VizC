@@ -1,0 +1,33 @@
+loading texture changed
+n!!!3 n!!2
+n!1 n!!!!4
+n!!!!!5
+21 32 42 1
+13 29 17 30
+7 rock hard 5 3 pair 4 s1
+loading texture id-1 id-2 7 rock hard 5 3 pair 4 s1 
+again-1
+Quit/changed;loading texture;Play/changed;loading texture;
+Play costs 23 Quit costs 23
+inner changed / outer changed+
+inner changed+ / outer changed++
+3 1 2 0
+loading texture on a thread, changed
+loading texture on a thread, changed
+loading texture changed
+n!!!3 n!!2
+n!1 n!!!!4
+n!!!!!5
+21 32 42 1
+13 29 17 30
+7 rock hard 5 3 pair 4 s1
+loading texture id-1 id-2 7 rock hard 5 3 pair 4 s1 
+again-1
+Quit/changed;loading texture;Play/changed;loading texture;
+Play costs 23 Quit costs 23
+inner changed / outer changed+
+inner changed+ / outer changed++
+3 1 2 0
+loading texture on a thread, changed
+loading texture on a thread, changed
+left 0

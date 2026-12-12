@@ -1,2 +1,0 @@
-// expect: S values can't be captured yet ('s' is a S, which owns memory
-struct S { string n; }; function void F(); i32 main() { S s; F f = [s] () { }; return 0; };

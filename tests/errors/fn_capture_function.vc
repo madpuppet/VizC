@@ -1,7 +1,0 @@
-// expect: function values can't be captured yet ('cb' is a Callback)
-function i32 Callback(i32);
-i32 main() {
-    Callback cb = [] (i32 p) { return p; };
-    Callback cb2 = [cb] (i32 p) { return p; };
-    return 0;
-};

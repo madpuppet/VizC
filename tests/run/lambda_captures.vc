@@ -1,0 +1,87 @@
+// Lambdas capturing values that own memory: strings, arrays, hashtables, function values and structs holding them.
+function string Text();
+function i32 Op(i32 x);
+function void Done(string &what);
+function bool Less(i32 a, i32 b);
+struct TextItem { Text get; };
+struct Handler { Done call; };
+struct Asset { string name; array<string> tags; Op cost; };
+struct Button {
+    string label; array<Handler> handlers; Op scale;
+    Text describe() { return [label, scale] () { return label + " costs " + string.format("{}", scale(10)); }; };
+    void press() { iterate<i, h&> handlers { h.call(label); }; };
+};
+struct Pair { string a; i32 n; };
+string gLog;
+
+Op compose(Op &f, Op &g) { return [f, g] (i32 x) { return f(g(x)); }; };
+Text namer(string &prefix, i32 n) { return [prefix, n] () { return string.format("{}-{}", prefix, n); }; };
+Text counter() {
+    string s = "n"; i32 calls = 0;
+    return [s, calls] () { calls += 1; s += "!"; return string.format("{}{}", s, calls); };
+};
+i32 nested(string &who) {
+    Text outer = [who] () {
+        Text inner = [who] () { return "inner " + who; };
+        who += "+";
+        return inner() + " / outer " + who;
+    };
+    print("{}\n{}\n", outer(), outer());
+    return 0;
+};
+i32 apply(Op &o, i32 x) { return o(x); };
+
+i32 run() {
+    // A capture is the lambda's own copy.
+    string name = "texture";
+    Text t = [name] () { return "loading " + name; };
+    name = "changed"; print("{} {}\n", t(), name);
+    // Copies of a function value have their own captures.
+    Text a = counter(); a(); Text b = a; a(); print("{} {}\n", a(), b());
+    b = a; a = counter(); print("{} {}\n", a(), b());
+    b = b; print("{}\n", b());
+    // Arrays and hashtables, changed inside.
+    array<i32> seen = { 1 }; hashtable<string> names; names.insert(1, "one");
+    Op push = [seen, names] (i32 x) { seen.append(x); if (x == 2) { names.insert(2, "two"); }; return seen.size() * 10 + names.size(); };
+    print("{} {} {} {}\n", push(5), push(2), push(2), seen.size());
+    // Function values.
+    i32 k = 3;
+    Op add = [k] (i32 x) { return x + k; }; Op twice = [] (i32 x) { return x * 2; };
+    Op both = compose(add, twice); Op deep = compose(both, both);
+    add = [] (i32 x) { return 0; };
+    print("{} {} {} {}\n", both(5), deep(5), compose(deep, twice)(1), apply([deep] (i32 x) { return deep(x) + 1; }, 5));
+    // Structs holding all of these, and one beside plain captures.
+    Asset as; as.name = "rock"; as.tags = { "grey", "hard" }; as.cost = both;
+    Pair p = { "pair", 4 }; u8 small = 7; array<string,2> st = { "s0", "s1" };
+    Text show = [small, as, k, p, st] () {
+        return string.format("{} {} {} {} {} {} {} {}", small, as.name, as.tags[1], as.cost(1), k, p.a, p.n, st[1]);
+    };
+    as.name = "gone"; as.tags.clear(); print("{}\n", show());
+    // In containers, fields and callbacks.
+    array<TextItem> list = { { show }, { t }, { namer("id", 1) } }; list.append({ namer("id", 2) }); list.append(list[0]); list.remove(0);
+    iterate<i, x&> list { print("{} ", x.get()); }; print("\n");
+    hashtable<TextItem> table; table.insert(1, { t }); table.insert(1, { namer("again", 1) }); print("{}\n", table.find(1).get());
+    Button btn; btn.label = "Play"; btn.scale = both;
+    btn.handlers.append({ [name] (string &what) { gLog += what + "/" + name + ";"; } });
+    btn.handlers.append({ [t] (string &what) { gLog += t() + ";"; } });
+    Text d = btn.describe(); Button copy = btn; btn.label = "Quit";
+    btn.press(); copy.press(); print("{}\n{} {}\n", gLog, d(), btn.describe()());
+    nested(name);
+    // Captures used by sort and by a thread.
+    array<i32> rank = { 3, 1, 2, 0 }; array<i32> v = { 0, 1, 2, 3 };
+    v.sort([rank] (i32 x, i32 y) { return rank[x] < rank[y]; }); print("{} {} {} {}\n", v[0], v[1], v[2], v[3]);
+    pointer out := name; { thread th; th.start([t, name, out] () { string &r := out; r = t() + " on a thread, " + name; }); };
+    print("{}\n", name);
+    string &r := name; Text viaRef = [r] () { return r; }; r = ""; print("{}\n", viaRef());
+    Text unused = [seen, names, as, both] () { return "x"; };
+    gLog.free();
+    return 0;
+};
+
+i32 main() {
+    { thread th; th.start([] () { }); }; // the first thread also names the main one, which is kept
+    i32 before = heapAllocations();
+    run(); run();
+    print("left {}\n", heapAllocations() - before);
+    return 0;
+};

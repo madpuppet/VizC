@@ -1,3 +1,0 @@
-// expect: string values can't be captured yet ('s' is a string)
-function void F();
-i32 f() { string s = "a"; F g = [s] () { print("{}", s); }; return 0; };

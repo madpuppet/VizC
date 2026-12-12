@@ -83,7 +83,7 @@ Errors are printed as `file(line,col): error: message`, so Visual Studio's Error
 * `runtime\vizrt.c` provides output through `WriteFile` and the helpers LLVM-generated code expects:
   `memcpy`, `memmove`, `memset`, `memcmp`, `__chkstk` and `_fltused`. It also manages function values:
   `vizc_fn_alloc`, `vizc_fn_release`, `vizc_fn_copy`, `vizc_fn_assign` (heap blocks come from
-  `HeapAlloc`/`HeapFree` on the process heap), the `vizc_fn_destroy` stub, and `vizc_fn_empty`.
+  `HeapAlloc`/`HeapFree` on the process heap), and `vizc_fn_empty`.
 * `extern` can call any Windows API function or other library that doesn't need the C runtime
   (see `tests\run\win32.vc`). Libraries that depend on the C runtime won't link.
 
@@ -629,7 +629,7 @@ i32 useIt()
     or a static array) owns them: copying the struct copies them, and they're freed with the struct, including when
     the struct is an array element or hashtable item. They start empty and can't have a default yet.
     A struct can hold an array or hashtable of its own type (`struct Node { i32 value; array<Node> children; };`).
-    A struct that owns memory can be a global, but not a lambda capture yet.
+    A struct that owns memory can be a global or a lambda capture.
 * **Operators on structs:** any struct or union can have operators. Each is a function declared outside the struct,
   named `operator` and the symbol, with every operand as a parameter:
   ```c
@@ -979,8 +979,8 @@ i32 useIt()
   * Elements can be numbers, bools, strings, structs or static arrays. Elements that hold strings are
     copied with the array and freed when they're removed (`set_size`, `set_capacity`, `clear`, `free`) or when
     the array is. Static arrays can be locals, globals (with a list of constants or strings), struct
-    fields, lambda captures (no strings) and reference parameters. Dynamic arrays can be locals, globals, struct fields,
-    references and reference parameters (`array<i32> &values`).
+    fields, lambda captures and reference parameters. Dynamic arrays can be locals, globals, struct fields,
+    lambda captures, references and reference parameters (`array<i32> &values`).
 * **Hashtables:** `hashtable<T>` holds items keyed by an `i64` hash, in no particular order.
   `hashtable<T&>` holds references to existing objects instead.
   ```c
@@ -1253,7 +1253,7 @@ i32 useIt()
     array's. `iterate<i, b> s { };` visits every byte, and `iterate<i, b&> s { };` can change them.
   * Strings can be local variables, globals, struct fields, array elements, hashtable items, references
     (`string &r := s;`) and reference parameters (`string &name`), and a `string&` parameter also accepts a
-    temporary. Functions can return them, but they can't be by-value parameters or lambda captures yet. Use
+    temporary. Functions can return them, but lambdas can capture them, but they can't be by-value parameters yet. Use
     `string.format` to turn numbers into text.
 * **Function types and lambdas:** `function i32 Callback(i32);` declares a function type (parameter names are
   optional). A lambda, `[captures] RET (params) { body }`, can be stored in a variable of that type and called
@@ -1263,21 +1263,30 @@ i32 useIt()
   * Captures are copied by value when the lambda is made. Inside a method, a capture can name a field
     (`[count]`). The body can only see its captures, its parameters, globals and functions; using an
     uncaptured local is an error. A lambda may change its own captures, and the change persists between its calls.
+  * Any type that can be copied can be captured: strings, arrays, hashtables, other function values and structs
+    holding them too. The lambda owns its copies, which are copied and freed with the function value:
+    ```c
+    Op compose(Op &f, Op &g) { return [f, g] (i32 x) { return f(g(x)); }; };
+    button.onPress = [name, tags] () { print("{} has {} tags\n", name, tags.size()); };
+    ```
+    To share a variable instead of copying it, capture a `pointer` to it. Don't replace a function value while
+    it's running (from inside its own lambda): that frees the captures it's using.
   * A function value is 32 bytes. Captures of up to 15 bytes are stored in bytes 0..14 and byte 15 is `0xff`.
     Larger captures go in a heap block: bytes 0..7 point to it and 8..15 hold its size. Bytes 16..23 hold the
-    destroy function (a stub until VIZC has destructors) and 24..31 the action, the lambda's code, which is
+    manage function, which copies or frees captures that own memory (null if none do), and 24..31 the action, the lambda's code, which is
     called with a pointer to the captures followed by the arguments. Lambdas are named after the function
     they're written in (`main.lambda.1`), which is how they appear in `--list` and, unless the optimiser
     inlined them, in the `--map` file.
-  * Copying (`Callback b = a;` or `b = a;`) duplicates a heap block, so every value owns its captures.
+  * Copying (`Callback b = a;` or `b = a;`) duplicates a heap block and what its captures own, so every value has its own.
     Assigning a new lambda releases the old captures first. Function values are released, and their heap
     blocks freed, when their block ends or the function returns.
   * A function value declared without a lambda is empty; calling it prints an error and exits with code 3.
-  * Function values can be local variables, struct fields, array elements, references (`Callback &r := myCall;`)
+  * Function values can be local variables, struct fields, lambda captures, references (`Callback &r := myCall;`)
     and reference parameters (`i32 callTwice(Callback &cb, i32 v)`), and a lambda can be passed straight to one
     (`callTwice([k] (i32 x) { return x + k; }, 1)`) or put in a `{ ... }` list. A field is called like a method:
     `struct Job { string name; Op op; };` then `job.op(5)`. A global can start with a lambda that
-    captures nothing. Functions can return them, but they can't be by-value parameters or captures yet.
+    captures nothing. Functions can return them, but they can't be by-value parameters, or array or
+    hashtable items unless a struct holds them, yet.
 * **Threads:** `thread t; t.start(w.run, "name");` runs method `run` of `w` on a new thread (the name is
   optional). The method takes nothing and returns `void` or `i32`. `t.start(lambda)` runs a `thread_function`
   (`function void thread_function();`, made by the compiler) and `t.start(f)` any function value that takes nothing
@@ -1353,7 +1362,7 @@ i32 useIt()
   equivalent C struct.
 
 Not there yet: pointers, string and array parameters by value,
-real destroy functions for captured values, and the visualisation features.
+and the visualisation features.
 
 ## Writing VIZC with Claude
 

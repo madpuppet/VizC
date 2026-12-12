@@ -8,7 +8,7 @@
 # 3. Builds tests\multi (two files importing one file) and checks it runs, and builds tests\lib\mathlib.vc into a
 #    static library that tests\lib\app.vc links.
 #    Also runs examples\vulkan\gpu_info.vc on the GPU, if the Vulkan SDK and a Vulkan device are there.
-# 4. Checks that every tests\errors\*.vc fails with the message on its "// expect:" line.
+# 4. Checks that every tests\errors\*.vc fails with the message on its "// expect:" line (and exit code 1).
 # vizcomp finds Visual Studio's clang itself ("C++ Clang Compiler for Windows" component).
 param([string]$VizComp = "$PSScriptRoot\..\bin\x64\Debug\vizcomp.exe")
 
@@ -190,6 +190,7 @@ foreach ($f in Get-ChildItem "$PSScriptRoot\errors\*.vc") {
     $r = Invoke-Captured $VizComp @($f.FullName, "-o", "$out\err.ll")
     $msg = ($r.Out + $r.Err) -replace '\s+', ' '
     if ($r.ExitCode -eq 0) { Write-Host "FAIL errors\$($f.BaseName): compiled but should have failed"; $fail = $true }
+    elseif ($r.ExitCode -ne 1) { Write-Host "FAIL errors\$($f.BaseName): vizcomp crashed (exit code $($r.ExitCode))"; $fail = $true }
     elseif (-not $msg.Contains($expect)) { Write-Host "FAIL errors\$($f.BaseName): expected '$expect', got:`n$($r.Err)"; $fail = $true }
     else { Write-Host "ok   errors\$($f.BaseName)" }
 }

@@ -1,0 +1,3 @@
+// expect: 'cb' is not captured by the lambda; add it to the captures, e.g. [cb]
+function i32 F(i32 x);
+i32 main() { F cb = [] (i32 x) { return x; }; F g = [] (i32 x) { return cb(x); }; return 0; };

@@ -172,13 +172,13 @@ std::string IrGen::diType(const Type* t) {
     case TypeKind::Interface: // { object, vtable }: the vtable starts with the object's reflect_type
         return composite("DW_TAG_structure_type", t->name, {{"object", voidPtr, 0, 64}, {"vtable", voidPtr, 64, 64}}, 0, 0);
     case TypeKind::Function: {
-        // { captures (or a heap block), destroy, action }: the action shows as the lambda's name.
+        // { captures (or a heap block), manage, action }: the action shows as the lambda's name.
         std::string bytes = meta("!DICompositeType(tag: DW_TAG_array_type, baseType: " + diByte() +
                                  ", size: 128, elements: !{" + meta("!DISubrange(count: 16)") + "})");
         std::string sig = meta("!DISubroutineType(types: !{null})");
         std::string fnPtr = meta("!DIDerivedType(tag: DW_TAG_pointer_type, baseType: " + sig + ", size: 64)");
         return composite("DW_TAG_structure_type", "function<" + t->name + ">",
-                         {{"captures", bytes, 0, 128}, {"destroy", fnPtr, 128, 64}, {"action", fnPtr, 192, 64}}, 0, 0);
+                         {{"captures", bytes, 0, 128}, {"manage", fnPtr, 128, 64}, {"action", fnPtr, 192, 64}}, 0, 0);
     }
     case TypeKind::Atomic: // shown as the value it holds
         return diTypes_[t] = meta("!DIDerivedType(tag: DW_TAG_typedef, name: " + diQuote(t->name) + ", file: " +

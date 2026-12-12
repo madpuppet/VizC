@@ -501,7 +501,7 @@ struct StructDecl {
 // "function i32 Callback(i32);" declares a function type. A value of the type is 32 bytes:
 //   captures of up to 15 bytes: bytes 0..14 hold them and byte 15 is 0xff
 //   more than 15 bytes:         bytes 0..7 point to a heap block holding them, 8..15 are its size
-//   bytes 16..23: the destroy function, bytes 24..31: the function to call (the action)
+//   bytes 16..23: the manage function (copies or frees captures that own memory), bytes 24..31: the function to call (the action)
 struct FuncTypeDecl {
     std::string name;
     SourceLoc loc;

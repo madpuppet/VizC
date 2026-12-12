@@ -958,14 +958,14 @@ void vizc_ref_fail(const char* msg) {
  * A value of a VIZC function type ("function i32 Callback(i32);") is 32 bytes:
  *   captures of up to 15 bytes: bytes 0..14 hold them, byte 15 is 0xff
  *   more than 15 bytes:         bytes 0..7 point to a heap block holding them, 8..15 are its size
- *   bytes 16..23: destroy function, called with the captures before they are freed (a stub for now)
+ *   bytes 16..23: manage function, which copies or frees captures that own memory; null if none do
  *   bytes 24..31: action, the lambda's code, called with the captures as its first argument
  * vizcomp emits the creation and the calls inline and uses the functions below for the rest.
  */
 
 typedef struct vizc_fn {
     u8 data[16];
-    void (*destroy)(void* captures);
+    void (*manage)(void* captures, const void* from); /* from: make captures a copy of it; null: free what they own */
     void* action;
 } vizc_fn;
 
@@ -1077,9 +1077,6 @@ i32 heapAllocations(void) { return __atomic_load_n(&rt_live_blocks, __ATOMIC_REL
 
 void* vizc_fn_alloc(u64 size) { return rt_alloc(size); }
 
-/* Generated destroy functions will run the captured values' destructors; there are none yet. */
-void vizc_fn_destroy(void* captures) { (void)captures; }
-
 /* The action of a function value that was never given a lambda. */
 void vizc_fn_empty(void) {
     rt_write("vizc: called an empty function value\n", 37);
@@ -1096,23 +1093,25 @@ static void fn_set_empty(vizc_fn* f) {
     f->action = (void*)vizc_fn_empty;
 }
 
-/* Destroys the captures, frees a heap block, and leaves f empty. */
+/* Frees what the captures own and a heap block, and leaves f empty. */
 void vizc_fn_release(vizc_fn* f) {
     void* captures = fn_on_heap(f) ? fn_heap_block(f) : (void*)f->data;
-    if (f->destroy && captures) f->destroy(captures);
+    if (f->manage && captures) f->manage(captures, 0);
     if (fn_on_heap(f) && captures) {
         rt_free(captures);
     }
     fn_set_empty(f);
 }
 
-/* dst = copy of src, where dst holds nothing that needs releasing. Heap captures are duplicated. */
+/* dst = copy of src, where dst holds nothing that needs releasing. Heap captures are duplicated, with whatever they own
+   (captures that own memory are always on the heap, as a string alone is 16 bytes). */
 void vizc_fn_copy(vizc_fn* dst, const vizc_fn* src) {
     memcpy(dst, src, sizeof *dst);
     if (fn_on_heap(src) && fn_heap_block(src)) {
         u64 size = fn_heap_size(src);
         void* block = vizc_fn_alloc(size);
-        memcpy(block, fn_heap_block(src), (usize)size);
+        if (src->manage) src->manage(block, fn_heap_block(src));
+        else memcpy(block, fn_heap_block(src), (usize)size);
         *(void**)dst->data = block;
     }
 }
