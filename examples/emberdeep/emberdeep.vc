@@ -1347,23 +1347,13 @@ void drawTile(SDL_Renderer r, Game &g, i32 x, i32 y, u64 now)
         SDL_Color stone = { 104, 82, 70, 255 };
         if (!lit) { stone = { 44, 46, 62, 255 }; };
         stone = shade(stone, pct);
-        fill(r, shade(stone, 70), px, py, kTile, kTile);
-        bool face = y + 1 < kMapH && g.tiles[g.at(x, y + 1)] != Tile.wall;
-        if (face)
-        {
-            // The wall's face, seen from above and in front: brick courses.
-            fill(r, stone, px, py + kTile * 0.45, kTile, kTile * 0.55);
-            line(r, shade(stone, 70), px, py + kTile * 0.72, px + kTile - 1.0, py + kTile * 0.72);
-            f32 off = 0.0;
-            if ((x % 2) == 0) { off = kTile * 0.5; };
-            line(r, shade(stone, 70), px + off + 2.0, py + kTile * 0.45, px + off + 2.0, py + kTile * 0.72);
-            line(r, shade(stone, 125), px, py + kTile * 0.45, px + kTile - 1.0, py + kTile * 0.45);
-        }
-        else
-        {
-            fill(r, shade(stone, 85), px + 1.0, py + 1.0, kTile - 2.0, kTile - 2.0);
-            if ((noise & 3) == 0) { fill(r, shade(stone, 110), px + cast<f32>(noise % 12) + 3.0, py + cast<f32>((noise >> 4) % 12) + 3.0, 3.0, 2.0); };
-        };
+        // A solid block: the stone, a lighter top and left edge, a darker bottom and right, and a fleck or two.
+        fill(r, stone, px, py, kTile, kTile);
+        fill(r, shade(stone, 125), px, py, kTile, 2.0);
+        fill(r, shade(stone, 115), px, py, 2.0, kTile);
+        fill(r, shade(stone, 70), px, py + kTile - 2.0, kTile, 2.0);
+        fill(r, shade(stone, 80), px + kTile - 2.0, py, 2.0, kTile);
+        if ((noise & 3) == 0) { fill(r, shade(stone, 112), px + cast<f32>(noise % 12) + 3.0, py + cast<f32>((noise >> 4) % 12) + 3.0, 3.0, 2.0); };
         return;
     };
 
