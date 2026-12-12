@@ -1,0 +1,10 @@
+// flags: --debug
+// exit: 3
+// A debug build reports an empty reference given to from_string.
+enum E { a, b };
+i32 main()
+{
+    E &e;
+    E.from_string("b", e);
+    return 0;
+};

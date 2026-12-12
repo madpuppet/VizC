@@ -1,0 +1,3 @@
+// expect: the value (argument 2) of 'E.from_string()' must refer to a variable or field, not nullptr
+enum E { a, b };
+void f() { E.from_string("a", nullptr); };

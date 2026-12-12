@@ -26,6 +26,7 @@ private:
     void checkStructCycles(Module& m);
     void checkEnum(EnumDecl& e);
     bool typeMember(ExprPtr& e);
+    bool enumFunction(MethodCallExpr& c);
     bool checkFormat(ExprPtr& e);
     bool checkDebugBuiltin(CallExpr& c);
     void checkSyncMethod(ExprPtr& e); // a method of atomic<T>, atomic_flag, mutex, semaphore or thread

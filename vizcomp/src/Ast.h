@@ -251,7 +251,8 @@ struct MethodCallExpr : Expr {
     enum class HashMethod { None, Insert, Find, Contains, Remove, Clear, Free } hashMethod = HashMethod::None;
     // A string's built-in method: size() (bytes, i32), hash() (64-bit FNV-1a, i64), lower() (a new string,
     // ASCII letters lowered), ends_with(suffix) (bool), cstr() (rawptr to the bytes followed by a 0).
-    enum class StringMethod { None, Size, Hash, Lower, EndsWith, CStr } stringMethod = StringMethod::None;
+    // ToEnum is MyEnum.from_string(s, e): s is the object and e the only argument (bool; e is set if s names an entry).
+    enum class StringMethod { None, Size, Hash, Lower, EndsWith, CStr, ToEnum } stringMethod = StringMethod::None;
     // A method of atomic<T>, atomic_flag, mutex, semaphore or thread.
     enum class SyncMethod {
         None, Load, Store, Exchange, CompareExchange, Add, Sub, And, Or, Xor, // atomic<T>

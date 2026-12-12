@@ -1,0 +1,75 @@
+// MyEnum.from_string(text, value): the entry with that name, or false and value left alone.
+enum Colour { red, green = 5, blue, azure = blue };
+enum Small : u8 { low, high = 255 };
+enum Big : i64 { most = 5000000000, least = -5000000000 };
+enum Signed : i16 { minus = -2, plus = 2 };
+
+struct Packed { u8 before; Small value; u8 after; };
+struct Style { string name; Colour colour = Colour.green; };
+
+string make(string &a, string &b) { return a + b; };
+Colour &pick(Style &s) { return s.colour; };
+Colour gColour;
+string gText = "blue";
+
+struct Reader
+{
+    string text;
+    Colour colour;
+    bool read() { return Colour.from_string(text, colour); };
+};
+
+bool parse(string &text, Colour &out) { return Colour.from_string(text, out); };
+
+void test()
+{
+    Colour c;
+    print("{} {}\n", Colour.from_string("green", c), c);
+    print("{} {}\n", Colour.from_string("purple", c), c);            // no such entry: c is still green
+    print("{} {} ", Colour.from_string("azure", c), c == Colour.blue);   // another name for blue's value
+    print("{} {} {}\n", Colour.from_string("", c), Colour.from_string("Red", c), Colour.from_string("gree", c));   // exact names only
+    print("{} {}\n", Colour.from_string(gText, gColour), gColour);
+
+    // The text can be any string, temporaries too.
+    string re = "re";
+    print("{} {}\n", Colour.from_string(re + "d", c), c);
+    print("{} {}\n", Colour.from_string(make("gre", "en"), c), c);
+    print("{} {}\n", Colour.from_string("BLUE".lower(), c), c);
+    print("{} {}\n", Colour.from_string(string.format("{}", Colour.green), c), c);
+
+    // The value can be a field, an element, a reference, or what a function's reference refers to.
+    Style style = { "red" };
+    Colour.from_string(style.name, style.colour);                    // the result can be ignored
+    print("{}\n", style.colour);
+    print("{} {}\n", Colour.from_string("blue", pick(style)), style.colour);
+    array<Colour> list;
+    list.set_size(3);
+    iterate<i, item&> list { if (!Colour.from_string("green", item)) { print("no\n"); }; };
+    Colour.from_string("blue", list[1]);
+    print("{} {} {}\n", list[0], list[1], list[2]);
+    Reader reader = { "green" };
+    print("{} {}\n", reader.read(), reader.colour);
+    print("{} {}\n", parse("red", c), c);
+
+    // Each integer type, and nothing written beside it.
+    Packed p = { 1, Small.low, 2 };
+    print("{} {} {:d} {}\n", Small.from_string("high", p.value), p.before, p.value, p.after);
+    Big big;
+    Signed sign;
+    print("{} {:d} ", Big.from_string("most", big), big);
+    print("{} {:d} {} {:d}\n", Big.from_string("least", big), big, Signed.from_string("minus", sign), sign);
+
+    // Every name there and back.
+    iterate<i, e&> Colour.reflect.entries { print("{}={} ", e.name, Colour.from_string(e.name, c) && cast<i64>(c) == e.value); };
+    ReflectionType kind;
+    print("{} {}\n", ReflectionType.from_string("hashtable", kind), kind);
+
+};
+
+i32 main()
+{
+    i32 before = heapAllocations();
+    test();
+    print("left {}\n", heapAllocations() - before);
+    return 0;
+};

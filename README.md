@@ -1043,6 +1043,13 @@ i32 useIt()
     too. They can't be used in arithmetic (`+ - * /`) without a cast.
   * `print` shows an enum by its entry's name, or as a number when no entry has that value (as with
     combined flags); `{:d}` or `{:x}` always shows the number.
+  * `MyEnum.from_string(text, value)` goes the other way: if `text` is exactly an entry's name (case matters), it sets
+    `value`, a `MyEnum` variable, field, element or reference, and gives `true`. Otherwise it gives `false` and leaves
+    `value` as it was:
+    ```
+    MyEnum e;
+    if (!MyEnum.from_string(word, e)) { print("unknown entry '{}'\n", word); };
+    ```
     They work as variables, parameters, return values, struct fields (with defaults), globals and
     array elements. One that isn't initialised starts at 0, even if no entry is 0.
 * **Reflection:** `x.reflect` gives the `reflect_type` of x's type, and so does `MyStruct.reflect` (for

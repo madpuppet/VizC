@@ -258,6 +258,7 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
                 "declare i32 @vizc_str_endswith_str(ptr, ptr)\n"
                 "declare i32 @vizc_str_equals(ptr, ptr, i64)\n"
                 "declare ptr @vizc_str_cstr(ptr)\n"
+                "declare i32 @vizc_enum_from_str(ptr, ptr, ptr)\n"
                 "%vizc.fmtspec = type { i32, i32, i8, i8, i8, i8, i8, i8 } ; width, precision, fill, align, sign, #, 0, type\n"
                 "declare void @vizc_fmt_int(ptr, i64, i32, ptr)\n"
                 "declare void @vizc_fmt_float(ptr, double, ptr)\n"
@@ -3084,6 +3085,13 @@ std::string IrGen::emitStringMethod(const MethodCallExpr& c) {
             std::string q = stringPtr(x, temps);
             body_ << "  " << n << " = call i32 @vizc_str_endswith_str(ptr " << p << ", ptr " << q << ")\n";
         }
+        body_ << "  " << r << " = icmp ne i32 " << n << ", 0\n";
+        break;
+    }
+    case SM::ToEnum: { // MyEnum.from_string(s, e): the runtime looks s up in the enum's reflect_type
+        std::string out = emitAddr(*c.args[0]), n = tmp();
+        body_ << "  " << n << " = call i32 @vizc_enum_from_str(ptr " << p << ", ptr " << reflectName(c.args[0]->type)
+              << ", ptr " << out << ")\n";
         body_ << "  " << r << " = icmp ne i32 " << n << ", 0\n";
         break;
     }

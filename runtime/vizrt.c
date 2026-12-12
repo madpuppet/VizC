@@ -502,6 +502,18 @@ void vizc_fmt_enum(vizc_str* dst, i64 value, i32 isSigned, const vizc_reflect_ty
     vizc_fmt_int(dst, (u64)value, isSigned, s);
 }
 
+/* MyEnum.from_string(s, e): sets the enum at out (t->size bytes) to the value of the entry called s, or returns 0 and
+   leaves it alone if there isn't one. */
+i32 vizc_enum_from_str(const vizc_str* s, const vizc_reflect_type* t, void* out) {
+    const vizc_reflect_entry* e = (const vizc_reflect_entry*)t->entries.data;
+    for (i32 i = 0; i < t->entries.size; ++i)
+        if (e[i].name.size == s->size && memcmp(e[i].name.data, s->data, (usize)s->size) == 0) {
+            memcpy(out, &e[i].value, (usize)t->size); /* little endian: the low bytes come first */
+            return 1;
+        }
+    return 0;
+}
+
 /* print(...): writes the built text and frees it. */
 void vizc_fmt_print(vizc_str* s) {
     vizc_print_str(s);

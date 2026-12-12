@@ -375,6 +375,42 @@ bool Sema::typeMember(ExprPtr& e) {
     return true;
 }
 
+// MyEnum.from_string(text, value): sets value to the entry called text and is true, or is false and leaves value alone if
+// there isn't one. A variable, global or field with the enum's name hides it, as for typeMember.
+bool Sema::enumFunction(MethodCallExpr& c) {
+    if (c.object->kind != ExprKind::VarRef || c.method.empty()) return false;
+    const std::string& name = static_cast<VarRefExpr&>(*c.object).name;
+    auto it = enums_.find(name);
+    if (it == enums_.end() || lookupVar(name) || globals_.count(name) ||
+        (curFn_ && curFn_->owner && curFn_->owner->findField(name) >= 0))
+        return false;
+    const Type* en = &it->second->type;
+    for (auto& a : c.args) checkExpr(a);
+    if (c.method != "from_string") {
+        diag_.error(c.loc, "enum '" + name + "' has no function '" + c.method + "'; it has from_string(text, value)");
+        return true;
+    }
+    if (c.args.size() != 2) {
+        diag_.error(c.loc, "'" + name + ".from_string()' expects 2 argument(s), got " + std::to_string(c.args.size()));
+        return true;
+    }
+    if (!c.args[0]->type || !c.args[1]->type) return true;
+    std::string what = "the value (argument 2) of '" + name + ".from_string()'";
+    if (c.args[1]->kind == ExprKind::NullPtr) {
+        diag_.error(c.args[1]->loc, what + " must refer to a variable or field, not nullptr");
+        return true;
+    }
+    if (!coerce(c.args[0], Type::string(), "the text (argument 1) of '" + name + ".from_string()'")) return true;
+    if (!bindReference(c.args[1], en, what)) return true;
+    seeType(en);
+    module_->usesReflection = module_->usesStrings = module_->usesArrays = true;
+    c.object = std::move(c.args[0]);
+    c.args.erase(c.args.begin());
+    c.stringMethod = MethodCallExpr::StringMethod::ToEnum;
+    c.type = Type::boolean();
+    return true;
+}
+
 // ------------------------------------------------------------- container methods
 
 // The built-in methods of each container type, in one place: their names and argument counts.
@@ -3226,6 +3262,7 @@ void Sema::checkExprKind(ExprPtr& e) {
             checkExpr(e);
             break;
         }
+        if (enumFunction(c)) break;
         if (c.method == "start" && c.args.size() >= 1 && c.args[0]->kind == ExprKind::Member) {
             // t.start(w.run): w.run names a method; check only w here, checkSyncMethod checks the rest
             auto& m = static_cast<MemberExpr&>(*c.args[0]);

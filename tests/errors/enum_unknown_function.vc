@@ -1,0 +1,3 @@
+// expect: enum 'E' has no function 'parse'; it has from_string(text, value)
+enum E { a, b };
+void f() { E x; E.parse("a", x); };
