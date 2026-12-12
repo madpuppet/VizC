@@ -3,7 +3,9 @@ import "util.vc";
 
 enum Shape { square, circle };
 
-struct Box
+interface HasArea { i32 area(); };
+
+struct Box : HasArea
 {
     i32 w = 2;
     i32 h = 3;

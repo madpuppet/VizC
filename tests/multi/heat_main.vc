@@ -10,6 +10,6 @@ i32 main()
     {
         if (m.name.hash() == "tally".hash()) { id = m.id; };
     };
-    print("{} {} {}\n", heat_map.size(), id >= 0, heat_map[id]);   // 3 true 255: main, tally and fromSecond
+    print("{} {} {}\n", heat_map.size(), id >= 0, heat_map[id]);   // 4 true 255: main, tally, fromSecond and Hundred.next
     return 0;
 };

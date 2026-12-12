@@ -1,9 +1,12 @@
-// import "file.vc"; brings in another file's structs, enums, function types, globals, functions and
+// import "file.vc"; brings in another file's structs, interfaces, enums, function types, globals, functions and
 // extern declarations. Paths are relative to the importing file. Importing twice, or in a circle
 // (shapes.vc and util.vc import each other), reads each file once.
 import "imports/shapes.vc";
 import "imports/shapes.vc";
 import "imports/util.vc";
+
+struct Tile : HasArea { i32 area() { return 7; }; };
+i32 twice(HasArea a) { return a.area() * 2; };
 
 i32 main()
 {
@@ -20,5 +23,8 @@ i32 main()
     Measure m = [] (Box &x) { return x.w + x.h; };
     print("{}\n", m(b));                     // 9: a function type from the import
     print("{}\n", MulDiv(10, 3, 2));         // 15: an extern declared in the import
+    HasArea a := b;
+    Tile t;
+    print("{} {}\n", a.area(), twice(t));    // 20 14: an interface from the import, and a struct here that has it
     return 0;
 };

@@ -238,6 +238,7 @@ static void loadImports(Module& root, const std::string& rootPath, Diagnostics& 
             for (auto& meth : s->methods) meth->imported = true;
             root.structs.push_back(std::move(s));
         }
+        for (auto& in : m.interfaces) root.interfaces.push_back(std::move(in));
         for (auto& f : m.funcTypes) root.funcTypes.push_back(std::move(f));
         root.usesThreads |= m.usesThreads;
         for (auto& e : m.enums) root.enums.push_back(std::move(e));

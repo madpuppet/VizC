@@ -1,4 +1,5 @@
 // Imported by both main.vc and second.vc. Each carries a copy of its functions and global; the linker keeps
 // one, so both files see the same 'calls'.
 i32 calls = 0;
+interface Counter { i32 next(); };
 i32 tally(i32 x) { calls += 1; return x + calls; };

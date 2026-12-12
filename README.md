@@ -250,7 +250,7 @@ i32 main() { string title = "Game"; rawptr window = SDL_CreateWindow(title.cstr(
 ```
 
 * `import "file.vc";` goes at the top level of a file and makes everything declared in that file available:
-  structs (with their methods), enums, function types, globals, functions and `extern` declarations.
+  structs (with their methods), interfaces, enums, function types, globals, functions and `extern` declarations.
 * The path is looked up relative to the importing file's folder, then in each `-I<dir>` folder, in order.
   An absolute path is used as it is.
 * Imports are followed: an imported file can import others. Each file is read once per program file,

@@ -1,2 +1,3 @@
 import "shared.vc";
-i32 fromSecond() { return tally(100); };
+struct Hundred : Counter { i32 next() { return tally(100); }; };
+i32 fromSecond() { Hundred h; Counter c := h; return c.next(); };

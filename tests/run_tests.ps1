@@ -121,7 +121,7 @@ elseif ($heatLib.ExitCode -eq 0) { Write-Host "FAIL multi heatmap: -o heat.lib -
 elseif ($profLib.ExitCode -eq 0) { Write-Host "FAIL multi heatmap: -o prof.lib --profile was accepted"; $fail = $true }
 else {
     $run = Invoke-Captured "$out\multi\heat.exe" @()
-    if (($run.Out -replace "`r`n", "`n") -ne "3 true 255`n") { Write-Host "FAIL multi heatmap: got:`n$($run.Out)"; $fail = $true }
+    if (($run.Out -replace "`r`n", "`n") -ne "4 true 255`n") { Write-Host "FAIL multi heatmap: got:`n$($run.Out)"; $fail = $true }
     else { Write-Host "ok   multi heatmap (one id per function across files)" }
 }
 
