@@ -1,2 +1,0 @@
-// expect: struct fields can't hold dynamic arrays yet; use a static array, array<T,N>
-struct S { array<i32> values; };

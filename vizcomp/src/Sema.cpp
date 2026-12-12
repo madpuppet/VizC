@@ -1061,10 +1061,6 @@ void Sema::collect(Module& m) {
             if (f.type.isRef && f.init)
                 diag_.error(f.init->loc, "reference field '" + f.name + "' starts empty and can't have a default; "
                                          "bind it with :=");
-            if (f.type.type && !f.type.isRef && f.type.type->isDynArray())
-                diag_.error(f.loc, "struct fields can't hold dynamic arrays yet; use a static array, array<T,N>");
-            if (f.type.type && !f.type.isRef && f.type.type->isHashTable())
-                diag_.error(f.loc, "struct fields can't hold hashtables yet; use a local variable");
             for (size_t j = 0; j < i; ++j)
                 if (s->fields[j].name == f.name) diag_.error(f.loc, "duplicate field '" + f.name + "'");
             if (f.name == "reflect" || f.name == "valid")
@@ -1081,6 +1077,17 @@ void Sema::collect(Module& m) {
             declareFunction(*meth);
         }
     }
+
+    // What an array or hashtable holds must be copyable. resolveType checks that, but not for a field whose item
+    // type is a struct declared later, as that struct's own fields weren't known yet.
+    for (auto& s : m.structs)
+        for (auto& f : s->fields) {
+            const Type* t = f.type.type;
+            while (t && t->isArray()) t = t->elem;
+            if (!t || !(t->isDynArray() || (t->isHashTable() && !t->elemIsRef)) || !noCopy(t->elem)) continue;
+            diag_.error(f.loc, "field '" + f.name + "' is a " + t->name + ", which can't hold " + t->elem->name +
+                                   ": it can't be moved or copied");
+        }
 
     // Interface methods: signatures only, checked like a struct method's.
     for (auto& in : m.interfaces) {
@@ -1120,6 +1127,10 @@ void Sema::collect(Module& m) {
             }
             if (f.type.type->isStruct()) {
                 diag_.error(f.init->loc, "struct fields can't have a default value yet; set the inner struct's own field defaults");
+                continue;
+            }
+            if (f.type.type->isDynArray() || f.type.type->isHashTable()) {
+                diag_.error(f.init->loc, f.type.type->name + " fields can't have a default value; they start empty");
                 continue;
             }
             if (f.type.type->isArray()) {
@@ -1270,7 +1281,7 @@ void Sema::collect(Module& m) {
             diag_.error(g->loc, "global variables can't hold hashtables yet; use a local variable");
         else if (g->type.type && !g->type.isRef && !g->type.type->ownsHeap() && needsDrop(g->type.type))
             diag_.error(g->loc, "global variables can't hold " + g->type.type->name +
-                                    " yet, because it holds strings; use a local variable");
+                                    " yet, because it owns memory (a string, array or hashtable); use a local variable");
         g->sym.name = g->name;
         g->sym.type = g->type.type;
         g->sym.isRef = g->type.isRef;
@@ -3568,7 +3579,7 @@ void Sema::checkLambda(LambdaExpr& l, const Type* fnType) {
         }
         if (needsDrop(v->type)) {
             diag_.error(c.loc, v->type->name + " values can't be captured yet ('" + c.name + "' is a " + v->type->name +
-                                   (v->type->ownsHeap() ? "" : ", which holds strings") + ")");
+                                   (v->type->ownsHeap() ? "" : ", which owns memory: a string, array or hashtable") + ")");
             continue;
         }
         unsigned a = typeAlign(v->type);

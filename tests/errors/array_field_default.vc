@@ -1,0 +1,3 @@
+// expect: array<i32> fields can't have a default value; they start empty
+struct S { array<i32> values = { 1, 2 }; };
+i32 main() { return 0; };

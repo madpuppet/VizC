@@ -1,0 +1,4 @@
+// expect: field 'boxes' is a array<Box>, which can't hold Box: it can't be moved or copied
+struct Shelf { array<Box> boxes; };
+struct Box { mutex m; };
+i32 main() { return 0; };

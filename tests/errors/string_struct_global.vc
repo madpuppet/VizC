@@ -1,2 +1,2 @@
-// expect: global variables can't hold S yet, because it holds strings
+// expect: global variables can't hold S yet, because it owns memory
 struct S { string n; }; S g; i32 main() { return 0; };

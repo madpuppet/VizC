@@ -1,0 +1,17 @@
+// flags: --debug
+// cdb: bp `fields.vc:{end}`; g; dx n.children; dx n.children[0].value; dx n.byId; q
+// Arrays and hashtables in struct fields, one of them an array of the struct's own type, show their contents.
+struct Node
+{
+    i32 value;
+    array<Node> children;
+    hashtable<i32> byId;
+};
+
+i32 main()
+{
+    Node n = { 1, { { 20 }, { 30 } } };
+    n.byId.insert(7, 70);
+    print("{}\n", n.value); // @end
+    return 0;
+};

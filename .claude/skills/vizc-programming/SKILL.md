@@ -30,9 +30,10 @@ and `tests/run/*.vc` are working examples. Check them when this skill doesn't co
      reference to anything (`Node &find(i32 v)`, not to a local), but not strings, arrays, hashtables or function
      values by value. A returned struct that owns memory (a string field) can't be
      used as a temporary (`make().name`): store it in a variable first. `return local;` moves it out.
-   - Strings and function values can be struct fields (call one with `job.work()`), array elements and
-     hashtable items. Dynamic arrays and hashtables can't be struct fields, but a reference to one can
-     (`array<i32> &items;`).
+   - Strings, function values, dynamic arrays and hashtables can be struct fields (call a function value with
+     `job.work()`). The struct owns them: copies copy them, and they're freed with it. They start empty, with no default.
+     A struct can hold an array of its own type. Strings and function values can be array elements and hashtable items;
+     arrays and hashtables can't be held directly by another array or hashtable, so wrap them in a struct.
    - Reference fields (`Node &next;`) start empty, are bound with `:=` and own nothing.
    - Nothing that holds a string can be a global or a lambda capture, and neither can dynamic arrays,
      hashtables or function values.

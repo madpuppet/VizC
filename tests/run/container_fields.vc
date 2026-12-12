@@ -1,0 +1,146 @@
+// Dynamic arrays and hashtables as struct fields: the struct owns them, so copying it copies them and they're freed
+// with it, wherever the struct is: a local, an element, an item, a parameter, a return value or a `new` object.
+struct Item { string name; i32 value; };
+
+struct Node
+{
+    i32 value;
+    array<Node> children;            // a struct can hold an array of its own type
+
+    i32 total()
+    {
+        i32 t = value;
+        iterate<i, c&> children { t += c.total(); };
+        return t;
+    };
+};
+
+struct Shelf
+{
+    string name;
+    array<Item> items;
+    hashtable<Item> byName;
+    hashtable<Item&> refs;
+    i32 count = 3;                   // a default after the containers
+
+    void add(string &itemName, i32 value)
+    {
+        items.append({ itemName, value });
+        byName.insert(itemName.hash(), { itemName, value });
+    };
+};
+
+struct Pair { Shelf shelf; array<Shelf, 2> more; array<array<i32, 2>> cells; };
+
+function i32 Count(Shelf &s);
+
+Shelf make(i32 n)
+{
+    Shelf s;
+    s.name = "made";
+    countup<i> 1..n { s.add(string.format("item{}", i), i * 10); };
+    return s;
+};
+
+// a copy of the caller's, freed on return
+i32 take(Shelf s) { s.items.clear(); s.byName.clear(); s.add("x", 1); return s.items.size() + s.byName.size(); };
+
+void show(Shelf &s)
+{
+    print("{} ({}, {}):", s.name, s.items.size(), s.byName.size());
+    iterate<i, it&> s.items { print(" {}={}", it.name, it.value); };
+    print(" count {}\n", s.count);
+};
+
+i32 test()
+{
+    Shelf a = make(3);
+    show(a);
+
+    // Copies are independent.
+    Shelf b = a;
+    b.name = "copy";
+    b.items[0].value = 99;
+    b.items.remove(1);
+    b.byName.find("item2".hash()).value = 5;
+    show(a);
+    show(b);
+    print("{} {}\n", a.byName.find("item2".hash()).value, b.byName.find("item2".hash()).value);
+    print("by value {} {}\n", take(a), a.items.size());
+
+    // Assigning replaces and frees what was there; assigning from part of itself is safe.
+    b = make(1);
+    show(b);
+    b = b;
+    show(b);
+    b.items = a.items;
+    b.byName = a.byName;
+    show(b);
+    b.items = { { "only", 1 }, { "two", 2 } };
+    show(b);
+
+    // Lists, with the containers filled, empty or left out.
+    Shelf c = { "listed", { { "p", 1 }, { "q", 2 } } };
+    show(c);
+    Shelf d = { "empty", {} };
+    show(d);
+
+    // A tree of one struct type.
+    Node root = { 1, { { 2, { { 3 }, { 4 } } }, { 5 } } };
+    print("tree {} {}\n", root.total(), root.children[0].children.size());
+    root.children.append(root);              // a copy of the tree, inside itself
+    print("tree {} {}\n", root.total(), root.children.size());
+    root = root.children[0];                 // from inside what's being replaced
+    print("tree {} {}\n", root.total(), root.children.size());
+    root.children = root.children[0].children;
+    print("tree {} {}\n", root.total(), root.children.size());
+
+    // Structs with containers, in containers.
+    array<Shelf> shelves;
+    countup<i> 1..4 { shelves.append(make(i)); };
+    shelves.insert(0, shelves[3]);
+    shelves.remove(1);
+    iterate<i, s> shelves { s.items.clear(); };         // copies
+    shelves.sort([] (Shelf &x, Shelf &y) { return x.items.size() < y.items.size(); });
+    iterate<i, s&> shelves { show(s); };
+    shelves.set_size(1);
+
+    hashtable<Shelf> table;
+    table.insert(1, a);
+    table.insert(2, make(2));
+    table.insert(1, make(1));
+    print("table {} {}\n", table.find(1).items.size(), table.find(2).items.size());
+
+    // Nested in other structs and static arrays, and made with new.
+    Pair &p := new Pair;
+    p.shelf = a;
+    p.more[1] = a;
+    p.more[1].add("more", 4);
+    p.cells.append({ 1, 2 });
+    p.cells.append({ 3, 4 });
+    print("pair {} {} {} {}\n", p.shelf.items.size(), p.more[0].count, p.more[1].items.size(), p.cells[1][0]);
+    Pair q = p;
+    delete p;
+    print("pair {} {}\n", q.more[1].items[3].name, q.cells.size());
+
+    // References to fields, and a table of references as a field.
+    array<Item> &items := a.items;
+    items.append({ "through", 7 });
+    iterate<i, it&> a.items { a.refs.insert(it.name.hash(), it); };
+    a.refs.find("through".hash()).value = 8;
+    print("refs {} {}\n", a.items[3].value, a.refs.size());
+
+    Count count = [] (Shelf &s) { return s.items.size(); };
+    print("lambda {}\n", count(a));
+    print("{} {} {}\n", Shelf.reflect.members[1].type.name, Shelf.reflect.members[2].offset, Shelf.reflect.size);
+    Node small = { 1, { { 2 } } };
+    dump(small);
+    return 0;
+};
+
+i32 main()
+{
+    test();
+    print("allocations left {}\n", heapAllocations());
+    return 0;
+};

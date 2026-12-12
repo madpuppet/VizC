@@ -613,10 +613,11 @@ i32 useIt()
     `Item item1 = { "Dog", 5 };`, `item1 = { "Cat" };`. Lists nest for struct and array fields
     (`Person p = { { "Ada", "Lovelace" }, 36 };`), and work as array elements and as the value of
     `append`, `insert` and a hashtable's `insert`. A global struct takes a list of constants.
-  * Fields can be strings, and structs holding strings (in a field, a nested struct or a static array) own
-    them: copying the struct copies its strings, and they're freed with the struct, including when the
-    struct is an array element or hashtable item. String fields start empty and can't have a default yet.
-    A struct holding strings can't be a global or a lambda capture yet.
+  * Fields can be strings, dynamic arrays and hashtables. A struct holding any of them (in a field, a nested struct
+    or a static array) owns them: copying the struct copies them, and they're freed with the struct, including when
+    the struct is an array element or hashtable item. They start empty and can't have a default yet.
+    A struct can hold an array or hashtable of its own type (`struct Node { i32 value; array<Node> children; };`).
+    A struct that owns memory can't be a global or a lambda capture yet.
 * **Unions:** `union Name { ... };` is written like a struct, but every field starts at the same place
   (offset 0), so writing one field changes what the others read. Its size is its largest field's, rounded
   up to its strictest alignment, as a C union's is, so it can match a C union in a struct or `extern` call.
@@ -920,8 +921,8 @@ i32 useIt()
   * Elements can be numbers, bools, strings, structs or static arrays. Elements that hold strings are
     copied with the array and freed when they're removed (`set_size`, `set_capacity`, `clear`, `free`) or when
     the array is. Static arrays can be locals, globals (with a list of constants, and no strings), struct
-    fields, lambda captures (no strings) and reference parameters. Dynamic arrays can be locals, references
-    and reference parameters (`array<i32> &values`).
+    fields, lambda captures (no strings) and reference parameters. Dynamic arrays can be locals, struct fields,
+    references and reference parameters (`array<i32> &values`).
 * **Hashtables:** `hashtable<T>` holds items keyed by an `i64` hash, in no particular order.
   `hashtable<T&>` holds references to existing objects instead.
   ```c
@@ -947,8 +948,8 @@ i32 useIt()
   * Items can be numbers, bools, enums, strings, structs or static arrays. A `hashtable<T&>`'s `insert` takes a
     variable, field or element to refer to, and `find` gives the object it refers to.
   * Copies are independent (`hashtable<Item> b = a;` copies every item), and a table is freed when its block
-    ends, like a dynamic array. Hashtables can be locals, references and reference parameters
-    (`hashtable<Item> &table`), but not globals or struct fields yet.
+    ends, like a dynamic array. Hashtables can be locals, struct fields, references and reference parameters
+    (`hashtable<Item> &table`), but not globals yet.
   * A hashtable is 16 bytes like a dynamic array: the size, the capacity and a pointer to `capacity` slots,
     each holding the hash, a used flag and the item. Slots are found by linear probing, and removing an item
     moves the ones after it back, so there are no tombstones.

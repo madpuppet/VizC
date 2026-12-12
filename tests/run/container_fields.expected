@@ -1,0 +1,35 @@
+made (3, 3): item1=10 item2=20 item3=30 count 3
+made (3, 3): item1=10 item2=20 item3=30 count 3
+copy (2, 3): item1=99 item3=30 count 3
+20 5
+by value 2 3
+made (1, 1): item1=10 count 3
+made (1, 1): item1=10 count 3
+made (3, 3): item1=10 item2=20 item3=30 count 3
+made (2, 3): only=1 two=2 count 3
+listed (2, 0): p=1 q=2 count 3
+empty (0, 0): count 3
+tree 15 2
+tree 30 3
+tree 9 2
+tree 2 0
+made (2, 2): item1=10 item2=20 count 3
+made (3, 3): item1=10 item2=20 item3=30 count 3
+made (4, 4): item1=10 item2=20 item3=30 item4=40 count 3
+made (4, 4): item1=10 item2=20 item3=30 item4=40 count 3
+table 1 2
+pair 3 3 4 3
+pair more 2
+refs 8 4
+lambda 4
+array<Item> 32 72
+small = Node {
+  value: 1
+  children: [
+    [0] Node {
+      value: 2
+      children: []
+    }
+  ]
+}
+allocations left 0

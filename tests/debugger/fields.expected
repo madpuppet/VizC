@@ -1,0 +1,4 @@
+n.children       : { size=2 } [Type: array<Node>]
+n.children[0].value : 20 [Type: int]
+n.byId           : { size=1 } [Type: hashtable<i32>]
+["[7]"]          : 70 [Type: int]
