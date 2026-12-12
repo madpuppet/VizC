@@ -1,0 +1,2 @@
+// expect: a character literal holds one ASCII character or escape
+i32 x = 'é';

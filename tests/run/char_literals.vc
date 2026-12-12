@@ -1,0 +1,27 @@
+// 'x' is the integer literal 120: it takes whatever integer type is wanted, like any literal.
+u8 gSlash = '/';
+
+i32 digits(string &s)
+{
+    i32 value = 0;
+    iterate<i, c> s { if (c >= '0' && c <= '9') { value = value * 10 + cast<i32>(c - '0'); }; };
+    return value;
+};
+
+i32 main()
+{
+    print("{} {} {}\n", 'A', '\n', '\x7f');
+    print("{} {} {} {}\n", '\'', '"', '\\', '\0');
+    print("{:c}{:c} {}\n", 'o', 'k', gSlash);
+    string path = "C:\\Games\\Voyager";
+    iterate<i, c&> path { if (c == '\\') { c = gSlash; }; };
+    path.append('!');
+    print("{} {}\n", path, digits("12a34"));
+    u64 wide = 'z';
+    i8 narrow = 'z';
+    f32 ratio = 1.5;
+    print("{} {} {}\n", wide, narrow, ratio);
+    print("{} {}\n", 'a' + 1, '\xff');
+    switch (path[0]) { case 'A', 'B': print("floppy\n"); case 'C': print("disk\n"); };
+    return 0;
+};

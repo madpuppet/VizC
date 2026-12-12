@@ -79,7 +79,7 @@ and `tests/run/*.vc` are working examples. Check them when this skill doesn't co
 | `typedef H : rawptr;` | A distinct type with the base's layout (base: integer, float or `rawptr`). Never mixes with its base or another typedef without `cast<T>()` (literals still adapt). `rawptr` typedefs are C handles (`SDL_Window`): no `:=`, no `T &r := h;` |
 
 On its own, an integer literal is `i32`, or `i64`/`u64` if it's too big for `i32`. A float literal is `f64`.
-Hex literals look like `0xFF`. String escapes are `\n \t \r \0 \\ \" \'` and `\xHH`.
+Hex literals look like `0xFF`. `'x'` is the integer literal 120 (one ASCII character or escape), for `s[i] == '/'`. String escapes are `\n \t \r \0 \\ \" \'` and `\xHH`.
 
 ## Syntax by example
 
@@ -303,8 +303,8 @@ file_erase("out.txt");
 - `fprint(f, fmt, args...)` returns a `file_error_code`, and `fprint(f, s)` writes a string as it is.
 - `file_read` can fill a string directly (`string text; file_read(h, size, text, n);`).
 - A result can be ignored, as in `file_close(h);`.
-- There's no `==` on strings and there are no character literals. Use `name.lower().ends_with(".txt")`,
-  `name.hash() == "x.txt".hash()` for a whole name, or `s[i]` with a code (`46` is `.`).
+- There's no `==` on strings. Use `name.lower().ends_with(".txt")`,
+  `name.hash() == "x.txt".hash()` for a whole name, or `s[i] == '.'`.
   `examples/print_vc_files.vc` is a complete program that lists a folder and reads files.
 - `examples/sdl3/sdl3.vc` wraps part of SDL3 (externs, flag enums, `SDL_Event` as a union, typedef handles such as `SDL_Window`) and
   `examples/sdl3/sdl3_ttf.vc` wraps SDL3_ttf's text engine for drawing text, and

@@ -1229,6 +1229,9 @@ i32 useIt()
   size 0 with no buffer. `+=` grows the buffer by doubling, like `append`.
   * `+` joins strings and literals in any mix: `"hello " + name + "\n"`. `+=` appends.
   * Escapes: `\n \t \r \0 \\ \" \'` and `\xHH`.
+  * A character literal such as `'x'` or `'\n'` is another way to write the character's number (120, 10), so it's an integer
+    literal and takes the type it's used with: `if (s[i] == '/') { ... };`, `s.append('!');`. It holds one ASCII character or
+    escape. `print` shows it as a number unless the format is `{:c}`.
   * Every string owns its buffer. `string b = a;` and `b = a;` copy it, and a string's buffer is freed when its
     block ends or its function returns. Temporaries, like the middle of `"a" + s + "b"` or a string built for a
     `string&` argument, are freed straight away (or when the statement ends, if the function returns a reference).

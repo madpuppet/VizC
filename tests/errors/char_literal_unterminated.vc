@@ -1,0 +1,2 @@
+// expect: unterminated character literal
+i32 x = 'a;

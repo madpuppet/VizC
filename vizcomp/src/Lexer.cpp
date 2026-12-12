@@ -153,7 +153,7 @@ Token Lexer::next() {
         (c == '.' && std::isdigit(static_cast<unsigned char>(peek(1)))))
         return lexNumber();
     if (std::isalpha(static_cast<unsigned char>(c)) || c == '_') return lexIdentOrKeyword();
-    if (c == '"') return lexString();
+    if (c == '"' || c == '\'') return lexString(c);
 
     advance();
     t.text = std::string(1, c);
@@ -291,8 +291,8 @@ Token Lexer::lexNumber() {
     return t;
 }
 
-// "text" with escapes \n \t \r \0 \\ \" \' and \xHH.
-Token Lexer::lexString() {
+// "text" with escapes \n \t \r \0 \\ \" \' and \xHH. With ' as the quote, one character: 'x' is the integer literal 120.
+Token Lexer::lexString(char quote) {
     Token t;
     t.loc = loc_;
     t.kind = Tok::StringLit;
@@ -301,11 +301,13 @@ Token Lexer::lexString() {
     for (;;) {
         char c = peek();
         if (c == '\0' || c == '\n') {
-            diag_.error(t.loc, "unterminated string literal");
-            break;
+            diag_.error(t.loc, quote == '"' ? "unterminated string literal" : "unterminated character literal");
+            t.text = src_.substr(start, pos_ - start);
+            if (quote == '\'') t.kind = Tok::IntLit;
+            return t;
         }
         advance();
-        if (c == '"') break;
+        if (c == quote) break;
         if (c != '\\') {
             t.strValue += c;
             continue;
@@ -333,10 +335,17 @@ Token Lexer::lexString() {
             t.strValue += static_cast<char>(v);
             break;
         }
-        default: diag_.error(escLoc, std::string("unknown escape '\\") + e + "' in string literal");
+        default: diag_.error(escLoc, std::string("unknown escape '\\") + e + (quote == '"' ? "' in string literal" : "' in character literal"));
+                 t.strValue += e;
         }
     }
     t.text = src_.substr(start, pos_ - start);
+    if (quote == '\'') {
+        if (t.strValue.size() != 1 || (static_cast<unsigned char>(t.strValue[0]) >= 0x80 && t.text[1] != '\\'))
+            diag_.error(t.loc, "a character literal holds one ASCII character or escape, as in 'x' or '\\n'; use a string for " + t.text);
+        t.kind = Tok::IntLit;
+        t.intValue = t.strValue.empty() ? 0 : static_cast<unsigned char>(t.strValue[0]);
+    }
     return t;
 }
 

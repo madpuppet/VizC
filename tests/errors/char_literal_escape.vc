@@ -1,0 +1,2 @@
+// expect: unknown escape '\q' in character literal
+i32 x = '\q';
