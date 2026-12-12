@@ -1,0 +1,44 @@
+// A reference field can refer to a handle (a typedef of rawptr), a rawptr, a pointer or an interface value: := makes
+// the field refer to that variable, as it does for any other type. C structs that point at handles need this.
+typedef Handle : rawptr;
+interface Named { i32 id(); };
+struct Thing : Named { i32 n; i32 id() { return n; }; };
+
+struct Info
+{
+    Handle &handles;
+    rawptr &raw;
+    pointer &ptr;
+    Named &named;
+};
+
+i32 main()
+{
+    Handle h = cast<Handle>(cast<rawptr>(4096));
+    i32 x = 5;
+    rawptr r := x;
+    pointer p := x;
+    Thing thing = { 7 };
+    Named named := thing;
+
+    Info info;
+    print("{}\n", info.handles.valid);
+    info.handles := h;
+    info.raw := r;
+    info.ptr := p;
+    info.named := named;
+
+    // Changing the variable shows through the field, and the other way round.
+    h = cast<Handle>(cast<rawptr>(8192));
+    print("{}\n", info.handles == h);
+    info.handles = nullptr;
+    print("{}\n", h == nullptr);
+
+    i32 y = 6;
+    r := y;
+    p := y;
+    i32 &viaRaw := info.raw;
+    i32 &viaPointer := info.ptr;
+    print("{} {} {}\n", viaRaw, viaPointer, info.named.id());
+    return 0;
+};

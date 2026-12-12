@@ -1624,13 +1624,14 @@ void Sema::checkStmt(Stmt& s) {
         if (a.compound.empty()) checkExpr(a.value); // a compound value is checked once the target is known good
         if (!a.target->type) break;
         if (a.isBind && (a.target->type->isPointer() || a.target->type->isRawPtr()) && isLValue(*a.target) &&
+            !isRefField(*a.target) && // (a T& field whose T is one of these: re-pointed below)
             !(a.target->kind == ExprKind::VarRef && static_cast<VarRefExpr&>(*a.target).sym &&
               static_cast<VarRefExpr&>(*a.target).sym->isRef)) {
             // p := object; points p at it (a pointer or rawptr field or element too)
             bindPointer(a.value, "the " + a.target->type->name, a.target->type->isRawPtr(), a.target->type);
             break;
         }
-        if (a.isBind && a.target->type->isInterface() && isLValue(*a.target) &&
+        if (a.isBind && a.target->type->isInterface() && !isRefField(*a.target) && isLValue(*a.target) &&
             !(a.target->kind == ExprKind::VarRef && static_cast<VarRefExpr&>(*a.target).sym &&
               static_cast<VarRefExpr&>(*a.target).sym->isRef)) {
             bindInterface(a.value, a.target->type, "the " + a.target->type->name); // s := object; (a field or element too)
