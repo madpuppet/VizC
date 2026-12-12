@@ -1,0 +1,109 @@
+// Structs and static arrays are zeroed, given their defaults and copied as memory, so large ones compile quickly
+// (as single LLVM values, this file took minutes at -O2) and every way of copying one still gives a whole copy.
+
+struct Cell {
+    i32 hp = 7;
+    f32 speed = 1.5;
+    u8 tag;
+    bool alive = true;
+};
+
+struct Grid {
+    i32 id;
+    array<Cell, 5000> cells;      // defaults that aren't zero, in a loop
+    array<i32, 5000> zeros;
+    array<array<Cell, 3>, 6> nested;
+    i32 last = 99;
+};
+
+struct Names {
+    string name;
+    array<Cell, 8> cells;
+    i32 n = 3;
+};
+
+function i32 Get();
+struct Pair { i32 a; i32 b; };
+union Either { i32 whole; array<i32, 4> parts; };
+
+i32 sum(Grid &g) {
+    i32 total = g.id + g.last;
+    iterate<i, c> g.cells { if (c.alive) { total += c.hp; }; };
+    iterate<i, z> g.zeros { total += z; };
+    iterate<i, row> g.nested { iterate<j, c> row { total += c.hp; }; };
+    return total;
+};
+
+Grid make(i32 id) {
+    Grid g;
+    g.id = id;
+    g.cells[4999].hp = 1000;
+    return g;
+};
+
+i32 changeAndPick(array<Pair> &a) {
+    a[0].a = 50;
+    countup<i> 0..99 { a.append({ i, i }); };   // moves the buffer
+    return 1;
+};
+
+i32 main() {
+    Grid local;
+    print("defaults {} {} {}\n", sum(local), local.cells[4999].speed, local.nested[5][2].alive);
+
+    Grid &heap := new Grid;
+    print("new {}\n", sum(heap));
+    heap = make(5);
+    print("call result {}\n", sum(heap));
+    local = heap;
+    heap.cells[4999].hp = 0;
+    print("copied {} {}\n", sum(local), sum(heap));
+    local = local;
+    print("to itself {}\n", sum(local));
+    delete heap;
+
+    Grid listed = { 1 };
+    print("list {}\n", sum(listed));
+
+    // Arrays of structs: append, insert, iterate by copy, and an element of the array itself.
+    array<Pair> a;
+    a.append({ 1, 2 });
+    a.append(a[0]);
+    a[1].b = 20;
+    a.insert(0, a[1]);
+    iterate<i, p> a { p.a = 0; print("{} {} {}\n", i, p.b, a[i].a); };
+
+    // The value is read before the target's index is worked out, even when that changes it.
+    a[changeAndPick(a)] = a[0];
+    print("order {} {} {}\n", a[0].a, a[1].a, a[1].b);
+
+    array<Pair, 3> fixed = { { 1, 2 }, { 3, 4 }, { 5, 6 } };
+    fixed[0] = fixed[2];
+    array<Pair, 3> copy = fixed;
+    fixed[0].a = -1;
+    print("fixed {} {} {}\n", copy[0].a, copy[1].a, copy[2].b);
+
+    hashtable<Pair> t;
+    t.insert(1, copy[1]);
+    t.insert(2, t.find(1));
+    print("table {}\n", t.find(2).b);
+
+    // Captured by value.
+    Pair captured = copy[2];
+    Get get = [captured] i32 () { return captured.a + captured.b; };
+    captured.a = 100;
+    print("captured {}\n", get());
+
+    // Structs that own memory, and unions.
+    Names n;
+    n.name = "first";
+    n.cells[7].hp = 70;
+    Names m = n;
+    m.name += "!";
+    print("{} {} {} {} {}\n", n.name, m.name, m.cells[7].hp, m.cells[0].hp, m.n);
+    Either e;
+    e.parts = { 1, 2, 3, 4 };
+    Either f = e;
+    print("union {} {}\n", f.whole, f.parts[3]);
+    return 0;
+};

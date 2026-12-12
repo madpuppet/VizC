@@ -94,6 +94,10 @@ private:
     void emitDrop(const std::string& p, const Type* t);
     void emitClone(const std::string& dst, const std::string& src, const Type* t);
     void emitMove(const std::string& dst, const std::string& src, const Type* t);
+    void emitCopy(const std::string& dst, const std::string& src, const Type* t, bool overlap = false);
+    void emitZero(const std::string& dst, const Type* t);
+    void emitDefaultInto(const std::string& dst, const Type* t);
+    void emitNonZeroDefaults(const std::string& dst, const Type* t);
     std::string dropFn(const Type* t);  // "null", a runtime function or a generated @vizc.drop.N
     std::string cloneFn(const Type* t); // "null", a runtime function or a generated @vizc.clone.N
     void emitHelpers();

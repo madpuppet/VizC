@@ -2,6 +2,7 @@
 #include "Sema.h"
 #include <algorithm>
 #include <cinttypes>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -25,6 +26,24 @@ static const char* kEmptyFn =
 
 static std::string fieldDefault(const FieldDecl& f);
 static std::string constText(const ConstValue& cv, const Type* t);
+static bool isZeroField(const FieldDecl& f);
+
+// Whether a value of type t starts with every byte 0.
+static bool isZeroDefault(const Type* t) {
+    if (t->isFunction()) return false;
+    if (t->isArray()) return isZeroDefault(t->elem);
+    if (!t->isStruct() || t->structDecl->isUnion) return true;
+    for (auto& f : t->structDecl->fields)
+        if (!isZeroField(f)) return false;
+    return true;
+}
+
+static bool isZeroField(const FieldDecl& f) {
+    if (f.type.isRef) return true;
+    ConstValue cv;
+    if (f.init && evalConstant(*f.init, cv, nullptr)) return cv.isFloat ? cv.f == 0 && !std::signbit(cv.f) : cv.i == 0;
+    return isZeroDefault(f.type.type);
+}
 
 static std::string defaultValue(const Type* t) {
     if (t->isFunction()) return kEmptyFn;
@@ -32,14 +51,14 @@ static std::string defaultValue(const Type* t) {
         t->isSync() || t->isInterface())
         return "zeroinitializer"; // empty: size 0, no buffer (a pointer: points at nothing; a file: not open)
     if (t->isArray()) { // every element starts at its default; all-zero elements need no list
+        if (isZeroDefault(t->elem)) return "zeroinitializer";
         std::string d = defaultValue(t->elem);
-        if (d == "0" || d == "0.0" || d == "zeroinitializer") return "zeroinitializer";
         std::string s = "[";
         for (uint64_t i = 0; i < t->count; ++i) s += (i ? ", " : "") + t->elem->llvmName + " " + d;
         return s + "]";
     }
     if (!t->isStruct()) return t->isFloat() ? "0.0" : "0";
-    if (t->structDecl->isUnion) return "zeroinitializer"; // a union starts with every byte 0
+    if (isZeroDefault(t)) return "zeroinitializer"; // and so does a union, always
     std::string s = "{ ";
     const StructDecl* sd = t->structDecl;
     for (size_t i = 0; i < sd->fields.size(); ++i)
@@ -60,6 +79,24 @@ static std::string constText(const ConstValue& cv, const Type* t) {
     if (cv.isFloat) return llvmDouble(cv.f);
     if (t && t->isRawPtr()) return cv.i == 0 ? std::string("null") : "inttoptr (i64 " + std::to_string(cv.i) + " to ptr)";
     return std::to_string(cv.i);
+}
+
+static bool isAggregate(const Type* t) { return t->isStruct() || t->isArray(); }
+
+// Whether working out e's value or address might call a function of the program's.
+static bool mayCall(const Expr& e) {
+    switch (e.kind) {
+    case ExprKind::IntLit:
+    case ExprKind::EnumValue:
+    case ExprKind::VarRef:
+    case ExprKind::This: return false;
+    case ExprKind::Member: return mayCall(*static_cast<const MemberExpr&>(e).object);
+    case ExprKind::Index: return mayCall(*static_cast<const IndexExpr&>(e).object) || mayCall(*static_cast<const IndexExpr&>(e).index);
+    case ExprKind::Unary: return mayCall(*static_cast<const UnaryExpr&>(e).operand);
+    case ExprKind::Cast: return mayCall(*static_cast<const CastExpr&>(e).operand);
+    case ExprKind::Binary: return mayCall(*static_cast<const BinaryExpr&>(e).lhs) || mayCall(*static_cast<const BinaryExpr&>(e).rhs);
+    default: return true;
+    }
 }
 
 // i8/i16 values are extended to 32 bits at calls, as the C ABI expects (needed on non-Windows targets).
@@ -178,7 +215,9 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
     out_ << "declare void @vizc_each_drop(ptr, i64, i64, ptr)\n"
             "declare void @vizc_each_clone(ptr, ptr, i64, i64, ptr)\n"
             "declare void @vizc_sort(ptr, i64, i64, ptr, ptr)\n"
-            "declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)\n\n";
+            "declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)\n"
+            "declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)\n"
+            "declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)\n\n";
 
     // String literals: a constant holds the bytes (plus a 0 that is never counted in a string's size).
     if (m.usesStrings) {
@@ -782,7 +821,7 @@ void IrGen::emitStmt(const Stmt& s) {
         // Locals without an initialiser start at their type's default: zero, empty, or a struct's field defaults.
         if (d.init && d.initIsBind) emitPointerBind(*d.init, d.sym.irName, t->isRawPtr()); // pointer p := object;
         else if (d.init) emitValueInto(*d.init, d.sym.irName);
-        else body_ << "  store " << t->llvmName << " " << defaultValue(t) << ", ptr " << d.sym.irName << alignSuffix(t) << "\n";
+        else emitDefaultInto(d.sym.irName, t);
         if (needsDrop(t)) owned_.back().push_back({d.sym.irName, t}); // freed when its block ends
         break;
     }
@@ -830,6 +869,19 @@ void IrGen::emitStmt(const Stmt& s) {
             std::string dst = emitAddr(*a.target);
             if (needsDrop(t)) emitDrop(dst, t);
             emitMove(dst, tmpv, t);
+            break;
+        }
+        if (isAggregate(t)) {
+            // The value is worked out before the target's address. If that address takes a call, which could
+            // change the value or move the array it's in, the value is copied aside first.
+            std::string src;
+            if (!isStructCall(*a.value) && mayCall(*a.target)) {
+                src = tempSlot(t);
+                emitValueInto(*a.value, src);
+            } else
+                src = emitAddr(*a.value);
+            std::string dst = emitAddr(*a.target);
+            emitCopy(dst, src, t, true); // a = a, or two fields of a union
             break;
         }
         std::string v = emitExpr(*a.value);
@@ -885,9 +937,8 @@ void IrGen::emitStmt(const Stmt& s) {
             if (local && needsDrop(t) && !local->isRef && (local->storage == VarSymbol::Storage::Local ||
                                                            local->storage == VarSymbol::Storage::Param)) {
                 // return v; moves a local out: its bytes are copied, and it's left empty, so freeing it frees nothing
-                body_ << "  call void @llvm.memcpy.p0.p0.i64(ptr " << dst << ", ptr " << local->irName << ", i64 "
-                      << typeSize(t) << ", i1 false)\n";
-                body_ << "  store " << t->llvmName << " zeroinitializer, ptr " << local->irName << alignSuffix(t) << "\n";
+                emitCopy(dst, local->irName, t);
+                emitZero(local->irName, t);
             } else {
                 emitValueInto(*r.value, dst); // a copy (cloning what it owns), a { ... } list, or a call's result
             }
@@ -1240,7 +1291,7 @@ std::string IrGen::emitNew(const NewExpr& n) {
     else
         body_ << "  " << p << " = call ptr @vizc_new(i64 " << size << ")\n";
     if (n.init) emitValueInto(*n.init, p);
-    else body_ << "  store " << t->llvmName << " " << defaultValue(t) << ", ptr " << p << alignSuffix(t) << "\n";
+    else emitNonZeroDefaults(p, t); // the runtime zeroed the rest
     return p;
 }
 
@@ -1495,8 +1546,7 @@ std::string IrGen::emitDebugBuiltin(const CallExpr& c) {
         else if (x.addressable()) addr = addrNoRefCheck(x);
         else {
             addr = tempSlot(x.type);
-            std::string v = emitExpr(x);
-            body_ << "  store " << x.type->llvmName << " " << v << ", ptr " << addr << alignSuffix(x.type) << "\n";
+            emitValueInto(x, addr);
         }
         std::string label = c.label.empty() ? "null" : message(c.label);
         body_ << "  call void @vizc_dump(ptr " << addr << ", ptr " << reflectName(x.type) << ", ptr " << label << ")\n";
@@ -2086,11 +2136,10 @@ void IrGen::emitLambdaInto(const LambdaExpr& l, const std::string& dst) {
     }
     for (auto& c : l.captures) {
         if (!c.value) continue;
-        std::string v = emitExpr(*c.value);
         std::string p = tmp();
         body_ << "  " << p << " = getelementptr inbounds " << l.envType << ", ptr " << env << ", i32 0, i32 "
               << c.sym.captureIndex << "\n";
-        body_ << "  store " << c.sym.type->llvmName << " " << v << ", ptr " << p << alignSuffix(c.sym.type) << "\n";
+        emitValueInto(*c.value, p);
     }
     std::string destroyPtr = bytePtr(dst, 16);
     body_ << "  store ptr @vizc_fn_destroy, ptr " << destroyPtr << ", align 8\n";
@@ -2166,7 +2215,7 @@ void IrGen::emitArrayMethod(const MethodCallExpr& c) {
         // The value is computed first, so it may read the array (a.append(a[0])) before the buffer moves.
         std::string index = c.arrayMethod == AM::Insert ? emitExpr(*c.args[0]) : "";
         const Expr& item = *c.args.back();
-        bool built = needsDrop(et) || item.kind == ExprKind::InitList; // built aside, then moved into its slot
+        bool built = isAggregate(et) || needsDrop(et) || item.kind == ExprKind::InitList; // built aside, then moved into its slot
         std::string v;
         if (built) {
             v = tempSlot(et);
@@ -2500,6 +2549,10 @@ void IrGen::emitValueInto(const Expr& e, const std::string& dst) {
         emitClone(dst, emitAddr(e), t);
         return;
     }
+    if (isAggregate(t)) {
+        emitCopy(dst, emitAddr(e), t);
+        return;
+    }
     std::string v = emitExpr(e);
     body_ << "  store " << t->llvmName << " " << v << ", ptr " << dst << alignSuffix(t) << "\n";
 }
@@ -2528,7 +2581,7 @@ void IrGen::emitPointerBind(const Expr& e, const std::string& dst, bool raw) {
 // { a, b }: the struct's defaults first, then each listed field in order.
 void IrGen::emitStructInto(const InitListExpr& l, const std::string& dst) {
     const Type* t = l.type;
-    body_ << "  store " << t->llvmName << " " << defaultValue(t) << ", ptr " << dst << alignSuffix(t) << "\n";
+    emitDefaultInto(dst, t);
     for (size_t i = 0; i < l.items.size(); ++i) {
         if (t->structDecl->fields[i].type.isRef) { // a reference field: the item's address
             std::string target = addrNoRefCheck(*l.items[i]);
@@ -2550,8 +2603,83 @@ std::string IrGen::fieldAddr(const Type* t, const std::string& base, size_t inde
     return p;
 }
 
+// Structs and static arrays are always zeroed and copied as memory, never as one LLVM value: clang's optimiser
+// splits such a value into its every field and element, and takes minutes over one of a few hundred KB.
+
+// Copies the bytes of the value at src to dst. Unless `overlap`, they're separate or the same object.
+void IrGen::emitCopy(const std::string& dst, const std::string& src, const Type* t, bool overlap) {
+    if (!typeSize(t)) return;
+    std::string al = "ptr align " + std::to_string(typeAlign(t)) + " ";
+    body_ << "  call void @llvm." << (overlap ? "memmove" : "memcpy") << ".p0.p0.i64(" << al << dst << ", " << al << src
+          << ", i64 " << typeSize(t) << ", i1 false)\n";
+}
+
+void IrGen::emitZero(const std::string& dst, const Type* t) {
+    if (!typeSize(t)) return;
+    body_ << "  call void @llvm.memset.p0.i64(ptr align " << typeAlign(t) << " " << dst << ", i8 0, i64 " << typeSize(t)
+          << ", i1 false)\n";
+}
+
+// Gives the object at dst its type's default value.
+void IrGen::emitDefaultInto(const std::string& dst, const Type* t) {
+    if (isAggregate(t)) {
+        emitZero(dst, t);
+        emitNonZeroDefaults(dst, t);
+    } else
+        body_ << "  store " << t->llvmName << " " << defaultValue(t) << ", ptr " << dst << alignSuffix(t) << "\n";
+}
+
+// The same, where every byte at dst is already 0.
+void IrGen::emitNonZeroDefaults(const std::string& dst, const Type* t) {
+    if (isZeroDefault(t)) return;
+    if (t->isStruct()) {
+        auto& fields = t->structDecl->fields;
+        for (size_t i = 0; i < fields.size(); ++i) {
+            if (isZeroField(fields[i])) continue;
+            const Type* ft = fields[i].type.type;
+            std::string p = fieldAddr(t, dst, i);
+            if (isAggregate(ft)) emitNonZeroDefaults(p, ft);
+            else body_ << "  store " << ft->llvmName << " " << fieldDefault(fields[i]) << ", ptr " << p << alignSuffix(ft) << "\n";
+        }
+        return;
+    }
+    if (!t->isArray()) {
+        body_ << "  store " << t->llvmName << " " << defaultValue(t) << ", ptr " << dst << alignSuffix(t) << "\n";
+        return;
+    }
+    if (t->count <= 4) {
+        for (uint64_t i = 0; i < t->count; ++i) {
+            std::string p = tmp();
+            body_ << "  " << p << " = getelementptr inbounds " << t->llvmName << ", ptr " << dst << ", i64 0, i64 " << i << "\n";
+            emitNonZeroDefaults(p, t->elem);
+        }
+        return;
+    }
+    std::string before = curBlock_, loop = newLabel("default.elem"), done = newLabel("default.done");
+    std::string i = tmp(), next = tmp(), p = tmp(), more = tmp();
+    std::ostringstream outer; // the phi names the block the pass ends in, known only once its body is made
+    outer.swap(body_);
+    startBlock(loop);
+    std::string label = body_.str();
+    body_.str("");
+    body_ << "  " << p << " = getelementptr inbounds " << t->llvmName << ", ptr " << dst << ", i64 0, i64 " << i << "\n";
+    emitNonZeroDefaults(p, t->elem);
+    body_ << "  " << next << " = add nuw nsw i64 " << i << ", 1\n";
+    body_ << "  " << more << " = icmp ult i64 " << next << ", " << t->count << "\n";
+    body_ << "  br i1 " << more << ", label %" << loop << ", label %" << done << "\n";
+    std::string pass = body_.str();
+    outer.swap(body_);
+    body_ << "  br label %" << loop << "\n" << label;
+    body_ << "  " << i << " = phi i64 [ 0, %" << before << " ], [ " << next << ", %" << curBlock_ << " ]\n" << pass;
+    startBlock(done);
+}
+
 // Moves the value at src to dst (a byte copy: src must not be dropped afterwards).
 void IrGen::emitMove(const std::string& dst, const std::string& src, const Type* t) {
+    if (isAggregate(t)) {
+        emitCopy(dst, src, t);
+        return;
+    }
     std::string v = tmp();
     body_ << "  " << v << " = load " << t->llvmName << ", ptr " << src << alignSuffix(t) << "\n";
     body_ << "  store " << t->llvmName << " " << v << ", ptr " << dst << alignSuffix(t) << "\n";
@@ -2706,7 +2834,7 @@ std::string IrGen::emitHashMethod(const MethodCallExpr& c) {
         std::string h = emitExpr(*c.args[0]);
         const Expr& item = *c.args[1];
         std::string v;
-        bool built = !ht->elemIsRef && (needsDrop(et) || item.kind == ExprKind::InitList);
+        bool built = !ht->elemIsRef && (isAggregate(et) || needsDrop(et) || item.kind == ExprKind::InitList);
         if (ht->elemIsRef) v = emitAddr(item); // the address to refer to
         else if (built) {
             v = tempSlot(et);

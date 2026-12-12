@@ -1,0 +1,15 @@
+defaults 35225 1.5 true
+new 35225
+call result 36223
+copied 36223 35223
+to itself 36223
+list 35226
+0 20 1
+1 2 1
+2 20 1
+order 50 1 20
+fixed 5 3 6
+table 4
+captured 11
+first first! 70 7 3
+union 1 4
