@@ -1,4 +1,0 @@
-// expect: global variables can't hold function values yet; use a local variable
-function i32 Callback(i32);
-Callback gcb;
-i32 main() { return 0; };

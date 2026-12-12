@@ -1,0 +1,14 @@
+// flags: --debug
+// cdb: bp `globals.vc:{end}`; g; dx gTitle; dx gWords; dx gWords[1]; dx gIds; q
+// Global strings, arrays and hashtables show their contents, in their starting buffers and after growing.
+string gTitle = "Voyager";
+array<string> gWords = { "one", "two" };
+hashtable<i32> gIds;
+
+i32 main()
+{
+    gIds.insert(7, 70);
+    gWords[1] += " more";
+    print("{}\n", gTitle); // @end
+    return 0;
+};

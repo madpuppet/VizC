@@ -184,6 +184,13 @@ static void rt_free(void* p) {
     __atomic_fetch_sub(&rt_live_blocks, 1, __ATOMIC_RELAXED);
 }
 
+/* Frees a string's or an array's buffer. A global that starts with a value (string g = "hi";) has its bytes in the
+   program's own writable data, not on the heap, and a capacity of 0 says so: it can be changed in place, anything
+   that needs room moves it to the heap first, and it's never freed. */
+static void rt_free_buffer(void* data, i32 capacity) {
+    if (capacity > 0) rt_free(data);
+}
+
 /* dst = len bytes, where dst holds nothing. */
 void vizc_str_set(vizc_str* dst, const char* bytes, u64 len) {
     dst->size = 0;
@@ -208,7 +215,7 @@ void vizc_str_append(vizc_str* dst, const char* bytes, u64 len) {
         char* buf = (char*)rt_alloc(cap);
         if (dst->size > 0) memcpy(buf, dst->data, (usize)dst->size);
         memcpy(buf + dst->size, bytes, (usize)len); /* before the old buffer goes: bytes may be in it (s += s) */
-        rt_free(dst->data);
+        rt_free_buffer(dst->data, dst->capacity);
         dst->data = buf;
         dst->capacity = (i32)cap;
     } else {
@@ -221,7 +228,7 @@ void vizc_str_append_str(vizc_str* dst, const vizc_str* src) { vizc_str_append(d
 
 /* Frees the buffer and leaves the empty string. */
 void vizc_str_release(vizc_str* s) {
-    rt_free(s->data);
+    rt_free_buffer(s->data, s->capacity);
     s->data = 0;
     s->size = 0;
     s->capacity = 0;
@@ -558,7 +565,7 @@ void vizc_arr_copy(vizc_arr* dst, const vizc_arr* src, u64 elemSize, vizc_clone_
 /* Drops the elements, frees the buffer and leaves an empty array. */
 void vizc_arr_release(vizc_arr* a, u64 elemSize, vizc_drop_fn drop) {
     vizc_each_drop(a->data, (u64)a->size, elemSize, drop);
-    rt_free(a->data);
+    rt_free_buffer(a->data, a->capacity);
     a->data = 0;
     a->size = 0;
     a->capacity = 0;
@@ -583,7 +590,7 @@ static void arr_realloc(vizc_arr* a, i32 capacity, u64 elemSize, vizc_drop_fn dr
         buf = rt_alloc((u64)capacity * elemSize);
         if (a->size > 0) memcpy(buf, a->data, (usize)((u64)a->size * elemSize));
     }
-    rt_free(a->data);
+    rt_free_buffer(a->data, a->capacity);
     a->data = buf;
     a->capacity = capacity;
 }
@@ -631,8 +638,8 @@ void* vizc_arr_insert_slot(vizc_arr* a, i32 index, u64 elemSize) {
         rt_write(")\n", 2);
         ExitProcess(3);
     }
-    if (a->size == a->capacity) {
-        i32 grown = a->capacity * 2;
+    if (a->size >= a->capacity) {
+        i32 grown = a->size * 2;
         arr_realloc(a, grown < 4 ? 4 : grown, elemSize, 0);
     }
     u8* slot = (u8*)a->data + (u64)index * elemSize;
@@ -893,7 +900,7 @@ void* vizc_str_cstr(vizc_str* s) {
         if (cap < 16) cap = 16;
         char* buf = (char*)rt_alloc(cap);
         memcpy(buf, s->data, (usize)s->size);
-        rt_free(s->data);
+        rt_free_buffer(s->data, s->capacity);
         s->data = buf;
         s->capacity = (i32)cap;
     }

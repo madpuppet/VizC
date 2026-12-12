@@ -1,0 +1,4 @@
+// expect: a global array needs a { ... } list of constants
+array<i32> a = { 1 };
+array<i32> b = a;
+i32 main() { return 0; };

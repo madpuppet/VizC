@@ -24,6 +24,20 @@ std::string llvmDouble(double d) {
 static const char* kEmptyFn =
     "{ [16 x i8] c\"\\00\\00\\00\\00\\00\\00\\00\\00\\00\\00\\00\\00\\00\\00\\00\\FF\", ptr null, ptr @vizc_fn_empty }";
 
+// Bytes as they're written inside c"...".
+static std::string irBytes(const std::string& bytes) {
+    std::string out;
+    for (unsigned char ch : bytes) {
+        if (ch >= 32 && ch < 127 && ch != '"' && ch != '\\') out += static_cast<char>(ch);
+        else {
+            char buf[4];
+            std::snprintf(buf, sizeof buf, "\\%02X", ch);
+            out += buf;
+        }
+    }
+    return out;
+}
+
 static std::string fieldDefault(const FieldDecl& f);
 static std::string constText(const ConstValue& cv, const Type* t);
 static bool isZeroField(const FieldDecl& f);
@@ -222,16 +236,8 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
     // String literals: a constant holds the bytes (plus a 0 that is never counted in a string's size).
     if (m.usesStrings) {
         for (auto* s : m.strings) {
-            out_ << s->irName << " = private unnamed_addr constant [" << s->value.size() + 1 << " x i8] c\"";
-            for (unsigned char ch : s->value) {
-                if (ch >= 32 && ch < 127 && ch != '"' && ch != '\\') out_ << ch;
-                else {
-                    char buf[4];
-                    std::snprintf(buf, sizeof buf, "\\%02X", ch);
-                    out_ << buf;
-                }
-            }
-            out_ << "\\00\", align 1\n";
+            out_ << s->irName << " = private unnamed_addr constant [" << s->value.size() + 1 << " x i8] c\""
+                 << irBytes(s->value) << "\\00\", align 1\n";
         }
         out_ << "declare void @vizc_str_set(ptr, ptr, i64)\n"
                 "declare void @vizc_str_copy(ptr, ptr)\n"
@@ -579,11 +585,7 @@ void IrGen::emitGlobal(const GlobalVarDecl& g) {
         return;
     }
     std::string init = defaultValue(t);
-    if (g.init && g.init->kind == ExprKind::InitList) init = constInit(*g.init, t);
-    else if (g.init) {
-        ConstValue cv;
-        if (evalConstant(*g.init, cv, &diag_)) init = constText(cv, t);
-    }
+    if (g.init) init = constInit(*g.init, t);
     out_ << g.sym.irName << " = " << linkage << t->llvmName << " " << init << comdat << alignSuffix(t) << dbgGlobal(g)
          << "\n";
 }
@@ -1957,6 +1959,14 @@ std::string IrGen::emitExpr(const Expr& e) {
             std::string p = tmp(), v = tmp();
             body_ << "  " << p << " = getelementptr inbounds %vizc.arr, ptr " << base << ", i32 0, i32 " << m.arrayProp << "\n";
             body_ << "  " << v << " = load i32, ptr " << p << ", align 4\n";
+            if (m.arrayProp == 1 && !at->isHashTable()) { // a global's starting buffer holds its size, and says 0
+                std::string sp = tmp(), size = tmp(), big = tmp(), cap = tmp();
+                body_ << "  " << sp << " = getelementptr inbounds %vizc.arr, ptr " << base << ", i32 0, i32 0\n"
+                      << "  " << size << " = load i32, ptr " << sp << ", align 4\n"
+                      << "  " << big << " = icmp sgt i32 " << size << ", " << v << "\n"
+                      << "  " << cap << " = select i1 " << big << ", i32 " << size << ", i32 " << v << "\n";
+                return cap;
+            }
             return v;
         }
         std::string addr = emitAddr(e);
@@ -2385,7 +2395,17 @@ void IrGen::emitDynArrayInto(const InitListExpr& l, const std::string& dst) {
     }
 }
 
-// The constant for a global array's { ... } initialiser.
+// The starting buffer of a global string or dynamic array: ordinary writable data in the program. Returns the value
+// holding it: size count and capacity 0, which tells the runtime that the buffer isn't a heap block (see
+// rt_free_buffer). So globals need no code before main, whatever they hold.
+std::string IrGen::globalBuffer(size_t count, const std::string& type, const std::string& init, unsigned align) {
+    if (count == 0) return "zeroinitializer";
+    std::string name = "@vizc.gbuf." + std::to_string(++globalBuffers_), n = std::to_string(count);
+    out_ << name << " = private global [" << n << " x " << type << "] " << init << ", align " << align << "\n";
+    return "{ i32 " + n + ", i32 0, ptr " + name + " }";
+}
+
+// The constant for a global's initialiser, or for a part of its { ... } list.
 std::string IrGen::constInit(const Expr& e, const Type* t) {
     if (e.kind == ExprKind::InitList && t->kind == TypeKind::Semaphore) { // a global semaphore = { count, max }
         auto& l = static_cast<const InitListExpr&>(e);
@@ -2411,7 +2431,16 @@ std::string IrGen::constInit(const Expr& e, const Type* t) {
         std::string s = "[";
         for (size_t i = 0; i < l.items.size(); ++i)
             s += (i ? ", " : "") + t->elem->llvmName + " " + constInit(*l.items[i], t->elem);
-        return s + "]";
+        s += "]";
+        return t->isDynArray() ? globalBuffer(l.items.size(), t->elem->llvmName, s, std::max(8u, typeAlign(t->elem))) : s;
+    }
+    if (e.kind == ExprKind::StringLit) {
+        auto& bytes = static_cast<const StringLitExpr&>(e).value;
+        return globalBuffer(bytes.size(), "i8", "c\"" + irBytes(bytes) + "\"", 1);
+    }
+    if (e.kind == ExprKind::Lambda) { // it captures nothing (Sema), so only its code is stored
+        std::string s = kEmptyFn;
+        return s.replace(s.find("@vizc_fn_empty"), 14, static_cast<const LambdaExpr&>(e).fn->irName);
     }
     ConstValue cv;
     if (!evalConstant(e, cv, &diag_)) return "zeroinitializer";

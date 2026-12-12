@@ -1,0 +1,5 @@
+// expect: a global function value must start with a lambda
+function i32 F(i32);
+F a = [] (i32 x) { return x; };
+F b = a;
+i32 main() { return 0; };

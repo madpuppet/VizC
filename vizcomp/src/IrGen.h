@@ -115,6 +115,8 @@ private:
     void emitDynArrayInto(const InitListExpr& l, const std::string& dst); // dynamic array at dst (holds nothing)
     void boundsCheck(const std::string& idx, const std::string& count);
     std::string constInit(const Expr& e, const Type* t);
+    std::string globalBuffer(size_t count, const std::string& type, const std::string& init, unsigned align);
+    int globalBuffers_ = 0;
     std::string callArg(const Param& p, const Expr& arg, std::vector<std::string>& temps);
     std::string tmp();
     std::string alignSuffix(const Type* t) const;

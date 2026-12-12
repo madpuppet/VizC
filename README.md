@@ -606,18 +606,30 @@ i32 useIt()
   integer literal is `i32` if it fits, else `i64`, else `u64`. A float literal never becomes an integer.
 * **Variables:** globals must be initialised with constant expressions. Globals and locals without an
   initialiser start at zero, or for a struct, at its fields' default values.
+  * Globals can hold strings, dynamic arrays, hashtables and function values, and structs with any of these. Strings,
+    arrays, structs and function values can have a starting value, and hashtables start empty:
+    ```c
+    string gTitle = "Voyager";
+    array<string> gModules = { "window", "render" };
+    Callback gTwice = [] (i32 x) { return x * 2; };   // it can't capture, but can use other globals
+    hashtable<Item> gItems;                            // insert items in code
+    ```
+  * A starting value is part of the program's data, so nothing runs before `main` and no memory is allocated until
+    the global grows. What a global holds isn't freed when `main` returns (Windows frees it with the program), so
+    `heapAllocations()` counts it until you empty the global.
+  * Globals aren't locked: guard one that several threads use with a `mutex`. A `thread` can't be a global.
 * **Structs:** inside a method, a bare field or method name refers to the current object;
   `this.field` also works. Structs can nest, be copied (`Counter b = a;`) and be globals.
   Fields can have constant default values (`i32 count = 5;`).
   * `{ ... }` fills a struct's fields in order, and any left out keep their defaults:
     `Item item1 = { "Dog", 5 };`, `item1 = { "Cat" };`. Lists nest for struct and array fields
     (`Person p = { { "Ada", "Lovelace" }, 36 };`), and work as array elements and as the value of
-    `append`, `insert` and a hashtable's `insert`. A global struct takes a list of constants.
+    `append`, `insert` and a hashtable's `insert`. A global struct takes a list of constants (and strings).
   * Fields can be strings, dynamic arrays and hashtables. A struct holding any of them (in a field, a nested struct
     or a static array) owns them: copying the struct copies them, and they're freed with the struct, including when
     the struct is an array element or hashtable item. They start empty and can't have a default yet.
     A struct can hold an array or hashtable of its own type (`struct Node { i32 value; array<Node> children; };`).
-    A struct that owns memory can't be a global or a lambda capture yet.
+    A struct that owns memory can be a global, but not a lambda capture yet.
 * **Operators on structs:** any struct or union can have operators. Each is a function declared outside the struct,
   named `operator` and the symbol, with every operand as a parameter:
   ```c
@@ -945,8 +957,8 @@ i32 useIt()
     or their function returns, like strings, and `heapAllocations()` counts their buffers.
   * Elements can be numbers, bools, strings, structs or static arrays. Elements that hold strings are
     copied with the array and freed when they're removed (`set_size`, `set_capacity`, `clear`, `free`) or when
-    the array is. Static arrays can be locals, globals (with a list of constants, and no strings), struct
-    fields, lambda captures (no strings) and reference parameters. Dynamic arrays can be locals, struct fields,
+    the array is. Static arrays can be locals, globals (with a list of constants or strings), struct
+    fields, lambda captures (no strings) and reference parameters. Dynamic arrays can be locals, globals, struct fields,
     references and reference parameters (`array<i32> &values`).
 * **Hashtables:** `hashtable<T>` holds items keyed by an `i64` hash, in no particular order.
   `hashtable<T&>` holds references to existing objects instead.
@@ -973,8 +985,8 @@ i32 useIt()
   * Items can be numbers, bools, enums, strings, structs or static arrays. A `hashtable<T&>`'s `insert` takes a
     variable, field or element to refer to, and `find` gives the object it refers to.
   * Copies are independent (`hashtable<Item> b = a;` copies every item), and a table is freed when its block
-    ends, like a dynamic array. Hashtables can be locals, struct fields, references and reference parameters
-    (`hashtable<Item> &table`), but not globals yet.
+    ends, like a dynamic array. Hashtables can be locals, globals, struct fields, references and
+    reference parameters (`hashtable<Item> &table`).
   * A hashtable is 16 bytes like a dynamic array: the size, the capacity and a pointer to `capacity` slots,
     each holding the hash, a used flag and the item. Slots are found by linear probing, and removing an item
     moves the ones after it back, so there are no tombstones.
@@ -1218,9 +1230,9 @@ i32 useIt()
       string there.
   * `s[i]` is byte `i`, a `u8`, which can be read and assigned (`s[0] = 72;`). The index is checked like an
     array's. `iterate<i, b> s { };` visits every byte, and `iterate<i, b&> s { };` can change them.
-  * Strings can be local variables, struct fields, array elements, hashtable items, references
+  * Strings can be local variables, globals, struct fields, array elements, hashtable items, references
     (`string &r := s;`) and reference parameters (`string &name`), and a `string&` parameter also accepts a
-    temporary. They can't be globals, by-value parameters, return values or lambda captures yet. Use
+    temporary. They can't be by-value parameters, return values or lambda captures yet. Use
     `string.format` to turn numbers into text.
 * **Function types and lambdas:** `function i32 Callback(i32);` declares a function type (parameter names are
   optional). A lambda, `[captures] RET (params) { body }`, can be stored in a variable of that type and called
@@ -1243,8 +1255,8 @@ i32 useIt()
   * Function values can be local variables, struct fields, array elements, references (`Callback &r := myCall;`)
     and reference parameters (`i32 callTwice(Callback &cb, i32 v)`), and a lambda can be passed straight to one
     (`callTwice([k] (i32 x) { return x + k; }, 1)`) or put in a `{ ... }` list. A field is called like a method:
-    `struct Job { string name; Op op; };` then `job.op(5)`. They can't be globals, by-value parameters,
-    return values or captures yet.
+    `struct Job { string name; Op op; };` then `job.op(5)`. A global can start with a lambda that
+    captures nothing. Function values can't be by-value parameters, return values or captures yet.
 * **Threads:** `thread t; t.start(w.run, "name");` runs method `run` of `w` on a new thread (the name is
   optional). The method takes nothing and returns `void` or `i32`. `t.start(lambda)` runs a `thread_function`
   (`function void thread_function();`, made by the compiler) and `t.start(f)` any function value that takes nothing

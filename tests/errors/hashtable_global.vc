@@ -1,2 +1,0 @@
-// expect: global variables can't hold hashtables yet
-hashtable<i32> g; i32 main() { return 0; };

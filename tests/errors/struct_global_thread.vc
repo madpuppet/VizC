@@ -1,0 +1,4 @@
+// expect: Job can't be a global, as it holds a thread
+struct Job { thread t; };
+Job g;
+i32 main() { return 0; };

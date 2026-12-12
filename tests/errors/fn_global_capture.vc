@@ -1,0 +1,5 @@
+// expect: a global's lambda can't capture anything; it can use other globals directly
+function i32 F(i32);
+i32 k = 3;
+F g = [k] (i32 x) { return x * k; };
+i32 main() { return 0; };

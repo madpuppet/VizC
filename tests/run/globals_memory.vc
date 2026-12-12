@@ -1,0 +1,129 @@
+// Globals that own memory: strings, dynamic arrays, hashtables, function values, and structs holding them. Their
+// starting values are in the program's data, and move to the heap when they grow. Must print exactly
+// globals_memory.expected.
+function i32 Op(i32);
+enum Mode { easy, hard };
+struct Node { string name; array<i32> values; Op op; Mode mode = Mode.hard; f32 scale = 2.0; };
+struct Module { string name; array<string> needs; };
+
+string gTitle = "Voyager";
+string gEscaped = "a\t\"q\"\n";
+string gEmpty;
+string gBlank = "";
+array<i32> gPrimes = { 2, 3, 5 };
+array<f64> gHalves = { 0.5, 1.5 };
+array<string> gWords = { "one", "", "three" };
+array<string> gNone = {};
+array<string, 2> gPair = { "left", "right" };
+array<Module> gModules = { { "render", { "window", "files" } }, { "sound" } };
+hashtable<string> gNames;
+hashtable<Node> gNodes;
+Node gNode = { "root", { 7, 8 }, [] (i32 x) { return x + gBase; } };
+Node gPlain;
+Op gTwice = [] (i32 x) { return x * 2; };
+Op gUnset;
+i32 gBase = 100;
+string &gAlias := gTitle;
+array<array<i32, 2>> gGrid = { { 1, 2 }, { 3, 4 } };
+
+void show(array<i32> &a) { iterate<i, v> a { print("{} ", v); }; print("({} of {})\n", a.size(), a.capacity()); };
+void words(array<string> &a) { iterate<i, v&> a { print("[{}]", v); }; print(" {}\n", a.size()); };
+void named(Node n) { n.name += "*"; print("{}\n", n.name); };
+
+i32 main()
+{
+    print("{} {} {}", gTitle, gTitle.size(), gEscaped);
+    print("[{}][{}] {}\n", gEmpty, gBlank, heapAllocations()); // nothing is on the heap yet
+    show(gPrimes);
+    words(gWords);
+    words(gNone);
+    print("{} {} {}\n", gPair[0], gPair[1], gHalves[1]);
+    iterate<i, m&> gModules { print("{}: ", m.name); words(m.needs); };
+    print("{} {}\n", gNode.op(1), gTwice(21));
+    print("{} {} {} {}\n", gNode.name, gNode.mode, gNode.scale, gPlain.mode);
+    print("{}\n", gGrid[1][0]);
+
+    // Changing one in place, without growing it.
+    gTitle[0] = cast<u8>(118);
+    gPrimes[1] = 33;
+    gWords[0] = "uno";
+    gPair[1] += "!";
+    print("{} {} {} {}\n", gTitle, gPrimes[1], gWords[0], gPair[1]);
+
+    // Copies are separate.
+    string title = gTitle;
+    title += "?";
+    array<i32> primes = gPrimes;
+    primes.append(1);
+    Node copy = gNode;
+    copy.values.append(9);
+    copy.name += "2";
+    print("{} {} {} {} {} {}\n", title, gTitle, primes.size(), gPrimes.size(), copy.name, gNode.name);
+    show(gNode.values);
+    show(copy.values);
+    named(gNode);
+
+    // Growing, shrinking, emptying and replacing.
+    gTitle += " Engine";
+    gAlias += " 1";
+    print("{} {}\n", gTitle, gTitle.hash() == gAlias.hash());
+    gPrimes.append(7);
+    gPrimes.append(11);
+    show(gPrimes);
+    gWords.insert(0, "zero");
+    gWords.remove(2);
+    words(gWords);
+    gModules[1].needs.append("files");
+    gModules.append({ "input" });
+    iterate<i, m&> gModules { print("{}: ", m.name); words(m.needs); };
+    gHalves.set_size(1);
+    gHalves.append(9.5);
+    print("{} {} {}\n", gHalves[0], gHalves[1], gHalves.size());
+    gGrid.clear();
+    gGrid.append({ 5, 6 });
+    print("{} {}\n", gGrid.size(), gGrid[0][1]);
+    gNode.values.remove(0);
+    gNode.values.append(10);
+    show(gNode.values);
+    gEscaped = "new";
+    gEmpty = gEscaped;
+    print("{}{}\n", gEscaped, gEmpty);
+
+    gNames.insert(1, "first");
+    gNames.insert("k".hash(), gTitle);
+    gNames.find(1) += "!";
+    print("{} {} {}\n", gNames.size(), gNames.find(1), gNames.find("k".hash()));
+    gNodes.insert(5, gNode);
+    gNodes.find(5).values.append(1);
+    show(gNodes.find(5).values);
+
+    i32 k = 5;
+    gTwice = [k] (i32 x) { return x * k; };
+    gUnset = gTwice;
+    gPlain = gNode;
+    print("{} {} {}\n", gTwice(3), gUnset(4), gPlain.op(2));
+    print("{}\n", globals.gTitle);
+    dump(gModules[0]);
+
+    // Freeing what they hold, as an allocation count shows.
+    gTitle.free();
+    gWords.free();
+    gPair[0].free(); gPair[1].free();
+    gPrimes.free();
+    gHalves.free();
+    gModules.free();
+    gGrid.free();
+    gNames.free();
+    gNodes.free();
+    gEscaped = ""; gEmpty = "";
+    Node none;
+    gNode = none;
+    gPlain = none;
+    title.free(); primes.free(); copy = none;
+    gWords.append("again");
+    words(gWords);
+    gWords.free();
+    print("allocations left {}\n", heapAllocations());
+    gTitle = "still on the heap when main returns, which is fine";
+    return 0;
+};

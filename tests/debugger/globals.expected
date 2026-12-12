@@ -1,0 +1,5 @@
+gTitle           : "Voyager" [Type: string]
+gWords           : { size=2 } [Type: array<string>]
+gWords[1]        : "two more" [Type: string]
+gIds             : { size=1 } [Type: hashtable<i32>]
+["[7]"]          : 70 [Type: int]

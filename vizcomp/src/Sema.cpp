@@ -923,6 +923,15 @@ bool Sema::checkFormat(ExprPtr& e) {
     return true;
 }
 
+static bool holdsThread(const Type* t) {
+    if (t->kind == TypeKind::Thread) return true;
+    if (t->isArray()) return holdsThread(t->elem);
+    if (t->isStruct())
+        for (auto& f : t->structDecl->fields)
+            if (!f.type.isRef && f.type.type && holdsThread(f.type.type)) return true;
+    return false;
+}
+
 void Sema::collect(Module& m) {
     auto claimIrName = [&](const std::string& ir, SourceLoc loc, const std::string& what) {
         auto [it, inserted] = irNames_.emplace(ir, loc);
@@ -1275,20 +1284,13 @@ void Sema::collect(Module& m) {
 
     for (auto& g : m.globals) {
         resolveType(g->type, "a variable type", false, true);
-        if (g->type.type && g->type.type->isFunction())
-            diag_.error(g->loc, "global variables can't hold function values yet; use a local variable");
+        // A global can own memory (strings, arrays, hashtables): it's freed with the program, not when main returns.
         if (g->type.type && !g->type.isRef && g->type.type->kind == TypeKind::Thread)
             diag_.error(g->loc, "a thread can't be a global: a local thread is joined when it goes out of scope; use a "
                                 "local, or new thread");
-        if (g->type.type && g->type.type->isString())
-            diag_.error(g->loc, "global variables can't hold strings yet; use a local variable");
-        if (g->type.type && g->type.type->isDynArray())
-            diag_.error(g->loc, "global variables can't hold dynamic arrays yet; use a static array, array<T,N>");
-        else if (g->type.type && g->type.type->isHashTable())
-            diag_.error(g->loc, "global variables can't hold hashtables yet; use a local variable");
-        else if (g->type.type && !g->type.isRef && !g->type.type->ownsHeap() && needsDrop(g->type.type))
-            diag_.error(g->loc, "global variables can't hold " + g->type.type->name +
-                                    " yet, because it owns memory (a string, array or hashtable); use a local variable");
+        else if (g->type.type && !g->type.isRef && holdsThread(g->type.type))
+            diag_.error(g->loc, g->type.type->name + " can't be a global, as it holds a thread: a thread is joined when its "
+                                "owner goes out of scope; use a local, or new " + g->type.type->name);
         g->sym.name = g->name;
         g->sym.type = g->type.type;
         g->sym.isRef = g->type.isRef;
@@ -1611,35 +1613,55 @@ void Sema::checkGlobal(GlobalVarDecl& g) {
         return;
     }
     if (!g.init || !g.type.type) return;
-    if (g.type.type->isArray() || g.type.type->isStruct()) {
+    const Type* t = g.type.type;
+    // A global starts with its value already in the program's data, so every part of it must be a constant.
+    std::function<void(const Expr&)> requireConst = [&](const Expr& x) {
+        if (x.kind == ExprKind::InitList) {
+            auto& l = static_cast<const InitListExpr&>(x);
+            if (l.type && l.type->isStruct() && l.type->structDecl->isUnion && !l.items.empty()) {
+                diag_.error(l.loc, "a global union starts zeroed and can't be given values with { ... }; use {} "
+                                   "and set a field in code");
+                return;
+            }
+            for (auto& item : l.items) requireConst(*item);
+            return;
+        }
+        if (x.kind == ExprKind::StringLit) return;
+        if (x.kind == ExprKind::Lambda) {
+            auto& l = static_cast<const LambdaExpr&>(x);
+            if (!l.captures.empty())
+                diag_.error(l.loc, "a global's lambda can't capture anything; it can use other globals directly");
+            return;
+        }
+        if (x.type && (x.type->isString() || x.type->isFunction())) {
+            diag_.error(x.loc, x.type->isString() ? "a global string must start with a literal, as in \"text\"; set it in "
+                                                    "code for anything else"
+                                                  : "a global function value must start with a lambda");
+            return;
+        }
+        ConstValue cv;
+        evalConstant(x, cv, &diag_);
+    };
+    if (t->isHashTable()) {
+        diag_.error(g.init->loc, "a global hashtable starts empty; insert its items in code");
+        return;
+    }
+    if (t->isArray() || t->isStruct() || t->isDynArray()) {
         // A global array or struct is initialised with a { ... } list of constants.
         if (g.init->kind != ExprKind::InitList) {
-            diag_.error(g.init->loc, std::string("a global ") + (g.type.type->isStruct() ? "struct" : "array") +
+            diag_.error(g.init->loc, std::string("a global ") + (t->isStruct() ? "struct" : "array") +
                                          " needs a { ... } list of constants as its initialiser");
             return;
         }
-        if (!checkInitList(g.init, g.type.type, "'" + g.name + "'")) return;
-        std::function<void(const Expr&)> requireConst = [&](const Expr& x) {
-            if (x.kind == ExprKind::InitList) {
-                auto& l = static_cast<const InitListExpr&>(x);
-                if (l.type && l.type->isStruct() && l.type->structDecl->isUnion && !l.items.empty()) {
-                    diag_.error(l.loc, "a global union starts zeroed and can't be given values with { ... }; use {} "
-                                       "and set a field in code");
-                    return;
-                }
-                for (auto& item : l.items) requireConst(*item);
-                return;
-            }
-            ConstValue cv;
-            evalConstant(x, cv, &diag_);
-        };
-        requireConst(*g.init);
+        if (checkInitList(g.init, t, "'" + g.name + "'")) requireConst(*g.init);
+        return;
+    }
+    if (g.init->kind == ExprKind::Lambda) {
+        if (storeLambda(g.init, t, "'" + g.name + "'")) requireConst(*g.init);
         return;
     }
     checkExpr(g.init);
-    if (!coerce(g.init, g.type.type, "initialiser of '" + g.name + "'")) return;
-    ConstValue cv;
-    evalConstant(*g.init, cv, &diag_);
+    if (coerce(g.init, t, "initialiser of '" + g.name + "'")) requireConst(*g.init);
 }
 
 void Sema::checkFunction(FuncDecl& fn, std::vector<Capture>* captures) {

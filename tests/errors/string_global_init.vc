@@ -1,0 +1,4 @@
+// expect: a global string must start with a literal
+string a = "x";
+string b = a;
+i32 main() { return 0; };

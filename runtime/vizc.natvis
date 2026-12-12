@@ -12,7 +12,7 @@
     <StringView>data,[size]s8</StringView>
     <Expand>
       <Item Name="size">size</Item>
-      <Item Name="capacity">capacity</Item>
+      <Item Name="capacity">capacity &gt; size ? capacity : size</Item>
     </Expand>
   </Type>
   <Type Name="vizc_str">
@@ -24,7 +24,7 @@
   <Type Name="array&lt;*&gt;">
     <DisplayString>{{ size={size} }}</DisplayString>
     <Expand>
-      <Item Name="[capacity]" ExcludeView="simple">capacity</Item>
+      <Item Name="[capacity]" ExcludeView="simple">capacity &gt; size ? capacity : size</Item>
       <ArrayItems>
         <Size>size</Size>
         <ValuePointer>data</ValuePointer>

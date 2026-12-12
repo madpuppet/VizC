@@ -35,8 +35,10 @@ and `tests/run/*.vc` are working examples. Check them when this skill doesn't co
      A struct can hold an array of its own type. Strings and function values can be array elements and hashtable items;
      arrays and hashtables can't be held directly by another array or hashtable, so wrap them in a struct.
    - Reference fields (`Node &next;`) start empty, are bound with `:=` and own nothing.
-   - Nothing that holds a string can be a global or a lambda capture, and neither can dynamic arrays,
-     hashtables or function values.
+   - Globals can hold all of these: `string gName = "x";`, `array<string> gList = { "a", "b" };`,
+     `Callback gCb = [] (i32 x) { return x; };` (no captures), `hashtable<T> gMap;` (always starts empty). Starting
+     values are constants, literals and `{ ... }` lists. They aren't freed when `main` returns.
+   - Strings, dynamic arrays, hashtables, function values and structs holding them can't be lambda captures.
 6. **Heap objects:** `Node &n := new Node { 1, "one" };` (or `new T`, zeroed with defaults) and `delete n;`,
    which frees what it owns and empties `n`. `new` can only be bound (reference, reference field, `pointer`,
    `T&` argument, returned reference). `delete` takes a reference variable, reference field or `pointer`.
