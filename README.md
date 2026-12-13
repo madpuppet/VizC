@@ -220,8 +220,8 @@ vizcomp app.vc build\mathlib.lib -o build\app.exe
 
 ### Commodore 64 (experimental)
 
-`vizcomp game.vc --target c64` builds a `.prg`, with [llvm-mos](https://github.com/llvm-mos/llvm-mos-sdk) in the folder
-`VIZC_MOS` names. There's no heap, so strings (other than literals), `array<T>`, hashtables, function values, `new`, pointers and
+`vizcomp game.vc --target c64` builds a `.prg`. It needs [llvm-mos](https://github.com/llvm-mos/llvm-mos-sdk/releases), unpacked as
+`tools\llvm-mos` in the VizC folder (git ignores it), or anywhere else that the environment variable `VIZC_MOS` names. There's no heap, so strings (other than literals), `array<T>`, hashtables, function values, `new`, pointers and
 interfaces, threads, files and reflection are compile errors. `rawptr`s are 16 bits and convert to and from `u16` too.
 `print` takes plain `{}`s. Use `u8` and `u16` where they'll do, loops included (`countup<u8 i> 0..7`), as the 6502 works on 8 bits.
 

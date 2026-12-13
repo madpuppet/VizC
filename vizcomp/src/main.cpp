@@ -718,15 +718,21 @@ int main(int argc, char** argv) {
         if (!timings.time(WriteIr, [&] { return writeFile(llFiles[i].string(), irs[i]); })) return 2;
     }
 
-    if (gC64) { // llvm-mos (VIZC_MOS: its folder) compiles, optimises and links it all as one program
-        const char* mos = std::getenv("VIZC_MOS");
+    if (gC64) { // llvm-mos compiles, optimises and links it all as one program
         const fs::path rt = fs::path(runtime).parent_path() / "vizrt_c64.c";
-        if (!mos || runtime.empty() || !fs::exists(rt)) {
-            std::fprintf(stderr, "vizcomp: --target c64 needs VIZC_MOS set to the llvm-mos folder, and runtime\\vizrt_c64.c\n");
+        if (runtime.empty() || !fs::exists(rt)) {
+            std::fprintf(stderr, "vizcomp: cannot find the C64 runtime (runtime\\vizrt_c64.c)\n");
+            return 2;
+        }
+        const char* env = std::getenv("VIZC_MOS"); // its folder, if it isn't VizC's tools\llvm-mos
+        const fs::path mos = env && *env ? fs::path(env) : rt.parent_path().parent_path() / "tools" / "llvm-mos";
+        if (!fs::exists(mos / "bin" / "mos-c64.cfg")) {
+            std::fprintf(stderr, "vizcomp: --target c64 needs llvm-mos, and it isn't in %s; unpack it there, or set VIZC_MOS to its "
+                                 "folder\n", mos.string().c_str());
             return 2;
         }
         gDeps.cSource(rt);
-        std::vector<std::string> cmd = {(fs::path(mos) / "bin" / "clang").string(), "--config", "mos-c64.cfg", optLevel,
+        std::vector<std::string> cmd = {(mos / "bin" / "clang").string(), "--config", "mos-c64.cfg", optLevel,
                                         "-Wno-override-module"};
         for (auto& ll : llFiles) cmd.push_back(ll.string());
         cmd.push_back(rt.string());

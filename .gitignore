@@ -10,6 +10,10 @@ obj/
 build/
 third_party/
 
+# The C64 toolchain and emulator, downloaded separately
+/tools/llvm-mos/
+/tools/vice/
+
 # Build output beside the sources: copied DLLs, linker maps and dependency files
 *.dll
 *.map
