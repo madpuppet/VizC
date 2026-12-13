@@ -1,0 +1,23 @@
+{
+  "name": "vizc",
+  "displayName": "VizC",
+  "description": "Syntax highlighting for the VizC language (.vc files)",
+  "version": "0.1.0",
+  "publisher": "madpuppet",
+  "repository": { "type": "git", "url": "https://github.com/madpuppet/vizc.git", "directory": "editors/vscode" },
+  "engines": { "vscode": "^1.75.0" },
+  "categories": ["Programming Languages"],
+  "contributes": {
+    "languages": [
+      {
+        "id": "vizc",
+        "aliases": ["VizC", "VIZC", "vizc"],
+        "extensions": [".vc"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      { "language": "vizc", "scopeName": "source.vizc", "path": "./syntaxes/vizc.tmLanguage.json" }
+    ]
+  }
+}

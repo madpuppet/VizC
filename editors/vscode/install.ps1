@@ -1,0 +1,59 @@
+# Packs this folder into build\vizc-vscode.vsix and installs it in Visual Studio Code.
+param([switch]$PackOnly)
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+
+$package = Get-Content "$PSScriptRoot\package.json" -Raw | ConvertFrom-Json
+$build = Join-Path (Resolve-Path "$PSScriptRoot\..\..") 'build'
+$vsix = Join-Path $build 'vizc-vscode.vsix'
+New-Item -ItemType Directory -Force $build | Out-Null
+if (Test-Path $vsix) { Remove-Item $vsix }
+
+$manifest = @"
+<?xml version="1.0" encoding="utf-8"?>
+<PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011">
+  <Metadata>
+    <Identity Language="en-US" Id="$($package.name)" Version="$($package.version)" Publisher="$($package.publisher)" />
+    <DisplayName>$($package.displayName)</DisplayName>
+    <Description xml:space="preserve">$($package.description)</Description>
+    <Categories>$($package.categories -join ',')</Categories>
+    <Properties>
+      <Property Id="Microsoft.VisualStudio.Code.Engine" Value="$($package.engines.vscode)" />
+    </Properties>
+  </Metadata>
+  <Installation><InstallationTarget Id="Microsoft.VisualStudio.Code" /></Installation>
+  <Dependencies />
+  <Assets>
+    <Asset Type="Microsoft.VisualStudio.Code.Manifest" Path="extension/package.json" Addressable="true" />
+    <Asset Type="Microsoft.VisualStudio.Services.Content.Details" Path="extension/README.md" Addressable="true" />
+  </Assets>
+</PackageManifest>
+"@
+$contentTypes = @'
+<?xml version="1.0" encoding="utf-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension=".json" ContentType="application/json" />
+  <Default Extension=".md" ContentType="text/markdown" />
+  <Default Extension=".vsixmanifest" ContentType="text/xml" />
+</Types>
+'@
+
+$zip = [System.IO.Compression.ZipFile]::Open($vsix, 'Create')
+try {
+    foreach ($entry in @(@('extension.vsixmanifest', $manifest), @('[Content_Types].xml', $contentTypes))) {
+        $writer = [System.IO.StreamWriter]::new($zip.CreateEntry($entry[0]).Open())
+        $writer.Write($entry[1])
+        $writer.Dispose()
+    }
+    foreach ($file in 'package.json', 'language-configuration.json', 'README.md', 'syntaxes/vizc.tmLanguage.json') {
+        [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, "$PSScriptRoot\$file", "extension/$file") | Out-Null
+    }
+} finally { $zip.Dispose() }
+Write-Host "Packed $vsix"
+
+if (-not $PackOnly) {
+    if (-not (Get-Command code -ErrorAction SilentlyContinue)) { throw "The 'code' command isn't on the PATH. In VS Code, use 'Extensions: Install from VSIX...' on $vsix" }
+    code --install-extension $vsix --force
+    if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    Write-Host 'Reload VS Code (Developer: Reload Window) to use it.'
+}

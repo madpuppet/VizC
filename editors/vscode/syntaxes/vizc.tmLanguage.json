@@ -1,0 +1,435 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "VizC",
+  "scopeName": "source.vizc",
+  "fileTypes": ["vc"],
+  "patterns": [
+    {"include": "#comments"},
+    {"include": "#declarations"},
+    {"include": "#statements"},
+    {"include": "#declared-types"},
+    {"include": "#references"},
+    {"include": "#expressions"}
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.vizc",
+          "begin": "//",
+          "beginCaptures": {"0": {"name": "punctuation.definition.comment.vizc"}},
+          "end": "(?=\\n)"
+        },
+        {
+          "name": "comment.block.vizc",
+          "begin": "/\\*",
+          "end": "\\*/",
+          "captures": {"0": {"name": "punctuation.definition.comment.vizc"}}
+        }
+      ]
+    },
+    "declarations": {
+      "patterns": [
+        {
+          "comment": "import \"file.vc\";  'import' is only a keyword before a string",
+          "match": "\\b(import)\\b(?=\\s*\\\")",
+          "captures": {"1": {"name": "keyword.control.import.vizc"}}
+        },
+        {
+          "comment": "struct Circle : Shape, Named {",
+          "begin": "\\b(?:(struct)|(union))\\s+([A-Za-z_]\\w*)",
+          "beginCaptures": {
+            "1": {"name": "storage.type.struct.vizc"},
+            "2": {"name": "storage.type.union.vizc"},
+            "3": {"name": "entity.name.type.struct.vizc"}
+          },
+          "end": "(?=[{;}])",
+          "patterns": [
+            {"include": "#comments"},
+            {"name": "entity.other.inherited-class.vizc", "match": "[A-Za-z_]\\w*"},
+            {"name": "punctuation.separator.colon.vizc", "match": ":"},
+            {"name": "punctuation.separator.delimiter.vizc", "match": ","}
+          ]
+        },
+        {
+          "comment": "interface Name {  'interface' is only a keyword before a name and '{'",
+          "match": "\\b(interface)\\s+([A-Za-z_]\\w*)(?=\\s*(?:$|\\{|//|/\\*))",
+          "captures": {"1": {"name": "storage.type.interface.vizc"}, "2": {"name": "entity.name.type.interface.vizc"}}
+        },
+        {
+          "comment": "enum Name : u32 { a, b = 5 }",
+          "begin": "\\b(enum)\\s+([A-Za-z_]\\w*)",
+          "beginCaptures": {"1": {"name": "storage.type.enum.vizc"}, "2": {"name": "entity.name.type.enum.vizc"}},
+          "end": "(?<=\\})|(?=;)",
+          "patterns": [
+            {"include": "#comments"},
+            {"include": "#primitive-types"},
+            {"name": "punctuation.separator.colon.vizc", "match": ":"},
+            {
+              "begin": "\\{",
+              "beginCaptures": {"0": {"name": "punctuation.section.block.begin.vizc"}},
+              "end": "\\}",
+              "endCaptures": {"0": {"name": "punctuation.section.block.end.vizc"}},
+              "patterns": [
+                {"include": "#comments"},
+                {"include": "#strings"},
+                {"include": "#numbers"},
+                {"include": "#casts"},
+                {"include": "#constants"},
+                {"include": "#member-access"},
+                {"name": "variable.other.enummember.vizc", "match": "\\b[A-Za-z_]\\w*"},
+                {"include": "#operators"},
+                {"include": "#punctuation"}
+              ]
+            }
+          ]
+        },
+        {
+          "comment": "typedef SDL_Window : rawptr;",
+          "begin": "\\b(typedef)\\s+([A-Za-z_]\\w*)",
+          "beginCaptures": {"1": {"name": "storage.type.typedef.vizc"}, "2": {"name": "entity.name.type.typedef.vizc"}},
+          "end": "(?=;)",
+          "patterns": [{"include": "#comments"}, {"include": "#type"}, {"name": "punctuation.separator.colon.vizc", "match": ":"}]
+        },
+        {
+          "comment": "function i32 Callback(i32 x, Item &);  the parameters' names are optional",
+          "begin": "\\b(function)\\b",
+          "beginCaptures": {"1": {"name": "storage.type.function.vizc"}},
+          "end": "(?=[;{}])",
+          "patterns": [
+            {"include": "#comments"},
+            {"name": "entity.name.type.function.vizc", "match": "\\b[A-Za-z_]\\w*(?=\\s*\\()"},
+            {
+              "begin": "\\(",
+              "beginCaptures": {"0": {"name": "punctuation.section.parens.begin.vizc"}},
+              "end": "(\\))|(?=[;{}])",
+              "endCaptures": {"1": {"name": "punctuation.section.parens.end.vizc"}},
+              "patterns": [
+                {"include": "#comments"},
+                {"include": "#generics"},
+                {"include": "#primitive-types"},
+                {"include": "#declared-types"},
+                {
+                  "comment": "a type with no name after it",
+                  "match": "(?<=[(,]|[(,]\\s)([A-Za-z_]\\w*)(?=\\s*&?\\s*[,)])",
+                  "captures": {"1": {"patterns": [{"include": "#type"}]}}
+                },
+                {
+                  "comment": "a type at the start of a line",
+                  "match": "^\\s*([A-Za-z_]\\w*)(?=\\s*&?\\s*[,)])",
+                  "captures": {"1": {"patterns": [{"include": "#type"}]}}
+                },
+                {"name": "variable.parameter.vizc", "match": "\\b[A-Za-z_]\\w*"},
+                {"name": "storage.modifier.reference.vizc", "match": "&"},
+                {"include": "#operators"},
+                {"include": "#punctuation"}
+              ]
+            },
+            {"include": "#type"}
+          ]
+        },
+        {"name": "storage.modifier.extern.vizc", "match": "\\bextern\\b"},
+        {
+          "comment": "vec3 operator+(vec3 &a, vec3 &b) {  'operator' is only a keyword here",
+          "match": "\\b(operator)\\s*(<<|>>|==|!=|<=|>=|\\[\\s*\\]|[-+*/%&|^~<>])(?=\\s*\\()",
+          "captures": {"1": {"name": "keyword.other.operator.vizc"}, "2": {"name": "entity.name.function.operator.vizc"}}
+        }
+      ]
+    },
+    "statements": {
+      "patterns": [
+        {
+          "comment": "iterate<index, item&> items {",
+          "begin": "\\b(iterate|countup|countdown)\\s*(<)",
+          "beginCaptures": {"1": {"name": "keyword.control.loop.vizc"}, "2": {"name": "punctuation.definition.loop-names.begin.vizc"}},
+          "end": "(>)|(?=[;{}()])",
+          "endCaptures": {"1": {"name": "punctuation.definition.loop-names.end.vizc"}},
+          "patterns": [
+            {"include": "#comments"},
+            {"name": "variable.other.loop.vizc", "match": "\\b[A-Za-z_]\\w*"},
+            {"name": "storage.modifier.reference.vizc", "match": "&"},
+            {"name": "punctuation.separator.delimiter.vizc", "match": ","}
+          ]
+        },
+        {
+          "comment": "iterate items visit;  two names in a row here aren't a declaration",
+          "begin": "\\b(iterate)\\b",
+          "beginCaptures": {"1": {"name": "keyword.control.loop.vizc"}},
+          "end": "(?=[;{}])",
+          "patterns": [{"include": "#expressions"}]
+        },
+        {
+          "comment": "0..n step 2 {  'step' is only a keyword after a countup or countdown range",
+          "match": "(?<![.\\w])(?<=[\\w)\\]]\\s|^\\s|^\\t|\\s\\s)(step)\\b(?=\\s+[-\\w(]|\\s*\\()(?=[^;]*(?:\\{|$))",
+          "captures": {"1": {"name": "keyword.control.loop.step.vizc"}}
+        },
+        {
+          "comment": "lock (m) {  otherwise lock(...) is a call or a method",
+          "match": "(?<![\\w>&.])(?<![\\w>&]\\s)(lock)(?=\\s*\\((?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\))*\\)\\s*(?:\\{|$|//|/\\*))",
+          "captures": {"1": {"name": "keyword.control.lock.vizc"}}
+        },
+        {"name": "keyword.control.conditional.vizc", "match": "\\b(?:if|elif|else)\\b"},
+        {"name": "keyword.control.switch.vizc", "match": "\\b(?:switch|case|default)\\b"},
+        {"name": "keyword.control.loop.vizc", "match": "\\b(?:while|countup|countdown)\\b"},
+        {"name": "keyword.control.flow.vizc", "match": "\\b(?:return|break|continue)\\b"},
+        {"name": "keyword.operator.delete.vizc", "match": "\\bdelete\\b"}
+      ]
+    },
+    "type": {
+      "comment": "Where only a type can be",
+      "patterns": [
+        {"include": "#comments"},
+        {"include": "#generics"},
+        {"include": "#primitive-types"},
+        {
+          "name": "support.type.builtin.vizc",
+          "match": "\\b(?:rawptr|file|dir|thread|mutex|semaphore|atomic_flag|thread_context|thread_function|reflect_type|reflect_member|reflect_enum_entry|reflect_param|reflect_method|ReflectionType|file_open_mode|file_seek_mode|file_error_code|dir_entry_type)\\b"
+        },
+        {"name": "entity.name.type.vizc", "match": "\\b[A-Za-z_]\\w*"},
+        {"name": "storage.modifier.reference.vizc", "match": "&"}
+      ]
+    },
+    "primitive-types": {"name": "storage.type.built-in.vizc", "match": "\\b(?:[iu](?:8|16|32|64)|f32|f64|bool|string|void|pointer)\\b"},
+    "generics": {
+      "comment": "array<T>, array<T, 4>, array<T, E.count>, hashtable<T&>, atomic<T>",
+      "begin": "\\b(array|hashtable|atomic)\\s*(<)",
+      "beginCaptures": {"1": {"name": "storage.type.built-in.vizc"}, "2": {"name": "punctuation.definition.generic.begin.vizc"}},
+      "end": "(>)|(?=[;{}()])",
+      "endCaptures": {"1": {"name": "punctuation.definition.generic.end.vizc"}},
+      "patterns": [
+        {"include": "#member-access"},
+        {"include": "#numbers"},
+        {"include": "#type"},
+        {"name": "punctuation.separator.delimiter.vizc", "match": ","}
+      ]
+    },
+    "declared-types": {
+      "comment": "The type in 'Counter c', 'Counter &r' and 'Counter& r'. 'a & b' is an expression, unless it starts a line and is bound or ended.",
+      "match": "(?<!\\.)\\b(?!(?:return|extern|this|if|elif|else|true|false|iterate|countup|countdown|while|struct|union|enum|function|typedef|nullptr|new|delete|switch|case|default|break|continue|cast|operator)\\b)([A-Za-z_]\\w*)(?=\\s+(?!step\\s+[-\\w(]|step\\s*\\()[A-Za-z_]\\w*|\\s+&(?=[A-Za-z_])|&\\s+[A-Za-z_])|^\\s*(?!(?:return|extern|this|if|elif|else|true|false|iterate|countup|countdown|while|struct|union|enum|function|typedef|nullptr|new|delete|switch|case|default|break|continue|cast|operator)\\b)([A-Za-z_]\\w*)(?=\\s*&\\s*[A-Za-z_]\\w*\\s*(?::=|=(?!=)|;))",
+      "captures": {"1": {"patterns": [{"include": "#type"}]}, "2": {"patterns": [{"include": "#type"}]}}
+    },
+    "references": {
+      "comment": "The & of 'Counter &r'",
+      "match": "(?<=[\\w>]\\s)&(?=[A-Za-z_])|(?<=[\\w>])&(?=\\s+[A-Za-z_])",
+      "name": "storage.modifier.reference.vizc"
+    },
+    "casts": {
+      "patterns": [
+        {
+          "begin": "\\b(cast)\\s*(<)",
+          "beginCaptures": {"1": {"name": "keyword.operator.cast.vizc"}, "2": {"name": "punctuation.definition.generic.begin.vizc"}},
+          "end": "(>)|(?=[;{}()])",
+          "endCaptures": {"1": {"name": "punctuation.definition.generic.end.vizc"}},
+          "patterns": [{"include": "#type"}]
+        },
+        {
+          "match": "\\b(new)\\s+(?!(?:array|hashtable|atomic)\\b)([A-Za-z_]\\w*)",
+          "captures": {"1": {"name": "keyword.operator.new.vizc"}, "2": {"patterns": [{"include": "#type"}]}}
+        },
+        {"name": "keyword.operator.new.vizc", "match": "\\bnew\\b"}
+      ]
+    },
+    "lambdas": {
+      "comment": "[a, b] RET (params) {  a '[' that doesn't follow a value opens a capture list",
+      "begin": "(?<![\\w\\])\\\"])\\[",
+      "beginCaptures": {"0": {"name": "punctuation.definition.capture.begin.lambda.vizc"}},
+      "end": "(\\])(?:\\s*([A-Za-z_]\\w*)(?=\\s*&?\\s*\\())?",
+      "endCaptures": {"1": {"name": "punctuation.definition.capture.end.lambda.vizc"}, "2": {"patterns": [{"include": "#type"}]}},
+      "patterns": [
+        {"include": "#comments"},
+        {"name": "variable.other.capture.vizc", "match": "\\b[A-Za-z_]\\w*"},
+        {"name": "punctuation.separator.delimiter.vizc", "match": ","}
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.vizc",
+          "begin": "\"",
+          "end": "\"|(?=\\n)",
+          "beginCaptures": {"0": {"name": "punctuation.definition.string.begin.vizc"}},
+          "endCaptures": {"0": {"name": "punctuation.definition.string.end.vizc"}},
+          "patterns": [{"include": "#escapes"}]
+        },
+        {
+          "comment": "A character literal is an integer",
+          "name": "string.quoted.single.vizc",
+          "begin": "'",
+          "end": "'|(?=\\n)",
+          "beginCaptures": {"0": {"name": "punctuation.definition.string.begin.vizc"}},
+          "endCaptures": {"0": {"name": "punctuation.definition.string.end.vizc"}},
+          "patterns": [{"include": "#escapes"}]
+        }
+      ]
+    },
+    "format-strings": {
+      "comment": "The literal of print(\"...\"), fprint(file, \"...\") and string.format(\"...\"), with its {} fields",
+      "patterns": [
+        {
+          "begin": "(?<!\\.)\\b(print)\\s*(\\()(?=\\s*(?:\\\"|$))",
+          "beginCaptures": {"1": {"name": "support.function.builtin.vizc"}, "2": {"name": "punctuation.section.parens.begin.vizc"}},
+          "end": "(?<=\\\")|(?=[^\\s\\\"])",
+          "patterns": [{"include": "#format-string"}]
+        },
+        {
+          "begin": "(?<!\\.)\\b(fprint)\\s*(\\()([^\\\",;]*)(,)(?=\\s*(?:\\\"|$))",
+          "beginCaptures": {
+            "1": {"name": "support.function.builtin.vizc"},
+            "2": {"name": "punctuation.section.parens.begin.vizc"},
+            "3": {"patterns": [{"include": "#expressions"}]},
+            "4": {"name": "punctuation.separator.delimiter.vizc"}
+          },
+          "end": "(?<=\\\")|(?=[^\\s\\\"])",
+          "patterns": [{"include": "#format-string"}]
+        },
+        {
+          "begin": "\\b(string)\\s*(\\.)\\s*(format)\\s*(\\()(?=\\s*(?:\\\"|$))",
+          "beginCaptures": {
+            "1": {"name": "storage.type.built-in.vizc"},
+            "2": {"name": "punctuation.separator.dot-access.vizc"},
+            "3": {"name": "support.function.builtin.vizc"},
+            "4": {"name": "punctuation.section.parens.begin.vizc"}
+          },
+          "end": "(?<=\\\")|(?=[^\\s\\\"])",
+          "patterns": [{"include": "#format-string"}]
+        }
+      ]
+    },
+    "format-string": {
+      "name": "string.quoted.double.format.vizc",
+      "begin": "\"",
+      "end": "\"|(?=\\n)",
+      "beginCaptures": {"0": {"name": "punctuation.definition.string.begin.vizc"}},
+      "endCaptures": {"0": {"name": "punctuation.definition.string.end.vizc"}},
+      "patterns": [
+        {"include": "#escapes"},
+        {"name": "constant.character.escape.vizc", "match": "\\{\\{|\\}\\}"},
+        {"name": "constant.other.placeholder.vizc", "match": "\\{\\d*(?::[^{}\\\"\\n]*)?\\}"}
+      ]
+    },
+    "escapes": {
+      "patterns": [
+        {"name": "constant.character.escape.vizc", "match": "\\\\(?:[ntr0\\\\\\\"']|x[0-9A-Fa-f]{1,2})"},
+        {"name": "invalid.illegal.unknown-escape.vizc", "match": "\\\\[^\\n]"}
+      ]
+    },
+    "numbers": {
+      "comment": "'1..5' is a range, not a float. A suffix such as 1.0f is an error.",
+      "patterns": [
+        {
+          "match": "(?<!\\w)(0[xX][0-9A-Fa-f_]+)(\\w*)",
+          "captures": {"1": {"name": "constant.numeric.hex.vizc"}, "2": {"name": "invalid.illegal.numeric-suffix.vizc"}}
+        },
+        {
+          "match": "(?<!\\w)((?:\\d[\\d_]*\\.\\d[\\d_]*|\\d[\\d_]*\\.(?![\\w.])|(?<!\\.)\\.\\d[\\d_]*)(?:[eE][-+]?\\d+)?|\\d[\\d_]*[eE][-+]?\\d+)([A-Za-z_]\\w*)?",
+          "captures": {"1": {"name": "constant.numeric.float.vizc"}, "2": {"name": "invalid.illegal.numeric-suffix.vizc"}}
+        },
+        {
+          "match": "(?<!\\w)(\\d[\\d_]*)([A-Za-z_]\\w*)?",
+          "captures": {"1": {"name": "constant.numeric.integer.vizc"}, "2": {"name": "invalid.illegal.numeric-suffix.vizc"}}
+        }
+      ]
+    },
+    "constants": {
+      "patterns": [
+        {"name": "constant.language.boolean.vizc", "match": "\\b(?:true|false)\\b"},
+        {"name": "constant.language.null.vizc", "match": "\\bnullptr\\b"},
+        {"name": "variable.language.this.vizc", "match": "\\bthis\\b"}
+      ]
+    },
+    "member-access": {
+      "comment": "A member's name can be a keyword, as in ReflectionType.struct",
+      "patterns": [
+        {"name": "keyword.operator.range.vizc", "match": "\\.\\."},
+        {
+          "match": "(\\.)\\s*(reflect|valid)\\b(?!\\s*\\()",
+          "captures": {"1": {"name": "punctuation.separator.dot-access.vizc"}, "2": {"name": "variable.language.intrinsic.vizc"}}
+        },
+        {
+          "comment": "Colour.red: a name starting with a capital is taken to be an enum, as are the built-in ones",
+          "match": "(?<=\\.\\.|[^.\\w]|^)((?:file_open_mode|file_seek_mode|file_error_code|dir_entry_type)|[A-Z]\\w*)\\s*(\\.)\\s*(?!(?:reflect|valid)\\b)([A-Za-z_]\\w*)\\b(?!\\s*[(\\[])",
+          "captures": {
+            "1": {"patterns": [{"include": "#type"}]},
+            "2": {"name": "punctuation.separator.dot-access.vizc"},
+            "3": {"name": "variable.other.enummember.vizc"}
+          }
+        },
+        {
+          "match": "(?<=\\.\\.|[^.\\w]|^)([A-Z]\\w*|thread_context)(?=\\s*\\.\\s*[A-Za-z_])",
+          "captures": {"1": {"patterns": [{"include": "#type"}]}}
+        },
+        {
+          "match": "(\\.)\\s*([A-Za-z_]\\w*)(?=\\s*\\()",
+          "captures": {"1": {"name": "punctuation.separator.dot-access.vizc"}, "2": {"name": "entity.name.function.member.vizc"}}
+        },
+        {
+          "match": "(\\.)\\s*([A-Za-z_]\\w*)",
+          "captures": {"1": {"name": "punctuation.separator.dot-access.vizc"}, "2": {"name": "variable.other.property.vizc"}}
+        }
+      ]
+    },
+    "functions": {
+      "patterns": [
+        {
+          "name": "support.function.builtin.vizc",
+          "match": "\\b(?:print|fprint|assert|breakpoint|dump|inspect|uninspect|stacktrace|reflect_types|exitProcess|heapAllocations|vizc_frame|clear_spikes|timer_now|timer_ticks_per_second|cpu_count|cpu_pause|thread_yield|sleep_ms|file_(?:open|size|seek|read|write|close|erase|exists)|dir_(?:open|getnext|close)|pipe_(?:create|accept|disconnect|connect|available|read))(?=\\s*\\()"
+        },
+        {"name": "entity.name.function.vizc", "match": "\\b[A-Za-z_]\\w*(?=\\s*\\()"}
+      ]
+    },
+    "variables": {
+      "patterns": [
+        {"name": "support.variable.builtin.vizc", "match": "\\b(?:globals|heat_map|profile_map|call_map|spike_map)\\b"},
+        {
+          "name": "support.type.builtin.vizc",
+          "match": "\\b(?:rawptr|thread_function|thread_context|reflect_(?:type|member|enum_entry|param|method))\\b"
+        },
+        {"name": "variable.other.constant.vizc", "match": "\\b[A-Z][A-Z0-9_]+\\b"},
+        {"name": "variable.other.vizc", "match": "\\b[A-Za-z_]\\w*"}
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {"name": "keyword.operator.assignment.bind.vizc", "match": ":="},
+        {"name": "keyword.operator.assignment.compound.vizc", "match": "<<=|>>=|[-+*/|&^]="},
+        {"name": "keyword.operator.comparison.vizc", "match": "==|!=|<=|>="},
+        {"name": "keyword.operator.logical.vizc", "match": "&&|\\|\\||!"},
+        {"name": "keyword.operator.bitwise.vizc", "match": "<<|>>|[|&^~]"},
+        {"name": "keyword.operator.comparison.vizc", "match": "[<>]"},
+        {"name": "keyword.operator.assignment.vizc", "match": "="},
+        {"name": "keyword.operator.arithmetic.vizc", "match": "[-+*/%]"}
+      ]
+    },
+    "punctuation": {
+      "patterns": [
+        {"name": "punctuation.terminator.statement.vizc", "match": ";"},
+        {"name": "punctuation.separator.delimiter.vizc", "match": ","},
+        {"name": "punctuation.separator.colon.vizc", "match": ":"},
+        {"name": "punctuation.section.block.begin.vizc", "match": "\\{"},
+        {"name": "punctuation.section.block.end.vizc", "match": "\\}"},
+        {"name": "punctuation.section.parens.begin.vizc", "match": "\\("},
+        {"name": "punctuation.section.parens.end.vizc", "match": "\\)"},
+        {"name": "punctuation.section.brackets.begin.vizc", "match": "\\["},
+        {"name": "punctuation.section.brackets.end.vizc", "match": "\\]"}
+      ]
+    },
+    "expressions": {
+      "patterns": [
+        {"include": "#comments"},
+        {"include": "#format-strings"},
+        {"include": "#strings"},
+        {"include": "#member-access"},
+        {"include": "#numbers"},
+        {"include": "#casts"},
+        {"include": "#constants"},
+        {"include": "#generics"},
+        {"include": "#primitive-types"},
+        {"include": "#lambdas"},
+        {"include": "#functions"},
+        {"include": "#variables"},
+        {"include": "#operators"},
+        {"include": "#punctuation"}
+      ]
+    }
+  }
+}

@@ -1429,6 +1429,11 @@ and the visualisation features.
 `.claude/skills/vizc-programming/SKILL.md` is a Claude Code project skill (loaded only in sessions opened in this repo) that summarises the language, its rules and how to build and test
 programs, with a complete example in `.claude/skills/vizc-programming/example.vc`.
 
+## Editing in VS Code
+
+`editors\vscode\install.ps1` installs syntax highlighting for `.vc` files in Visual Studio Code. Run it again after
+changing the grammar, then reload VS Code. See [editors/vscode](editors/vscode/README.md).
+
 ## Tests
 
 ```
@@ -1464,5 +1469,6 @@ must appear in cdb's output; these are skipped if cdb (Windows SDK Debugging Too
 | `lib/inspect_client.vc` | A client for the live inspector's pipe, to `import` |
 | `lib/vulkan.vc`, `lib/vulkan_ext.c` | The Vulkan bindings, to `import`, and the extension functions to compile with them (both generated) |
 | `tools/vkgen/vkgen.py` | Generates the Vulkan bindings from the Vulkan SDK's `vk.xml` (needs Python 3) |
+| `editors/vscode/` | The VS Code extension: syntax highlighting for `.vc` files, and its `install.ps1` |
 | `examples/inspector/` | The live inspector, a VIZC + SDL3 program, and its `build.ps1` |
 | `examples/` | Example programs, such as `print_vc_files.vc` (prints every .vc file in the current folder) |
