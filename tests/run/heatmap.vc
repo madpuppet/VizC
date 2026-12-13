@@ -1,6 +1,6 @@
 // exit: 3
-// flags: --heatmap
-// --heatmap: each function sets its heat_map byte (heat_map[method.id]) to 255 when called, and vizc_frame()
+// flags: --profile
+// --profile: each function sets its heat_map byte (heat_map[method.id]) to 255 when called, and vizc_frame()
 // counts every non-zero byte down by one. Must print exactly heatmap.expected.
 
 struct Counter

@@ -1,4 +1,4 @@
-// Built with second.vc and --heatmap (see run_tests.ps1): tally, imported by both files, has one heat_map id,
+// Built with second.vc and --profile (see run_tests.ps1): tally, imported by both files, has one heat_map id,
 // so the call second.vc makes shows up through this file's reflection.
 import "shared.vc";
 extern i32 fromSecond();

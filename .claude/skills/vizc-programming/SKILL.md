@@ -394,14 +394,14 @@ thread_context &ctx := thread_context.current();   // index (0 = main), os_id, n
   (`iterate<i, t&> reflect_types() { ... };` or `array<reflect_type> &all := reflect_types();`).
 - `globals` is an implicit struct with a reference field per global (`globals.count = 3;`, `dump(globals);`);
   `globals.reflect.members` lists the globals and `globals.reflect.methods` the file's functions.
-- `vizcomp app.vc --heatmap`: each function sets `heat_map[m.id]` (a read-only `array<u8>`) to 255 when called, and
-  `vizc_frame()` counts every non-zero byte down by one. Without `--heatmap`, `heat_map` is empty and ids are -1.
-- `vizcomp app.vc --profile`: each call adds its ticks (entry to exit, callees included) to its function's total for the
+- `vizcomp app.vc --profile`: each function sets `heat_map[m.id]` (a read-only `array<u8>`) to 255 when called, and
+  `vizc_frame()` counts every non-zero byte down by one. Without `--profile`, `heat_map` is empty and ids are -1.
+- It also times calls: each call adds its ticks (entry to exit, callees included) to its function's total for the
   frame, and one to its count; `vizc_frame()` publishes the totals in `profile_map` (a read-only `array<i64>`, by `m.id`)
   and the counts in `call_map` (`array<u32>`), and restarts both at 0. `spike_map` (a read-only `array<i64>`) keeps the
   most `profile_map` has held for each function; `clear_spikes()` starts it again at 0.
 - `timer_now()` is the performance counter in ticks (`i64`), and `timer_ticks_per_second()` converts it.
-- `vizcomp app.vc --inspect`: the program serves the live inspector (`examples/inspector`, a VIZC + SDL3 app) on
+- The live inspector attaches to a `--profile` build, which serves it the live inspector (`examples/inspector`, a VIZC + SDL3 app) on
   `\\.\pipe\vizc-<pid>-<program>`: threads, globals, `new` objects, heat map, profile, pause/step at `vizc_frame()`.
   `inspect(x);` / `inspect(x, "name");` add a variable, field or element to its watched values (not a temporary);
   `uninspect(x);` removes it (do that before a watched local goes out of scope). `lib/inspect_client.vc` is a client.
@@ -422,11 +422,11 @@ thread_context &ctx := thread_context.current();   // index (0 = main), os_id, n
 ```
 vizcomp app.vc                    # release build (default): -O2, no checks -> app.exe
 vizcomp app.vc --debug            # debug build: -O0, every reference use checked, app.pdb for debuggers
-vizcomp app.vc -g                 # release build with a PDB (-g0: none, even in a debug build)
+vizcomp app.vc -g                 # release build with a PDB (debug builds always have one)
 vizcomp a.vc b.vc -o build\app.exe
 vizcomp app.vc -o app.ll          # IR only: a quick compile check that works anywhere
 vizcomp app.vc --list --map       # keep the .ll and write the linker map
-vizcomp app.vc --dependancy       # build only if a source, import, option or tool changed (every build writes app.exe.dep)
+vizcomp app.vc --force            # build even if no source, import, option or tool changed (otherwise that is skipped, by app.exe.dep)
 vizcomp game.vzp run_release      # build a target of a project file, and the targets it depends on
 vizcomp app.vc --debug --run      # build, then run it if it built (exit code is the program's); -- args... after
 ```

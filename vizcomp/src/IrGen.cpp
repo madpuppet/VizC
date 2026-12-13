@@ -188,7 +188,7 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
     if (!triple.empty()) out_ << "target triple = \"" << triple << "\"\n";
     out_ << "\n";
 
-    // --heatmap: an id for every function and method (lambdas aren't named, so they have none).
+    // --profile: an id for every function and method (lambdas aren't named, so they have none).
     if (heatIds_) {
         auto give = [&](const FuncDecl& fn) {
             if (fn.isExtern || fn.isLambda) return;
@@ -206,7 +206,7 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
     out_ << "%vizc.ptr = type { ptr, ptr } ; object, its reflect_type\n";
     out_ << "declare void @vizc_loop_step_fail(i64, i32) noreturn\n";
     if (debug_) out_ << "declare void @vizc_ref_fail(ptr) noreturn\n";
-    if (heat_ || m.usesHeatMap) // the runtime's heat_map: size, capacity, data
+    if (profile_ || m.usesHeatMap) // the runtime's heat_map: size, capacity, data
         out_ << "@vizc_heat_map = external global { i32, i32, ptr }, align 8\n";
     if (m.usesProfileMap) // the runtime's profile_map, like heat_map
         out_ << "@vizc_profile_map = external global { i32, i32, ptr }, align 8\n";
@@ -216,7 +216,7 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
         out_ << "@vizc_spike_map = external global { i32, i32, ptr }, align 8\n";
     if (profile_) // the current frame's totals, one i64 per function
         out_ << "declare i64 @vizc_profile_enter(i32)\ndeclare void @vizc_profile_exit(i32, i64)\n";
-    if (profile_ && inspect_) // the live inspector's breakpoints
+    if (profile_) // the live inspector's breakpoints
         out_ << "@vizc_break_map = external global ptr, align 8\ndeclare void @vizc_break_frame(i32, ptr, i32)\n";
     usesNew_ = m.usesNew;
     usesSync_ = m.usesSync;
@@ -232,7 +232,7 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
     if (usesNew_ && debug_)
         out_ << "declare ptr @vizc_new_dbg(i64, ptr, ptr)\ndeclare void @vizc_delete_check(ptr, ptr)\n"
                 "declare void @vizc_delete_dbg(ptr)\ndeclare void @vizc_new_report()\n";
-    else if (usesNew_ && inspect_) // a header on each object, for the inspector's heap view, without debug's checks
+    else if (usesNew_ && profile_) // a header on each object, for the inspector's heap view, without debug's checks
         out_ << "declare ptr @vizc_new_dbg(i64, ptr, ptr)\ndeclare void @vizc_delete_dbg(ptr)\n";
     else if (usesNew_)
         out_ << "declare ptr @vizc_new(i64)\ndeclare void @vizc_delete(ptr)\n";
@@ -378,17 +378,17 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
 void IrGen::emitEntryPoint(bool takesArgs) {
     out_ << "declare dllimport void @ExitProcess(i32) noreturn nounwind\n";
     if (takesArgs) out_ << "declare void @vizc_args_init(ptr)\ndeclare void @vizc_args_free(ptr)\n";
-    if (heat_) out_ << "declare void @vizc_heat_init(i32)\n";
+    if (profile_) out_ << "declare void @vizc_heat_init(i32)\n";
     if (profile_) out_ << "declare void @vizc_profile_init(i32)\n";
-    if (inspect_) out_ << "declare void @vizc_inspect_start(ptr, ptr, ptr)\n";
+    if (profile_) out_ << "declare void @vizc_inspect_start(ptr, ptr, ptr)\n";
     out_ << "\n";
     out_ << "define dso_local void @mainCRTStartup() noreturn nounwind {\n"
             "entry:\n"
             "";
     if (usesSync_) out_ << "  call void @vizc_threads_init()\n"; // the TLS slot and the main thread's context
-    if (heat_) out_ << "  call void @vizc_heat_init(i32 " << kHeatCountPlaceholder << ")\n"; // one byte per function
+    if (profile_) out_ << "  call void @vizc_heat_init(i32 " << kHeatCountPlaceholder << ")\n"; // one byte per function
     if (profile_) out_ << "  call void @vizc_profile_init(i32 " << kHeatCountPlaceholder << ")\n"; // one i64 per function
-    if (inspect_ && globalsType_) // the live inspector's thread, serving \\.\pipe\vizc-<pid>-<program>
+    if (profile_ && globalsType_) // the live inspector's thread, serving \\.\pipe\vizc-<pid>-<program>
         out_ << "  call void @vizc_inspect_start(ptr @vizc.globals, ptr " << reflectName(globalsType_)
              << ", ptr @vizc.reflect_types)\n";
     if (takesArgs)
@@ -785,14 +785,13 @@ void IrGen::emitFunction(const FuncDecl& fn) {
             dbgDeclare("%env.dbg", "captures", pt, fn.loc, 1, "DIFlagArtificial");
         }
     }
-    // --heatmap: heat_map[id] = 255, through the runtime's buffer pointer.
     profileStart_.clear();
     if (int id = heatId(fn); id >= 0 && profile_) { // --profile: counts the call, puts it on the thread's call
         profileStart_ = tmp();                         // stack, stops at a breakpoint, and gives the time at entry
         body_ << "  " << profileStart_ << " = call i64 @vizc_profile_enter(i32 " << id << ")\n";
         profileId_ = id;
     }
-    if (int id = heatId(fn); id >= 0 && heat_) {
+    if (int id = heatId(fn); id >= 0 && profile_) { // heat_map[id] = 255, through the runtime's buffer pointer
         std::string buf = tmp(), slot = tmp();
         body_ << "  " << buf << " = load ptr, ptr getelementptr inbounds ({ i32, i32, ptr }, ptr @vizc_heat_map, i32 0, i32 2), align 8\n"
               << "  " << slot << " = getelementptr inbounds i8, ptr " << buf << ", i64 " << id << "\n"
@@ -825,9 +824,9 @@ void IrGen::emitFunction(const FuncDecl& fn) {
         dbgDeclareVar(p.sym, p.loc, argNo);
     }
 
-    // --profile --inspect: a breakpoint on this function stops it here, once its parameters are in their slots, and
+    // --profile: a breakpoint on this function stops it here, once its parameters are in their slots, and
     // hands the runtime their addresses (this first) for the inspector's Auto view. Only a load and a branch otherwise.
-    if (int id = heatId(fn); id >= 0 && profile_ && inspect_ && !fn.isLambda) {
+    if (int id = heatId(fn); id >= 0 && profile_ && !fn.isLambda) {
         std::string map = tmp(), slot = tmp(), on = tmp(), hit = tmp(), stop = newLabel("break.stop"),
                     go = newLabel("break.go");
         body_ << "  " << map << " = load ptr, ptr @vizc_break_map, align 8\n"
@@ -1418,10 +1417,10 @@ std::string IrGen::emitNew(const NewExpr& n) {
     const Type* t = n.type;
     unsigned size = std::max(typeSize(t), 1u);
     std::string p = tmp();
-    if (debug_ || inspect_)
+    if (debug_ || profile_)
         body_ << "  " << p << " = call ptr @vizc_new_dbg(i64 " << size << ", ptr "
               << message(t->name + " made with new at " + where(n.loc)) << ", ptr "
-              << (inspect_ ? reflectName(t) : std::string("null")) << ")\n";
+              << (profile_ ? reflectName(t) : std::string("null")) << ")\n";
     else
         body_ << "  " << p << " = call ptr @vizc_new(i64 " << size << ")\n";
     if (n.init) emitValueInto(*n.init, p);
@@ -1453,7 +1452,7 @@ void IrGen::emitDelete(const DeleteStmt& d) {
         body_ << "  call void " << fn << "(ptr " << obj << ")\n";
         body_ << "  br label %" << end << "\n";
         startBlock(end);
-        body_ << "  call void " << (debug_ || inspect_ ? "@vizc_delete_dbg" : "@vizc_delete") << "(ptr " << obj << ")\n";
+        body_ << "  call void " << (debug_ || profile_ ? "@vizc_delete_dbg" : "@vizc_delete") << "(ptr " << obj << ")\n";
         body_ << "  store %vizc.ptr zeroinitializer, ptr " << slot << ", align 8\n";
         return;
     }
@@ -1507,7 +1506,7 @@ void IrGen::emitDelete(const DeleteStmt& d) {
         body_ << "  br label %" << end << "\n";
         startBlock(end);
     }
-    body_ << "  call void " << (debug_ || inspect_ ? "@vizc_delete_dbg" : "@vizc_delete") << "(ptr " << obj << ")\n";
+    body_ << "  call void " << (debug_ || profile_ ? "@vizc_delete_dbg" : "@vizc_delete") << "(ptr " << obj << ")\n";
     if (isPointer) body_ << "  store %vizc.ptr zeroinitializer, ptr " << slot << ", align 8\n";
     else body_ << "  store ptr null, ptr " << slot << ", align 8\n";
 }

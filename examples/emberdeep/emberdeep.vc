@@ -12,7 +12,7 @@
 //   H                         drink a healing potion                        Click     walk to a place (or attack)
 //   R                         a new game, once this one is over             Escape    quit
 //
-// Build and run with `vizcomp examples\examples.vzp run_emberdeep` (with --heatmap and --profile; add --inspect and the live
+// Build and run with `vizcomp examples\examples.vzp run_emberdeep` (with --profile, so the live
 // inspector, run_inspector, can watch the game, which it registers with inspect(game) below).
 // `emberdeep.exe --selftest` checks 300 dungeons for reachable stairs, then lets a bot that can't die play a whole game
 // from the surface to the Dawnblade and back, and prints how it went (no window). `--demo` opens the window and lets
@@ -1861,14 +1861,14 @@ i32 main(array<string> args)
     game.updateView();
     if (demo) { game.start(game.seed); game.god = true; };
     u64 lastBot = 0;
-    inspect(game);                       // with --inspect, the live inspector shows the hero, monsters and map
+    inspect(game);                       // with --profile, the live inspector shows the hero, monsters and map
     inspect(game.hero, "hero");
 
     SDL_Event event;
     bool running = true;
     while (running)
     {
-        vizc_frame();                    // a frame for --heatmap, --profile and the inspector's pause/step
+        vizc_frame();                    // a frame for --profile and the inspector's pause/step
         u64 now = SDL_GetTicks();
         game.clock = now;
         running = handleEvents(event, game);

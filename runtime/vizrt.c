@@ -1005,7 +1005,7 @@ typedef struct vizc_new_hdr {
     const char* what;
     struct vizc_new_hdr* prev;
     struct vizc_new_hdr* next;
-    const void* type; /* its reflect_type, with --inspect (the inspector's heap view); else null */
+    const void* type; /* its reflect_type, with --profile (the inspector's heap view); else null */
 } vizc_new_hdr;
 
 #define NEW_LIVE 0x4c5649435a4956ull /* "VIZCIVL" */
@@ -1470,15 +1470,15 @@ void sleep_ms(i32 ms) {
 
 /* ----------------------------------------------------------------------- heat map */
 /*
- * heat_map: an array<u8> with one byte per function, indexed by reflect_method.id. Programs built with --heatmap
+ * heat_map: an array<u8> with one byte per function, indexed by reflect_method.id. Programs built with --profile
  * set their function's byte to 255 each time it's called, and vizc_frame() counts every non-zero byte down by
  * one, so a byte says how many frames ago (255 - value) the function last ran, or 0 for not in the last 255.
- * Without --heatmap it stays empty. The buffer isn't counted by heapAllocations() and lives as long as the
+ * Without --profile it stays empty. The buffer isn't counted by heapAllocations() and lives as long as the
  * program. Threads write their bytes without locks: a call that races with vizc_frame() may be counted down once.
  */
 vizc_arr vizc_heat_map;
 
-/* Before main, with --heatmap: count zeroed bytes. */
+/* Before main, with --profile: count zeroed bytes. */
 void vizc_heat_init(i32 count) {
     if (count <= 0) return;
     vizc_heat_map.data = HeapAlloc(GetProcessHeap(), 8 /* HEAP_ZERO_MEMORY */, (usize)count);
@@ -1549,7 +1549,7 @@ void vizc_profile_exit(i32 id, i64 start) {
     if (c && c->depth > 0) --c->depth;
 }
 
-/* --profile --inspect: a function with a breakpoint calls this once its parameters are in their slots. frame holds
+/* --profile: a function with a breakpoint calls this once its parameters are in their slots. frame holds
    the addresses of its this and parameters, for the inspector's "locals". */
 void vizc_break_frame(i32 id, void* const* frame, i32 count) {
     vizc_thread_ctx* c = vizc_thread_current();

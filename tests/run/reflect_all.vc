@@ -1,6 +1,6 @@
 // reflect_types() lists every type the program knows, methods are part of a struct's reflection, and the
 // implicit 'globals' struct refers to every global, with the program's functions as its methods.
-// Without --heatmap every method's id is -1 and heat_map is empty. Must print exactly reflect_all.expected.
+// Without --profile every method's id is -1 and heat_map is empty. Must print exactly reflect_all.expected.
 
 struct Vec2
 {

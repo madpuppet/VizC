@@ -9,7 +9,7 @@
 - Type names natvis matches: `string`, `array<T>`, `hashtable<T>` (slots are `hashtable<T>.slot`: hash, used,
   item), `pointer`, `function<Name>`, `mutex`, `semaphore`; a `thread` is a pointer to the runtime's
   `vizc_thread_rec`, whose full type comes from the runtime's own debug info. Atomics are typedefs of their value.
-- `-g` / `-g0`; `--debug` implies `-g`. With `-g`, `/OPT:ICF` is off (folded functions confuse breakpoints).
+- `-g`; `--debug` implies `-g`. With `-g`, `/OPT:ICF` is off (folded functions confuse breakpoints).
 - Tests: `tests/debugger/*.vc` run under cdb from `tests/run_tests.ps1` (skipped without cdb), plus a check that
   only `-g` or `--debug` writes a PDB. The `--debug` tests in `tests/run` all build with debug info.
 

@@ -1,13 +1,13 @@
 // Opens a borderless 800x600 SDL3 window, bounces a coloured quad off its edges for a few seconds, then
 // closes. Text drawn with SDL3_ttf shows a title (rendered once to a texture, with an SDL_Color passed by
 // value), live frame/fps/bounce counts, and a label riding on the quad (TTF_Text, drawn each frame). Escape or a quit event ends it early. Build and run with `vizcomp examples\examples.vzp run_bouncing_quad`.
-// A panel on the right is the program's own heat map: examples.vzp compiles with --heatmap, so every function and
+// A panel on the right is the program's own heat map: examples.vzp compiles with --profile, so every function and
 // method sets its heat_map byte to 255 when it runs, and the loop calls vizc_frame() once per frame to cool them.
 // The panel finds every function through reflection (globals.reflect.methods, and each struct's methods) and
 // draws a bar per function: full when it ran this frame, empty when it hasn't run in the last 255 frames.
-// examples.vzp also compiles with --profile, so every call adds its time to profile_map (published by vizc_frame());
+// Every call also adds its time to profile_map (published by vizc_frame());
 // beside each bar is the function's average time per frame, in microseconds, refreshed four times a second.
-// Add --inspect to that command: then examples\inspector can attach while it runs and show its threads, the values
+// examples\inspector can attach while it runs and show its threads, the values
 // it passes to inspect(x) below, and its heat map and profile. `bouncing_quad 600` runs for 600 seconds.
 import "sdl3.vc";
 import "sdl3_ttf.vc";
@@ -63,7 +63,7 @@ struct HeatRow
     i64 ticks;
 };
 
-// A row for every function and method with a heat_map id (all of them with --heatmap, none without), found
+// A row for every function and method with a heat_map id (all of them with --profile, none without), found
 // through reflection: each struct's methods, where the implicit 'globals' struct's methods are the functions.
 bool makeHeatRows(array<HeatRow> &rows, TTF_TextEngine engine, TTF_Font font)
 {
@@ -127,7 +127,7 @@ bool drawHeatmap(SDL_Renderer renderer, array<HeatRow> &rows, TTF_Text title, f3
         if (y + rowH <= bottom)
         {
             i32 heat = 0;
-            if (heat_map.size() > 0) { heat = cast<i32>(heat_map[row.id]); };   // 0 unless built with --heatmap
+            if (heat_map.size() > 0) { heat = cast<i32>(heat_map[row.id]); };   // 0 unless built with --profile
             SDL_FRect track = { left, y + 1.0, barW, rowH - 2.0 };
             SDL_FRect bar = { left, y + 1.0, barW * cast<f32>(heat) / 255.0, rowH - 2.0 };
             // cold is dark blue, hot is orange-white
@@ -305,7 +305,7 @@ i32 main(array<string> args)   // array<string> &args means the same
       return fail(scene, "heat map names");
     };
     string heatTitle = string.format("heat, us/frame: {} functions", heatRows.size());
-    if (heat_map.size() == 0 && profile_map.size() == 0) { heatTitle = "build with --heatmap and --profile"; }
+    if (heat_map.size() == 0) { heatTitle = "build with --profile"; }
     elif (profile_map.size() == 0) { heatTitle = string.format("heat map: {} functions", heatRows.size()); }
     elif (heat_map.size() == 0) { heatTitle = string.format("us per frame: {} functions", heatRows.size()); };
     scene.heatTitle = ttf_create_text(scene.engine, scene.smallFont, heatTitle);
@@ -330,7 +330,7 @@ i32 main(array<string> args)   // array<string> &args means the same
     bool running = true;
     SDL_Event event;
 
-    // What the live inspector shows (with --inspect; without it these only keep a list).
+    // What the live inspector shows (with --profile; without it these only keep a list).
     inspect(quad);
     inspect(dx);
     inspect(dy);

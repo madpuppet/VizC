@@ -1,6 +1,6 @@
 // The examples. From the repository's folder:
 //   vizcomp examples\examples.vzp run_stackfall                      build it if something has changed, and run it
-//   vizcomp examples\examples.vzp run_stackfall --inspect            the same, for the live inspector (run_inspector)
+//   vizcomp examples\examples.vzp run_inspector                      the live inspector, to watch it from another console
 //   vizcomp examples\examples.vzp run_emberdeep -- --demo            arguments after -- go to the program
 //   vizcomp examples\examples.vzp                                    build them all
 //   vizcomp examples\examples.vzp --targets                          what else there is
@@ -22,8 +22,8 @@ target sdl3
     copy = "$(SDL3_DIR)\SDL3.dll", "$(SDL3_DIR)\SDL3_ttf.dll";
 };
 
-// They can draw their own heat map and profile, and show them in the inspector.
-target visual : sdl3 { flags = --heatmap, --profile; };
+// The live inspector can attach to them, and bouncing_quad draws its own heat map and profile.
+target visual : sdl3 { flags = --profile; };
 
 target bouncing_quad : visual { sources = "sdl3\bouncing_quad.vc";     output = "$(OUT)\bouncing_quad.exe"; };
 target stackfall     : visual { sources = "stackfall\stackfall.vc";    output = "$(OUT)\stackfall.exe"; };

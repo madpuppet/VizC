@@ -1,6 +1,6 @@
 // What a build was made from, kept beside its output in <output>.dep: the options, every file that was read with its
-// time and size, and every file that was written. --dependancy compares it with what's there now, and skips a build
-// that would only make the same output again.
+// time and size, and every file that was written. The next build compares it with what's there now, and is skipped if it
+// would only make the same output again.
 #pragma once
 #include <filesystem>
 #include <string>

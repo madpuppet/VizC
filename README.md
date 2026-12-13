@@ -28,8 +28,8 @@ vizcomp hello.vc --run                    # builds hello.exe and runs it if it b
 vizcomp game.vc --run -- level1 fast      # the same, passing the program everything after --
 vizcomp hello.vc -o hello.ll              # only write LLVM IR
 vizcomp a.vc b.vc -o build\mylib.lib      # build a static library instead of an exe
-vizcomp game.vc --dependancy --run        # runs game.exe, building it first only if something has changed
-vizcomp game.vc --inspect --heatmap --profile   # a program the live inspector can attach to
+vizcomp game.vc --force                   # builds game.exe even if nothing has changed since the last build
+vizcomp game.vc --profile --run           # a program that the live inspector can attach to
 vizcomp game.vzp run_release              # build a target of a project file, and what it depends on
 ```
 
@@ -45,18 +45,21 @@ with the VIZC runtime (`runtime\vizrt.c`) and link them against `kernel32.lib` o
 | `--map` | Write the linker's map file, `<exe>.map`: every section in the exe with its size, and every function and data symbol with its address. The object column shows where each came from: `<source>.obj` for VIZC code, `vizc_runtime.obj` for the runtime, `kernel32` for imports. |
 | `--debug` | Debug build: checks every use of a reference and reports an empty one by name and line (exit code 3). Optimises with `-O0` unless an `-O` option is given. |
 | `--release` | Release build, the default: no checks, `-O2`. |
-| `--heatmap` | Give every function and method an id (`reflect_method.id`) and have each one set `heat_map[id]` to 255 when it's called (see *Heat map* under Reflection). Not with `-o file.lib`. |
-| `--profile` | Time every function and method: each call adds its ticks (from entry to exit) to its entry for the frame and one to its call count, and `vizc_frame()` publishes the frame's totals in `profile_map` and `call_map`, and keeps each function's longest frame in `spike_map` (see *Profiling* under Reflection). Works with or without `--heatmap`. Not with `-o file.lib`. |
-| `--inspect` | Serve the live inspector: a thread started before `main` answers on the named pipe `\\.\pipe\vizc-<pid>-<program>` with the program's threads, globals, `inspect(x)` values, `new` objects, heat map and profile, and can pause it at `vizc_frame()` (see [Live inspector](#live-inspector)). Works in debug and release builds. Not with `-o file.lib`. |
-| `-g` | Debug information: a PDB next to the exe, for source-level debugging (see [Debugging](#debugging)). On by default in `--debug` builds; `-g0` turns it off. |
+| `--profile` | A build to look inside while it runs, with the [live inspector](#live-inspector) or from its own code. Every function and method has an id (`reflect_method.id`), sets `heat_map[id]` to 255 when it's called, and adds its ticks (from entry to exit) and its calls to the frame's totals; `vizc_frame()` publishes those in `profile_map` and `call_map`, and keeps each function's longest frame in `spike_map` (see *Heat map* and *Profiling* under Reflection). A thread started before `main` answers the inspector on the named pipe `\\.\pipe\vizc-<pid>-<program>`. Works in debug and release builds. Not with `-o file.lib`. |
+| `-g` | Debug information: a PDB next to the exe, for source-level debugging (see [Debugging](#debugging)). Always on in `--debug` builds. |
 | `-O0`…`-O3`, `-Os`, `-Oz` | Optimisation level clang uses to compile your code and the runtime (default `-O2`). `-Os` and `-Oz` optimise for size. |
 | `-l<lib>`, `-L<dir>` | Extra libraries to link; `.lib` and `.obj` files work too. |
 | `-D<name>[=<value>]` | A macro for the C files on the command line. |
 | `-I<dir>` | Another folder where `import "file.vc";` looks, after the importing file's own folder. |
-| `--clang <path>` | clang to use. Default: `VIZC_CLANG`, then `PATH`, then Visual Studio's clang (found with vswhere). |
-| `--runtime <file>` | `vizrt.c` to use. Default: `VIZC_RUNTIME`, else `runtime\vizrt.c` next to or above `vizcomp.exe`. |
-| `--dependancy` | Build only if something has changed since the last build (see [Dependency files](#dependency-files)). `--dependency` works too. |
+| `--force` | Build even if nothing has changed since the last build (see [Dependency files](#dependency-files)). |
 | `-v` | Print the clang command line. |
+
+Two environment variables say which tools to use:
+
+| Variable | Meaning |
+| --- | --- |
+| `VIZC_CLANG` | clang to use. Default: the one on `PATH`, then Visual Studio's (found with vswhere). |
+| `VIZC_RUNTIME` | `vizrt.c` to use. Default: `runtime\vizrt.c` next to or above `vizcomp.exe`. |
 
 When it finishes, vizcomp prints how long each phase took (to stderr), summed over all source files:
 
@@ -78,7 +81,7 @@ Errors are printed as `file(line,col): error: message`, so Visual Studio's Error
 ### Dependency files
 
 Every build writes `<output>.dep` beside its output (`game.exe.dep`): a text file listing the options, every file the
-build read and every file it wrote, each file with its time and size. With `--dependancy`, vizcomp reads it first and, if
+build read and every file it wrote, each file with its time and size. vizcomp reads it first and, if
 nothing has changed, says `game.exe is up to date` and compiles nothing (`--run` still runs the program). Otherwise
 it says what changed and builds as usual. These count as a change:
 
@@ -89,8 +92,8 @@ it says what changed and builds as usual. These count as a change:
 * an option that affects the output (so not `-v` or `--run`)
 * the output: an exe, PDB, map or `.ll` file that's missing or isn't the one the build wrote
 
-Any difference in a file's time counts, not just a newer one, so an older file copied over a source is noticed. Without
-`--dependancy` vizcomp always builds. [Project files](#project-files) always use it, unless `--force` is given.
+Any difference in a file's time counts, not just a newer one, so an older file copied over a source is noticed.
+`--force` builds without checking.
 
 ### Project files
 
@@ -99,7 +102,7 @@ A `.vzp` file names the things a project can build, its *targets*, so that one s
 ```
 vizcomp examples\examples.vzp run_stackfall              # builds it if something has changed, and runs it
 vizcomp examples\examples.vzp                            # the default target
-vizcomp examples\examples.vzp run_stackfall --inspect    # options are added to the target's own
+vizcomp examples\examples.vzp run_stackfall --debug      # options are added to the target's own
 vizcomp examples\examples.vzp run_emberdeep -- --demo    # arguments after -- go to the program, instead of the target's args
 vizcomp examples\examples.vzp --targets                  # lists the targets
 vizcomp examples\examples.vzp all --force                # builds even what's up to date
@@ -128,7 +131,7 @@ target release
 
 target debug       : release { flags = --debug; output = "build\game_debug.exe"; };    // release, with changes
 target run_release : release { flags = --run; };
-target run_inspect : release { flags = --inspect, --profile, --run; args = level1; };
+target run_inspect : release { flags = --profile, --run; args = level1; };
 ```
 
 | Field | |
@@ -138,7 +141,7 @@ target run_inspect : release { flags = --inspect, --profile, --run; args = level
 | `depends` | Targets to build first. Libraries among them are linked, directly or through other libraries, with their own `libs` and `copy`. A target with `--run` isn't run when it's only a dependency. |
 | `libs` | Libraries to link: a path, or just a name (`user32`) for one that the linker finds. A library target passes them on to the programs that use it. |
 | `imports` | More folders where `import "file.vc";` looks (`-I`). |
-| `flags` | Any other vizcomp options: `--debug`, `--inspect`, `--profile`, `-O3`, `-DNAME=1`, `--run`, ... |
+| `flags` | Any other vizcomp options: `--debug`, `--profile`, `-O3`, `-DNAME=1`, `--run`, ... |
 | `copy` | Files to put beside the program, such as DLLs. They're only copied when they differ. |
 | `args`, `run_in` | With `--run`: the program's arguments, and the folder it starts in (default: the current folder). |
 | `command`, `inputs` | For anything that vizcomp doesn't compile: see below. |
@@ -151,7 +154,7 @@ target run_inspect : release { flags = --inspect, --profile, --run; args = level
 * `$(NAME)` is a variable set in the file (`NAME = value, ...;`), or an environment variable. `$(VIZC)` is the folder of the VizC
   that vizcomp belongs to, for `$(VIZC)\lib`. A variable that isn't set is only an error for a target that uses it.
 * A target with `depends` and no sources builds a group of others.
-* Each target is built by a vizcomp command with `--dependancy`, so only what has changed is built. `-v` shows those commands.
+* Each target is built by its own vizcomp command, so only what has changed is built. `-v` shows those commands.
   The exit code is the first one that isn't 0, or the program's with `--run`.
 
 A target with a `command` runs it for each of its `sources`, or once if it has none, when its output is missing or the source, the
@@ -275,7 +278,7 @@ breakpoints on `.vc` lines are hit and what the locals look like.
 ### Live inspector
 
 `examples\inspector\inspector.vc` is a live inspector written in VIZC (with SDL3): it attaches to a running program
-built with `--inspect` and shows, while it runs:
+built with `--profile` and shows, while it runs:
 
 * **Threads**: every thread with its index and name, and what it's doing: `running`, `sleep`, `mutex held by
   thread 2`, `semaphore`, `join thread 3`, `paused` or `finished`.
@@ -283,16 +286,16 @@ built with `--inspect` and shows, while it runs:
   by type (the first 32 of each), read through reflection. Click `+` to open a struct, array, hashtable, reference
   or pointer; right-click a value to pin it in **Watches**, which show the pinned values updating.
 * **Heap**: the live `new` objects counted by type, with their bytes.
-* **Heat map**: with `--heatmap`, the **Heat map** button (or h) gives the whole window to a quad for each struct, with
+* **Heat map**: the **Heat map** button (or h) gives the whole window to a quad for each struct, with
   a quad for each of its methods inside, from green (not run in the last 255 frames) to red (ran this frame). Functions
   outside structs share the quad called `(functions)`. Pointing at a struct lists its methods on the right, and pointing at a method also picks it out of the list. The list stays when the mouse leaves the quads, and the
   wheel scrolls it. A left click locks what's under the mouse, so it stays while the mouse moves (its outline turns blue);
   another left click locks onto something else, and Escape or a middle click unlocks it. **Overview** (or h) goes back.
-* **Functions**: with `--heatmap`, each function's heat bar (as `heat_map`); with `--profile`, its time per frame in
+* **Functions**: each function's heat bar (as `heat_map`), its time per frame in
   microseconds and its calls per frame (from `call_map`), averaged over half a second, slowest first, and its longest
   frame so far in microseconds (from `spike_map`). **Clear spikes** starts the longest frames again, for every function.
   Clicking a heading, here or in the heat map's list, sorts by time, spike (the longest frame), count or name.
-* **Breakpoints**: with `--profile`, right-click a method (a quad in the heat map, or a row in a list of functions) to
+* **Breakpoints**: right-click a method (a quad in the heat map, or a row in a list of functions) to
   set a breakpoint, shown by a magenta square, and right-click it again to clear it. The next thread to call it stops
   there, before the method runs, and the header says where. A **Call stack** panel lists each stopped thread with the
   VIZC functions it's in, innermost first (click one to find it in the heat map). An **Auto** panel shows, for each
@@ -310,8 +313,8 @@ built with `--inspect` and shows, while it runs:
   heat map.)
 
 ```
-vizcomp examples\examples.vzp run_bouncing_quad --inspect -- 600   # bouncing_quad for 10 minutes
-vizcomp examples\examples.vzp run_inspector                        # in another console
+vizcomp examples\examples.vzp run_bouncing_quad -- 600   # bouncing_quad for 10 minutes
+vizcomp examples\examples.vzp run_inspector              # in another console
 build\examples\inspector.exe 1234          # attach to process 1234 (default: the first one found)
 build\examples\inspector.exe --heatmap     # start with the heat map
 build\examples\inspector.exe --dump        # one snapshot of every view, as text, and exit
@@ -328,12 +331,12 @@ uninspect(quad);                     // stop watching it (do this before a watch
 
 * `inspect(x)` records `x`'s address and `reflect_type`; the inspector reads it each time it refreshes. `x` must be
   a variable, field or element (or a reference, which watches its object), not a temporary. Inspecting the same
-  `x` again only renames it. Up to 256 values are watched. In a build without `--inspect` the list is kept but
+  `x` again only renames it. Up to 256 values are watched. In a build without `--profile` the list is kept but
   nothing reads it.
 * Values are read while the program runs, so one that's changing can be read half-updated; pause for a steady view.
   Memory is checked before it's read, so a watched local that has gone out of scope shows as `<unreadable>` (or
   whatever is there now) rather than crashing the program.
-* With `--inspect`, each `new` object gets the 48-byte header a `--debug` build uses (without the debug checks),
+* With `--profile`, each `new` object gets the 48-byte header a `--debug` build uses (without the debug checks),
   holding its `reflect_type`, so the inspector can find and show every live one.
 * The inspector thread isn't a VIZC thread: it has no `thread_context`, isn't in `heapAllocations()`, and
   doesn't keep the program from exiting.
@@ -352,7 +355,7 @@ programs, sending requests, parsing each reply), which the inspector and `tests\
 | `calls` | One line: `call_map` (calls in the last frame), by id, separated by spaces |
 | `spikes` | One line: `spike_map` (ticks in the longest frame so far), by id, separated by spaces |
 | `clear_spikes` | `ok`, after starting `spike_map` again at 0 |
-| `break id`, `unbreak id` | `ok`, after setting or clearing a breakpoint on that function (needs `--profile`) |
+| `break id`, `unbreak id` | `ok`, after setting or clearing a breakpoint on that function |
 | `halted` | Per thread stopped at a breakpoint: `index`, the function's `id`, the ids of the functions it's in (outermost first, separated by spaces, then `...` if there were more than 128), `name` |
 | `continue` | `ok`, after letting every thread stopped at a breakpoint go on |
 | `locals [depth]` | Per thread stopped at a breakpoint, a depth-0 section named `#index name` whose value is the function, then its `this` (for a method) and parameters as `values` nodes, at most `depth` levels (default 8) |
@@ -408,7 +411,7 @@ The [project file](#project-files) builds `build\examples\bouncing_quad.exe` wit
 `SDL3_ttf.dll` beside it. It looks for `SDL3.lib`, `SDL3.dll`, `SDL3_ttf.lib` and `SDL3_ttf.dll` (x64, from the
 `SDL3-devel-3.x-VC` and `SDL3_ttf-devel-3.x-VC` releases) in
 `third_party\SDL3\lib\x64`, which git ignores, or in the folder named by `SDL3_DIR`.
-Add `--inspect` for the [live inspector](#live-inspector) to attach to it; bouncing_quad passes its quad,
+The [live inspector](#live-inspector) can attach to it; bouncing_quad passes its quad,
 speed, counters and scene to `inspect(x)`.
 
 ### Stackfall (a falling-block game)
@@ -416,11 +419,11 @@ speed, counters and scene to `inspect(x)`.
 `examples\stackfall\stackfall.vc` is a complete falling-block puzzle game in VIZC + SDL3: shapes of four cells drop
 into a 10 x 20 well, full rows flash and clear, and the level (and speed) rises every 10 rows. It has a ghost showing
 where the block lands, a next preview, a kept block (C), a lock delay, pause (P), restart (R) and Escape to quit.
-The game state is one `Game` struct, registered with `inspect(game)`, so with `--inspect` the live inspector shows the
+The game state is one `Game` struct, registered with `inspect(game)`, so the live inspector shows the
 well, score and falling block changing as you play, alongside the heat map and profile of every game function.
 
 ```
-vizcomp examples\examples.vzp run_stackfall --inspect
+vizcomp examples\examples.vzp run_stackfall
 vizcomp examples\examples.vzp run_inspector           # in another console
 ```
 
@@ -436,9 +439,9 @@ vigour work when picked up. Killing earns experience and levels. The map is lit 
 it's explored; clicking a place walks there. The whole game state is one `Game` struct passed to `inspect(game)`.
 
 ```
-vizcomp examples\examples.vzp run_emberdeep --inspect
-vizcomp examples\examples.vzp test_emberdeep                        # 3000 levels, then a bot plays it through
-vizcomp examples\examples.vzp run_emberdeep --inspect -- --demo     # watch that bot play
+vizcomp examples\examples.vzp run_emberdeep
+vizcomp examples\examples.vzp test_emberdeep              # 3000 levels, then a bot plays it through
+vizcomp examples\examples.vzp run_emberdeep -- --demo     # watch that bot play
 ```
 
 Keys: arrows, WASD or the numpad move and attack, Q/E/Z/C move diagonally, Space waits, Enter takes the stairs,
@@ -454,7 +457,7 @@ These are available in every VIZC program without an `extern` declaration. All o
 | `print(fmt, args...)` | Print a formatted string, like C++'s `std::format` (see *Formatting* below). `print(s)` with a string variable prints it as is |
 | `string.format(fmt, args...)` | The same text as a new `string` |
 | `exitProcess(i32)` | Exit immediately with a code |
-| `vizc_frame()` | A frame has passed: count every non-zero byte of `heat_map` down by one, and publish the frame's `--profile` times and call counts in `profile_map` and `call_map` (see *Heat map* and *Profiling*; does nothing without `--heatmap` or `--profile`) |
+| `vizc_frame()` | A frame has passed: count every non-zero byte of `heat_map` down by one, and publish the frame's `--profile` times and call counts in `profile_map` and `call_map` (see *Heat map* and *Profiling*; does nothing without `--profile`) |
 | `clear_spikes()` | Start `spike_map` again at 0 (see *Profiling*; does nothing without `--profile`) |
 | `timer_now()` | The high-resolution performance counter (`QueryPerformanceCounter`), as an `i64` number of ticks |
 | `timer_ticks_per_second()` | How many `timer_now()` ticks make a second (`QueryPerformanceFrequency`), as an `i64` |
@@ -1190,7 +1193,7 @@ i32 useIt()
   struct reflect_enum_entry { string name; i64 value; };   // value: any enum type's value fits
   struct reflect_param      { string name; reflect_type &type; bool isRef; };   // name is "" if unnamed
   struct reflect_method     { string name; i32 id; reflect_type &returnType; bool returnsRef;
-                              array<reflect_param> params;      // id: heat_map/profile_map index (--heatmap, --profile), else -1
+                              array<reflect_param> params;      // id: heat_map/profile_map index with --profile, else -1
                               string file; i32 line; };         // where it's declared: the source's full path, and the line
 
   struct reflect_type
@@ -1242,11 +1245,11 @@ i32 useIt()
     iterate<i, m&> globals.reflect.members { print("{} {}\n", m.type.name, m.name); };
     iterate<i, f&> globals.reflect.methods { print("{}() returns {}\n", f.name, f.returnType.name); };
     ```
-  * **Heat map:** `vizcomp app.vc --heatmap` gives every function and method an id, the same in every file
+  * **Heat map:** `vizcomp app.vc --profile` gives every function and method an id, the same in every file
     of the build, and each one sets its byte of `heat_map`, a read-only `array<u8>` with one byte per id, to
     255 whenever it's called. `vizc_frame()` counts every non-zero byte down by one, so a program that calls
     it once per frame can tell how recently each function ran: `heat_map[m.id]` is 255 if `m` ran this frame,
-    `255 - n` if it last ran n frames ago, and 0 if it hasn't run in the last 255. Without `--heatmap`,
+    `255 - n` if it last ran n frames ago, and 0 if it hasn't run in the last 255. Without `--profile`,
     `heat_map` is empty, every `id` is -1 and `vizc_frame()` does nothing. Lambdas have no id. The bytes are
     written without locks, so a call on another thread that races with `vizc_frame()` may lose one count.
 
@@ -1257,8 +1260,7 @@ i32 useIt()
     };
     vizc_frame();
     ```
-  * **Profiling:** `vizcomp app.vc --profile` gives every function and method an id (the same ids as
-    `--heatmap`; the two work together or alone) and times every call: `timer_now()` at entry, `timer_now()`
+  * **Profiling:** `--profile` also times every call, by the same ids: `timer_now()` at entry, `timer_now()`
     again at each way out (every `return`, and falling off the end), and the difference is added to the
     function's total for the current frame. `vizc_frame()` publishes the totals in `profile_map`, a read-only
     `array<i64>` indexed by `m.id`, and starts the next frame at 0, so `profile_map[m.id]` is the ticks spent in
@@ -1535,13 +1537,13 @@ must appear in cdb's output; these are skipped if cdb (Windows SDK Debugging Too
 | `src/Sema.*` | Name and type resolution, implicit conversions, constant folding |
 | `src/IrGen.*` | Syntax tree → LLVM IR text |
 | `src/Types.*` | Built-in and struct types |
-| `src/Dependencies.*` | The `.dep` file written beside each output, and `--dependancy`'s check of it |
+| `src/Dependencies.*` | The `.dep` file written beside each output, and the check of it that skips a build |
 | `src/Project.*` | `.vzp` project files: reading them, and building their targets |
 | `src/main.cpp` | Command line, and running clang to build the exe |
 | `runtime/vizrt.c` | The VIZC runtime: output, exit, and the helpers LLVM code needs |
 | `runtime/vizrt_fs_win32.c` | The filesystem functions for Windows, included by `vizrt.c` |
 | `runtime/vizrt_debug.c` | The debugging built-ins: `dump`, `stacktrace`, `assert`, `breakpoint`; included by `vizrt.c` |
-| `runtime/vizrt_inspect.c` | The live inspector's server (`--inspect`) and `inspect(x)`; included by `vizrt.c` |
+| `runtime/vizrt_inspect.c` | The live inspector's server (`--profile`) and `inspect(x)`; included by `vizrt.c` |
 | `runtime/vizc.natvis` | How debuggers show VIZC's types, embedded in the PDB of builds with debug information |
 | `src/DebugInfo.cpp` | Debug information (`-g`): LLVM debug metadata for lines, variables and types |
 | `docs/debugging/` | Plans for debugging features, done and to come |

@@ -95,8 +95,8 @@ void Sema::run(Module& m) {
         if (!fn->isExtern) checkFunction(*fn);
     for (auto& s : m.structs)
         for (auto& meth : s->methods) checkFunction(*meth);
-    // --inspect: the inspector reads the globals through the globals struct, so a program's entry file has one.
-    if (inspect_)
+    // --profile: the inspector reads the globals through the globals struct, so a program's entry file has one.
+    if (profile_)
         for (auto& fn : m.funcs)
             if (fn->name == "main" && !fn->isExtern) {
                 seeType(makeGlobalsStruct());
@@ -1260,7 +1260,7 @@ void Sema::collect(Module& m) {
     const RuntimeFn runtimeFns[] = {
         {"exitProcess", Type::voidTy(), {{Type::i32(), "code"}}},
         {"heapAllocations", Type::i32(), {}},
-        // --heatmap: a frame has passed; every non-zero byte of heat_map goes down by one.
+        // --profile: a frame has passed; every non-zero byte of heat_map goes down by one.
         {"vizc_frame", Type::voidTy(), {}},
         {"clear_spikes", Type::voidTy(), {}},
         // The high-resolution performance counter (QueryPerformanceCounter) and its ticks per second.
@@ -2828,7 +2828,7 @@ void Sema::checkExprKind(ExprPtr& e) {
         if (n.init && !checkInitList(n.init, n.target.type, "the new " + n.target.type->name)) break;
         module_->usesNew = true;
         n.type = n.target.type;
-        if (inspect_) { // each new object's header holds its reflect_type, for the inspector's heap view
+        if (profile_) { // each new object's header holds its reflect_type, for the inspector's heap view
             seeType(n.type);
             module_->usesReflection = module_->usesStrings = module_->usesArrays = true;
         }

@@ -5,7 +5,7 @@
 //   vizcomp a.vc ... --map                   ...and write the linker map, app.map
 //   vizcomp a.vc -o a.ll                     only produce LLVM IR
 //   vizcomp a.vc [b.vc ...] -o mylib.lib     build a static library (the .vc files and the runtime)
-//   vizcomp a.vc ... --dependancy            ...only if something it's built from has changed
+//   vizcomp a.vc ... --force                 ...even if nothing it's built from has changed
 //   vizcomp game.vzp [target ...]            build targets of a project file (see Project.h)
 //
 // VIZC programs never link the C runtime. Each .vc file becomes a .ll file (in a temporary
@@ -57,40 +57,38 @@ static void usage() {
         "  --debug             debug build: checks every use of a reference and reports an empty one\n"
         "                      by name and line (exit code 3); optimises with -O0 unless -O is given\n"
         "  --release           release build, the default: no checks, -O2\n"
-        "  --heatmap           give every function an id (reflect_method.id) and have it set heat_map[id] to\n"
-        "                      255 when called; vizc_frame() counts every non-zero entry down by one\n"
-        "  --profile           time every function: each call adds its ticks (timer_now() at exit minus at\n"
-        "                      entry) to its entry for the frame, and counts its calls; vizc_frame() publishes\n"
-        "                      them in profile_map and call_map, and each function's longest frame in spike_map\n"
-        "  --inspect           serve the live inspector (examples\\inspector): a thread started before main\n"
-        "                      answers on the pipe \\\\.\\pipe\\vizc-<pid>-<program> with the program's threads,\n"
-        "                      globals, inspect(x) values, new objects, heat map and profile; it can pause\n"
-        "                      the program at vizc_frame()\n"
+        "  --profile           a build to look inside while it runs, with the live inspector (examples\\inspector)\n"
+        "                      or its own code. Every function has an id (reflect_method.id), times its calls and\n"
+        "                      marks them in heat_map; vizc_frame() publishes each frame in profile_map, call_map\n"
+        "                      and spike_map. The inspector attaches through \\\\.\\pipe\\vizc-<pid>-<program>, and\n"
+        "                      shows threads, values, new objects, times and the heat map, sets breakpoints, and\n"
+        "                      pauses the program at vizc_frame()\n"
         "  -g                  debug information (a PDB beside the exe), for Visual Studio, VS Code and WinDbg;\n"
-        "                      on by default in --debug builds (-g0 turns it off)\n"
+        "                      always on in --debug builds\n"
         "  -O0 -O1 -O2 -O3     optimisation level clang uses to compile the code (default -O2)\n"
         "  -Os -Oz             optimise for size (-Oz is smaller still)\n"
         "  -l<lib>, -L<dir>    extra libraries to link, e.g. -luser32 (.lib and .obj files work too)\n"
         "  -I<dir>             another folder where import \"file.vc\" looks, after the importing file's own\n"
         "  -D<name>[=<value>]  a macro for the C files on the command line\n"
-        "  --clang <path>      clang to use (default: VIZC_CLANG, PATH, then Visual Studio's)\n"
-        "  --runtime <file>    vizrt.c to use (default: VIZC_RUNTIME, else runtime\\vizrt.c\n"
-        "                      next to vizcomp.exe or in a folder above it)\n"
         "  --run [-- args...]  run the program if it built, with any arguments after --; vizcomp exits\n"
         "                      with the program's exit code\n"
         "  --run-in <folder>   the folder --run starts the program in (default: the current one)\n"
-        "  --dependancy        (or --dependency) build only if something has changed since the last build: every\n"
-        "                      build writes <output>.dep, listing the options and the files it used (.vc files and\n"
-        "                      their imports, libraries, the runtime, clang and vizcomp itself)\n"
+        "  --force             build even if nothing has changed since the last build. Every build writes\n"
+        "                      <output>.dep, listing the options and the files it used (.vc files and their\n"
+        "                      imports, libraries, the runtime, clang and vizcomp itself), and the next one is\n"
+        "                      skipped if they're all the same\n"
         "  -v                  print the clang command line\n"
-        "  --tokens            print the token stream of the first source and stop\n"
+        "\n"
+        "Environment variables:\n"
+        "  VIZC_CLANG          clang to use (default: the one on PATH, then Visual Studio's)\n"
+        "  VIZC_RUNTIME        vizrt.c to use (default: runtime\\vizrt.c next to vizcomp.exe or in a folder above it)\n"
         "\n"
         "Project files (.vzp) name targets, each with its sources, libraries, options and the targets it depends on:\n"
         "  vizcomp game.vzp run_release       build what the target needs, and it, where something has changed\n"
         "  vizcomp game.vzp                   the same for the file's default target\n"
-        "  vizcomp game.vzp game --inspect    options are added to the target's own\n"
+        "  vizcomp game.vzp game --profile    options are added to the target's own\n"
         "  --targets           list the file's targets\n"
-        "  --force             build even what's up to date\n");
+        "  --force             build everything the target needs, even what's up to date\n");
 }
 
 static bool endsWith(const std::string& s, const std::string& suffix) {
@@ -176,12 +174,11 @@ static Dependencies gDeps; // what this build reads, for <output>.dep
 
 // Compiles one .vc file to LLVM IR text. Returns false (after printing errors) on failure.
 static bool gDebug = false; // --debug: check every use of a reference
-static int gDebugInfo = -1;  // -g (1) / -g0 (0): debug information for debuggers; -1: only in --debug builds
+static bool gDebugInfo = false; // -g, and --debug: debug information for debuggers
 static bool gOptimized = true;
-// --heatmap: every function gets an id, shared across the build's files, and marks heat_map[id] when called.
-static bool gHeatMap = false;
-static bool gProfile = false; // --profile: every function adds its time per call to profile_map[id]
-static bool gInspect = false; // --inspect: serve the live inspector on \\.\pipe\vizc-<pid>-<program>
+// --profile: every function gets an id, shared across the build's files, marks heat_map[id] when called and adds its
+// time to profile_map[id], and the program serves the live inspector on \\.\pipe\vizc-<pid>-<program>.
+static bool gProfile = false;
 static std::unordered_map<std::string, int> gHeatIds;
 static std::vector<fs::path> gImportDirs; // -I<dir>: where import "x.vc" looks after the importing file's folder
 
@@ -278,7 +275,7 @@ static void loadImports(Module& root, const std::string& rootPath, Diagnostics& 
     }
 }
 
-// --heatmap: the entry point sizes heat_map to the number of functions in the whole build.
+// --profile: the entry point sizes heat_map to the number of functions in the whole build.
 static void fillHeatCount(std::string& ir) {
     const std::string mark = IrGen::kHeatCountPlaceholder;
     for (size_t at; (at = ir.find(mark)) != std::string::npos;) ir.replace(at, mark.size(), std::to_string(gHeatIds.size()));
@@ -297,16 +294,15 @@ static bool compileToIr(const std::string& input, std::string& ir) {
     loadImports(module, input, diag);
     if (diag.errorCount() == 0) {
         Sema sema(diag);
-        sema.setInspect(gInspect);
+        sema.setProfile(gProfile);
         t.time(Check, [&] { sema.run(module); });
     }
     if (diag.errorCount()) {
         std::fprintf(stderr, "%d error(s)\n", diag.errorCount());
         return false;
     }
-    IrGen gen(diag, gDebug, gDebugInfo == 1, gOptimized);
-    if (gHeatMap || gProfile) gen.setFunctionIds(&gHeatIds, gHeatMap, gProfile);
-    gen.setInspect(gInspect);
+    IrGen gen(diag, gDebug, gDebugInfo, gOptimized);
+    if (gProfile) gen.setProfile(&gHeatIds);
     ir = t.time(IrGen_, [&] { return gen.generate(module, fs::path(input).filename().string(), kTriple); });
     return true;
 }
@@ -325,8 +321,7 @@ static fs::path selfPath() {
     return fs::current_path() / "vizcomp";
 }
 
-static std::string findRuntime(const std::string& explicitPath) {
-    if (!explicitPath.empty()) return explicitPath;
+static std::string findRuntime() {
     if (const char* env = std::getenv("VIZC_RUNTIME")) return env;
     // vizcomp.exe normally lives in bin\x64\<Config>, three levels below the repo root.
     fs::path dir = selfPath().parent_path();
@@ -339,8 +334,7 @@ static std::string findRuntime(const std::string& explicitPath) {
     return "";
 }
 
-static std::string findClang(const std::string& explicitPath) {
-    if (!explicitPath.empty()) return explicitPath;
+static std::string findClang() {
     if (const char* env = std::getenv("VIZC_CLANG")) return env;
 #if defined(_WIN32)
     char found[MAX_PATH];
@@ -495,7 +489,7 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc && std::string(argv[i]) != "--"; ++i) {
         if (!endsWith(argv[i], ".vzp")) continue;
         timings.reported = true;
-        const std::string runtime = findRuntime("");
+        const std::string runtime = findRuntime();
         ProjectHost host;
         host.vizcomp = selfPath();
         if (!runtime.empty()) host.vizcRoot = fs::absolute(runtime).lexically_normal().parent_path().parent_path().string();
@@ -507,18 +501,18 @@ int main(int argc, char** argv) {
     }
 
     std::vector<std::string> vcFiles, linkInputs, defines;
-    std::string output, clangPath, runtimePath, optLevel, runFolder;
+    std::string output, optLevel, runFolder;
     struct ReportOpt {
         Timings& t; std::string& level;
         ~ReportOpt() { t.optLevel = level; }
     } reportOpt{timings, optLevel};
-    bool dumpTokens = false, verbose = false, list = false, map = false, run = false;
-    bool onlyIfChanged = false; // --dependancy
+    bool verbose = false, list = false, map = false, run = false;
+    bool force = false; // --force: build even what's up to date
     std::vector<std::string> runArgs; // --run -- a b c: the program's arguments
 
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
-        if (a.rfind("--", 0) == 0) // --Inspect is --inspect
+        if (a.rfind("--", 0) == 0) // --Profile is --profile
             for (char& c : a) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         auto value = [&](const char* opt) -> std::string {
             if (i + 1 >= argc) {
@@ -528,25 +522,19 @@ int main(int argc, char** argv) {
             return argv[++i];
         };
         if (a == "-o") output = value("-o");
-        else if (a == "--clang") clangPath = value("--clang");
-        else if (a == "--runtime") runtimePath = value("--runtime");
-        else if (a == "--tokens") dumpTokens = true;
         else if (a == "--list") list = true;
         else if (a == "--map") map = true;
         else if (a == "-v") verbose = true;
         else if (a == "--run") run = true;
         else if (a == "--run-in") runFolder = value("--run-in");
-        else if (a == "--dependancy" || a == "--dependency") onlyIfChanged = true;
+        else if (a == "--force") force = true;
         else if (a == "--") { // everything after -- is for the program --run starts
             for (++i; i < argc; ++i) runArgs.push_back(argv[i]);
         }
         else if (a == "--debug") gDebug = true;
-        else if (a == "--heatmap") gHeatMap = true;
         else if (a == "--profile") gProfile = true;
-        else if (a == "--inspect") gInspect = true;
         else if (a == "--release") gDebug = false;
-        else if (a == "-g") gDebugInfo = 1;
-        else if (a == "-g0") gDebugInfo = 0;
+        else if (a == "-g") gDebugInfo = true;
         else if (a == "-O0" || a == "-O1" || a == "-O2" || a == "-O3" || a == "-Os" || a == "-Oz") optLevel = a;
         else if (a.rfind("-l", 0) == 0 || a.rfind("-L", 0) == 0) linkInputs.push_back(a);
         else if (a == "-I") gImportDirs.push_back(value("-I"));
@@ -562,30 +550,20 @@ int main(int argc, char** argv) {
         } else if (endsWith(a, ".vc")) vcFiles.push_back(a);
         else linkInputs.push_back(a);
     }
-    if (vcFiles.empty() && (dumpTokens || linkInputs.empty() || !endsWith(output, ".lib"))) { // a library can be C files alone
+    if (vcFiles.empty() && (linkInputs.empty() || !endsWith(output, ".lib"))) { // a library can be C files alone
         usage();
         return 2;
     }
     if (optLevel.empty()) optLevel = gDebug ? "-O0" : "-O2";
-    if (gDebugInfo < 0) gDebugInfo = gDebug ? 1 : 0;
+    gDebugInfo |= gDebug;
     gOptimized = optLevel != "-O0";
-
-    if (dumpTokens) {
-        std::string src;
-        if (!readFile(vcFiles[0], src)) return 2;
-        Diagnostics diag(vcFiles[0]);
-        Lexer lexer(src, diag);
-        for (auto& t : lexer.tokenize())
-            std::printf("%d:%d\t%-18s %s\n", t.loc.line, t.loc.col, tokName(t.kind), t.text.c_str());
-        return diag.errorCount() ? 1 : 0;
-    }
 
     if (output.empty()) output = fs::path(vcFiles[0]).replace_extension(".exe").string();
 
     // What the output depends on besides the files read: the options, with full paths (as well as the paths given, which
     // messages in the program can show), so the same command in another folder isn't taken for the same build.
     const std::string depFile = output + ".dep";
-    const std::string runtime = findRuntime(runtimePath);
+    const std::string runtime = findRuntime();
     {
         auto pathOption = [](const std::string& opt, const std::string& path) {
             std::error_code ec;
@@ -604,25 +582,22 @@ int main(int argc, char** argv) {
         for (auto& d : defines) gDeps.option(d);
         gDeps.option(optLevel);
         gDeps.option(gDebug ? "--debug" : "--release");
-        gDeps.option(gDebugInfo == 1 ? "-g" : "-g0");
-        if (gHeatMap) gDeps.option("--heatmap");
+        if (gDebugInfo) gDeps.option("-g");
         if (gProfile) gDeps.option("--profile");
-        if (gInspect) gDeps.option("--inspect");
         if (list) gDeps.option("--list");
         if (map) gDeps.option("--map");
-        const char* envClang = std::getenv("VIZC_CLANG");
-        if (!clangPath.empty() || envClang) gDeps.option("--clang " + (clangPath.empty() ? std::string(envClang) : clangPath));
-        if (!runtime.empty()) pathOption("--runtime ", runtime);
+        if (const char* env = std::getenv("VIZC_CLANG")) gDeps.option(std::string("clang ") + env);
+        if (!runtime.empty()) pathOption("runtime ", runtime);
     }
-    // --dependancy: true if the last build is still good. Otherwise says why not.
+    // True if the last build is still good. Otherwise says why not.
     auto upToDate = [&] {
-        if (!onlyIfChanged) return false;
+        if (force) return false;
         std::string why = gDeps.staleReason(depFile);
         std::fprintf(stderr, "vizcomp: %s\n", why.empty() ? (output + " is up to date").c_str() : ("building " + output + ": " + why).c_str());
         if (why.empty()) timings.reported = true; // nothing was timed
         return why.empty();
     };
-    // After a build: flushes what it wrote, and writes the dependency file (every time, for a later --dependancy).
+    // After a build: flushes what it wrote, and writes the dependency file (for the next build to check).
     auto writeDependencies = [&](const std::vector<fs::path>& outputs) {
         for (auto& o : outputs) {
             flushFile(o);
@@ -658,9 +633,9 @@ int main(int argc, char** argv) {
     // ---- static library: the same objects as an exe (each .vc file and the runtime), archived instead of linked.
     bool buildLib = endsWith(output, ".lib");
     if (buildLib) {
-        if (run || map || gHeatMap || gProfile || gInspect) {
+        if (run || map || gProfile) {
             std::fprintf(stderr, "vizcomp: %s needs an exe; -o <file>.lib builds a static library\n",
-                         run ? "--run" : map ? "--map" : gHeatMap ? "--heatmap" : gProfile ? "--profile" : "--inspect");
+                         run ? "--run" : map ? "--map" : "--profile");
             return 2;
         }
         for (auto& in : linkInputs) {
@@ -702,7 +677,7 @@ int main(int argc, char** argv) {
     std::vector<fs::path> llFiles;
     std::vector<fs::path> outputs{output}; // everything the build leaves behind
     bool ok = true;
-    std::vector<std::string> irs; // written once every file is compiled: --heatmap needs the final function count
+    std::vector<std::string> irs; // written once every file is compiled: --profile needs the final function count
     for (auto& vc : vcFiles) {
         std::string ir;
         if (!compileToIr(vc, ir)) {
@@ -721,21 +696,21 @@ int main(int argc, char** argv) {
 
     const bool needsRuntime = !vcFiles.empty();
     if (needsRuntime && (runtime.empty() || !fs::exists(runtime))) {
-        std::fprintf(stderr, "vizcomp: cannot find the VIZC runtime (runtime\\vizrt.c); use --runtime <path> or set VIZC_RUNTIME\n");
+        std::fprintf(stderr, "vizcomp: cannot find the VIZC runtime (runtime\\vizrt.c); set VIZC_RUNTIME to its path\n");
         return 2;
     }
-    std::string clang = findClang(clangPath);
+    std::string clang = findClang();
     if (clang.empty()) {
         std::fprintf(stderr,
                      "vizcomp: cannot find clang. Install \"C++ Clang Compiler for Windows\" in the Visual Studio "
-                     "Installer, add clang to PATH, or use --clang <path>\n");
+                     "Installer, add clang to PATH, or set VIZC_CLANG to its path\n");
         return 2;
     }
 
     gDeps.input(clang);
     if (needsRuntime) gDeps.cSource(runtime);
     const fs::path natvis = fs::path(runtime).parent_path() / "vizc.natvis";
-    if (gDebugInfo == 1 && !buildLib) gDeps.input(natvis);
+    if (gDebugInfo && !buildLib) gDeps.input(natvis);
 
     // Compile each .ll, and the runtime, to an object file named after its source, so the
     // linker (and its map file) shows hello.obj and vizc_runtime.obj rather than temporary names.
@@ -747,7 +722,7 @@ int main(int argc, char** argv) {
                                         "-ffunction-sections", "-fdata-sections"};
         // Unwind tables for the runtime too, so stacks can be walked through it (stacktrace(), debuggers).
         if (isRuntime) cmd.insert(cmd.end(), {"-ffreestanding", "-fasynchronous-unwind-tables"});
-        if (gDebugInfo == 1) cmd.insert(cmd.end(), {"-g", "-gcodeview"});
+        if (gDebugInfo) cmd.insert(cmd.end(), {"-g", "-gcodeview"});
         cmd.insert(cmd.end(), {"-c", src.string(), "-o", obj.string()});
         objects.push_back(obj.string());
         return timings.time(Compile, [&] { return runCommand(cmd, verbose); }) == 0;
@@ -771,7 +746,7 @@ int main(int argc, char** argv) {
             std::vector<std::string> cmd = {clang, optLevel, "-target", kTriple, "-ffreestanding",
                                             "-ffunction-sections", "-fdata-sections"};
             cmd.insert(cmd.end(), defines.begin(), defines.end());
-            if (gDebugInfo == 1) cmd.insert(cmd.end(), {"-g", "-gcodeview"});
+            if (gDebugInfo) cmd.insert(cmd.end(), {"-g", "-gcodeview"});
             cmd.insert(cmd.end(), {"-c", in, "-o", obj.string()});
             objects.push_back(obj.string());
             if (timings.time(Compile, [&] { return runCommand(cmd, verbose); }) != 0) {
@@ -817,7 +792,7 @@ int main(int argc, char** argv) {
     // strings, arrays and so on), and no folding of identical functions, which would confuse breakpoints.
     std::vector<std::string> cmd = {clang, "-target", kTriple, "-nostdlib", "-Xlinker", "/NODEFAULTLIB",
                                     "-Xlinker", "/SUBSYSTEM:CONSOLE", "-Xlinker", "/OPT:REF"};
-    if (gDebugInfo == 1) {
+    if (gDebugInfo) {
         cmd.insert(cmd.end(), {"-Xlinker", "/DEBUG"});
         if (fs::exists(natvis)) cmd.insert(cmd.end(), {"-Xlinker", "/NATVIS:" + natvis.string()});
     } else cmd.insert(cmd.end(), {"-Xlinker", "/OPT:ICF"});
@@ -834,7 +809,7 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "vizcomp: linking failed\n");
         return 1;
     }
-    if (gDebugInfo == 1) outputs.push_back(fs::path(output).replace_extension(".pdb"));
+    if (gDebugInfo) outputs.push_back(fs::path(output).replace_extension(".pdb"));
     if (map) outputs.push_back(fs::path(output).replace_extension(".map"));
     writeDependencies(outputs);
     if (!run) return 0;

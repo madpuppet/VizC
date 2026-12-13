@@ -2,7 +2,7 @@
  * The live inspector's side inside a VIZC program (vizrt.c includes this file).
  *
  * inspect(x) and uninspect(x) keep a list of watched values in every build. A program built with
- * vizcomp --inspect also starts an inspector thread before main, which serves a named pipe,
+ * vizcomp --profile also starts an inspector thread before main, which serves a named pipe,
  * \\.\pipe\vizc-<pid>-<program>, to one client at a time (examples/inspector is one, written in VIZC). Requests are
  * single lines; every reply is lines ending with a line holding only ".". Fields are separated by tabs.
  *
@@ -806,7 +806,7 @@ static void insp_add_wide(i32* n, const char* s) {
     while (*s && *n < 300) insp_pipe[(*n)++] = (u16)*s++;
 }
 
-/* Before main, with --inspect: remembers the reflection data and starts the inspector thread. */
+/* Before main, with --profile: remembers the reflection data and starts the inspector thread. */
 void vizc_inspect_start(const void* globals, const vizc_reflect_type* globalsType, const vizc_arr_view* types) {
     vizc_threads_init(); /* the main thread's context, for the thread list */
     insp_globals = (const u8*)globals;

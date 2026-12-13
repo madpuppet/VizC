@@ -1,4 +1,4 @@
-// A client for the live inspector's pipe. A program built with vizcomp --inspect serves \\.\pipe\vizc-<pid>-<program>
+// A client for the live inspector's pipe. A program built with vizcomp --profile serves \\.\pipe\vizc-<pid>-<program>
 // (runtime/vizrt_inspect.c); this finds such programs, sends requests and splits the replies. Requests are single
 // lines; a reply is lines of tab-separated fields, ended by a line holding only ".":
 //
@@ -79,7 +79,7 @@ u8 hex_digit(u8 c)
 
 // ------------------------------------------------------------------ finding programs
 
-// A running program built with --inspect.
+// A running program built with --profile.
 struct InspectTarget
 {
     string pipe;                     // \\.\pipe\vizc-<pid>-<program>

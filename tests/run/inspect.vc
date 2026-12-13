@@ -1,5 +1,5 @@
-// flags: --inspect --heatmap --profile
-// --inspect: the program serves the live inspector on \\.\pipe\vizc-<pid>-<program>. Here a thread of the program
+// flags: --profile
+// --profile: the program serves the live inspector on \\.\pipe\vizc-<pid>-<program>. Here a thread of the program
 // itself is the client (lib/inspect_client.vc): it reads the status, threads, functions, heat map, the globals,
 // the inspect(x) values and the new objects, pauses and steps the main thread at vizc_frame(), and stops it at a
 // breakpoint, showing the function's this and parameters.

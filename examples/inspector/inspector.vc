@@ -1,17 +1,17 @@
-// The VIZC live inspector, written in VIZC: attaches to a running program built with vizcomp --inspect, through the
+// The VIZC live inspector, written in VIZC: attaches to a running program built with vizcomp --profile, through the
 // named pipe the program serves (\\.\pipe\vizc-<pid>-<program>, see lib/inspect_client.vc), and shows, live:
 //   - its threads, and what each is waiting in (a mutex and who holds it, a semaphore, a join, a sleep, a pause);
 //   - its values as a tree: every global, every value it passed to inspect(x), and its new objects by type;
 //     click a + to open a struct, array or hashtable, right-click a value to pin it in the watches;
 //   - its new objects counted by type;
-//   - its heat map (--heatmap), with the Heat map button or h: the whole window as a quad for each struct, with a quad
+//   - its heat map, with the Heat map button or h: the whole window as a quad for each struct, with a quad
 //     for each of its methods inside, from green (cold) to red (hot). Pointing at one lists the struct's methods on the
 //     right, which the wheel scrolls. A left click locks
 //     what's under the mouse, so it stays while the mouse moves, and Escape or a middle click unlocks it;
-//   - breakpoints (--profile): right-click a method, in the heat map or a list, and the next thread to call it stops
+//   - breakpoints: right-click a method, in the heat map or a list, and the next thread to call it stops
 //     there, with its call stack and its this and parameters (Auto) shown, until Continue (or c). Double-click a method to open it in Visual Studio Code;
-//   - its functions' heat (--heatmap), and time per frame in microseconds, longest frame so far and calls per frame
-//     (--profile), slowest first. Clear spikes starts the longest frames again.
+//   - its functions' heat, and time per frame in microseconds, longest frame so far and calls per frame,
+//     slowest first. Clear spikes starts the longest frames again.
 // Pause holds the program in its next vizc_frame() call, Step lets one frame run, Next switches program.
 // The wheel scrolls the list under the mouse, as does dragging its scrollbar. Clicking a heading of a list of functions
 // sorts it by that column: time, spike, count or name.
@@ -581,7 +581,7 @@ void drawHeader(Ui &ui, State &s, Data &d, f32 width)
     SDL_Color stateColour = rgb(130, 230, 160);
     if (!s.client.connected())
     {
-        line = "waiting for a program built with vizcomp --inspect";
+        line = "waiting for a program built with vizcomp --profile";
         stateColour = rgb(150, 155, 190);
     }
     else
@@ -922,7 +922,7 @@ void drawRow(Ui &ui, State &s, FuncRow &r, f32 x, f32 y, f32 w)
 
 void drawFunctions(Ui &ui, State &s, Data &d, f32 x, f32 y, f32 w, f32 h)
 {
-    string note = "build with --heatmap and --profile";
+    string note = "build with --profile";
     if (s.heatCount > 0 || s.profileCount > 0) { note = string.format("{}, per frame; click a heading to sort", d.funcs.size()); };
     f32 top = panel(ui, "Functions", note, x, y, w, h);
     array<FuncRow> rows;
@@ -1219,7 +1219,7 @@ void drawHeatView(Ui &ui, State &s, Data &d, f32 x, f32 y, f32 w, f32 h)
     if (s.heatCount == 0)
     {
         f32 top = panel(ui, "Heat map", "", x, y, mapW, h);
-        text(ui, "Build the program with --heatmap to see which functions run.", x + 10.0, top, rgb(150, 155, 190), 0);
+        text(ui, "Build the program with --profile to see which functions run.", x + 10.0, top, rgb(150, 155, 190), 0);
     }
     elif (s.groups.size() > 0 && mapW > 50.0 && h > 50.0)
     {
@@ -1254,8 +1254,8 @@ void drawHeatView(Ui &ui, State &s, Data &d, f32 x, f32 y, f32 w, f32 h)
 
 void drawWaiting(Ui &ui, Data &d, f32 x, f32 y)
 {
-    text(ui, "No program to inspect yet. Build one with --inspect and run it, e.g.", x, y, rgb(200, 205, 230), 0);
-    text(ui, "  vizcomp app.vc --inspect --heatmap --profile --run", x, y + ui.rowH * 1.5, rgb(130, 230, 160), 0);
+    text(ui, "No program to inspect yet. Build one with --profile and run it, e.g.", x, y, rgb(200, 205, 230), 0);
+    text(ui, "  vizcomp app.vc --profile --run", x, y + ui.rowH * 1.5, rgb(130, 230, 160), 0);
     text(ui, "This window attaches as soon as one is running.", x, y + ui.rowH * 3.0, rgb(150, 155, 190), 0);
 };
 
@@ -1348,7 +1348,7 @@ void click(State &s, Data &d, f32 px, f32 py, u8 which, u8 clicks)
 // One snapshot of every view, as text.
 i32 dump(State &s, Data &d)
 {
-    if (!attach(s, d)) { print("no program built with --inspect is running\n"); return 1; };
+    if (!attach(s, d)) { print("no program built with --profile is running\n"); return 1; };
     refresh(s, d, 0);
     print("{} (pid {}), frame {}, paused {}\n", s.program, s.pid, s.frame, s.paused);
     print("threads:\n");

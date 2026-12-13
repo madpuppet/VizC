@@ -529,7 +529,7 @@ private:
             if (lower(f) == "--run") run = named; // one that's only needed by another target is built, not run
             else args.push_back(f);
         }
-        if (!force) args.push_back("--dependancy");
+        if (force) args.push_back("--force");
         makeFolderOf(out);
         if (kind == ".exe") { // a library's own libs and copies go to the programs that use it
             std::vector<std::string> libs, copies;
@@ -632,7 +632,7 @@ int buildProject(const std::vector<std::string>& args, const ProjectHost& host) 
         if (option == "--force") force = true;
         else if (option == "--targets") list = true;
         else if (a == "-o") return usageError("-o can't be used with a .vzp file: its targets say what they make");
-        else if (a == "-I" || option == "--clang" || option == "--runtime" || option == "--run-in") {
+        else if (a == "-I" || option == "--run-in") {
             if (i + 1 >= args.size()) return usageError(a + " needs a value");
             options.insert(options.end(), {a, args[i + 1]});
             ++i;
