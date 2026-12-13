@@ -8,7 +8,7 @@
 # 3. Builds tests\multi (two files importing one file) and checks it runs, and builds tests\lib\mathlib.vc into a
 #    static library that tests\lib\app.vc links.
 #    Also runs examples\vulkan\gpu_info.vc on the GPU, if the Vulkan SDK and a Vulkan device are there.
-#    Checks that --dependancy skips a build only when nothing it depends on has changed, and builds .vcp project files.
+#    Checks that --dependancy skips a build only when nothing it depends on has changed, and builds .vzp project files.
 # 4. Checks that every tests\errors\*.vc fails with the message on its "// expect:" line (and exit code 1).
 # vizcomp finds Visual Studio's clang itself ("C++ Clang Compiler for Windows" component).
 param([string]$VizComp = "$PSScriptRoot\..\bin\x64\Debug\vizcomp.exe")
@@ -201,15 +201,15 @@ foreach ($name in "ir.ll", "math.lib") {      # the other kinds of output
 if ($depFail) { Write-Host "FAIL dependancy: $depFail"; $fail = $true }
 else { Write-Host "ok   dependancy (builds only when something the output is made from has changed)" }
 
-# .vcp project files: a program that depends on a VIZC library, a C library and a file that a command makes.
-$vcp = "$out\vcp"
-New-Item -ItemType Directory -Force "$vcp\src", "$vcp\data" | Out-Null
-Set-Content "$vcp\src\app.vc" "extern i32 half(i32 x);`nextern i32 c_value();`ni32 main(array<string> args) { print(`"{} {}`", half(8), c_value()); iterate<i, a> args { if (i > 0) { print(`" {}`", a); }; }; bool there; i64 size; dir_entry_type type; file_exists(`"two.copy`", there, size, type); print(`" {}\n`", there); return 5; };"
-Set-Content "$vcp\src\half.vc" "i32 half(i32 x) { return x / 2; };"
-Set-Content "$vcp\src\c.c" "int c_value(void) { return C_VALUE; }"
-Set-Content "$vcp\data\one.txt" "1"
-Set-Content "$vcp\data\two.txt" "2"
-Set-Content "$vcp\app.vcp" @'
+# .vzp project files: a program that depends on a VIZC library, a C library and a file that a command makes.
+$vzp = "$out\vzp"
+New-Item -ItemType Directory -Force "$vzp\src", "$vzp\data" | Out-Null
+Set-Content "$vzp\src\app.vc" "extern i32 half(i32 x);`nextern i32 c_value();`ni32 main(array<string> args) { print(`"{} {}`", half(8), c_value()); iterate<i, a> args { if (i > 0) { print(`" {}`", a); }; }; bool there; i64 size; dir_entry_type type; file_exists(`"two.copy`", there, size, type); print(`" {}\n`", there); return 5; };"
+Set-Content "$vzp\src\half.vc" "i32 half(i32 x) { return x / 2; };"
+Set-Content "$vzp\src\c.c" "int c_value(void) { return C_VALUE; }"
+Set-Content "$vzp\data\one.txt" "1"
+Set-Content "$vzp\data\two.txt" "2"
+Set-Content "$vzp\app.vzp" @'
 // a comment
 VALUE ?= 3;   OUT = "out dir";
 default = run;
@@ -225,8 +225,8 @@ target no_lib : app { libs = "nowhere/x.lib"; };
 target unset : app { flags = $(VIZC_NOT_SET); };
 target base     { flags = --debug; };
 '@
-Set-Content "$vcp\bad.vcp" "target a`n{`n    sources = a.vc`n    output = a.exe;`n};"
-$vcpSteps = @(     # what, the arguments, the exit code, what the program prints, what vizcomp says
+Set-Content "$vzp\bad.vzp" "target a`n{`n    sources = a.vc`n    output = a.exe;`n};"
+$vzpSteps = @(     # what, the arguments, the exit code, what the program prints, what vizcomp says
     @("the default target", @(), 5, "4 3 a b c true", "building .*half\.lib(?s).*building .*c\.lib(?s).*making .*one\.copy(?s).*making .*two\.copy(?s).*building .*app\.exe"),
     @("nothing changed", @("run"), 5, "4 3 a b c true", "app\.exe is up to date"),
     @("program arguments", @("run", "--", "x"), 5, "4 3 x true", "app\.exe is up to date"),
@@ -236,34 +236,34 @@ $vcpSteps = @(     # what, the arguments, the exit code, what the program prints
     @("another option", @("app", "--DEBUG"), 0, "", "half\.lib is up to date(?s).*building .*app\.exe"),
     @("--force", @("app", "--force"), 0, "", "building .*half\.lib(?s).*making .*one\.copy(?s).*building .*app\.exe|making .*one\.copy"),
     @("--targets", @("--targets"), 0, "half_lib(?s).*run +--release --Run \(default\)", ""),
-    @("a ring", @("ring"), 1, "", "app\.vcp\(10,1\): error: targets depend on each other: ring -> ring2 -> ring"),
-    @("a missing library", @("no_lib"), 1, "", "app\.vcp\(12,30\): error: can't find the library '.*nowhere.x\.lib'"),
+    @("a ring", @("ring"), 1, "", "app\.vzp\(10,1\): error: targets depend on each other: ring -> ring2 -> ring"),
+    @("a missing library", @("no_lib"), 1, "", "app\.vzp\(12,30\): error: can't find the library '.*nowhere.x\.lib'"),
     @("an unset variable", @("unset"), 1, "", "error: \$\(VIZC_NOT_SET\) isn't set"),
     @("nothing to build", @("base"), 1, "", "error: target 'base' has nothing to build"),
     @("an unknown target", @("nope"), 2, "", "has no target 'nope'"))
-$vcpFail = $null
-foreach ($step in $vcpSteps) {
-    $r = Invoke-Captured $VizComp (@("$vcp\app.vcp") + $step[1])
+$vzpFail = $null
+foreach ($step in $vzpSteps) {
+    $r = Invoke-Captured $VizComp (@("$vzp\app.vzp") + $step[1])
     if ($r.ExitCode -ne $step[2] -or $r.Err -notmatch $step[4] -or -not ($r.Out.Trim() -ceq $step[3] -or ($step[3] -and $r.Out -match $step[3]))) {
-        $vcpFail = "$($step[0]): exit code $($r.ExitCode), got:`n$($r.Out)$($r.Err)"; break }
+        $vzpFail = "$($step[0]): exit code $($r.ExitCode), got:`n$($r.Out)$($r.Err)"; break }
 }
-if (-not $vcpFail -and -not (Test-Path "$vcp\out dir\one.txt")) { $vcpFail = "a library's file wasn't copied beside the program" }
-if (-not $vcpFail) {      # a command runs again for the source that changed, and only that one
-    Set-Content "$vcp\data\two.txt" "22"
-    $r = Invoke-Captured $VizComp @("$vcp\app.vcp", "copies")
-    if ($r.ExitCode -ne 0 -or $r.Err -notmatch "making .*two\.copy" -or $r.Err -match "one\.copy" -or (Get-Content "$vcp\made\two.copy") -ne "22") { $vcpFail = "a command's source edited: exit code $($r.ExitCode), got:`n$($r.Err)" }
+if (-not $vzpFail -and -not (Test-Path "$vzp\out dir\one.txt")) { $vzpFail = "a library's file wasn't copied beside the program" }
+if (-not $vzpFail) {      # a command runs again for the source that changed, and only that one
+    Set-Content "$vzp\data\two.txt" "22"
+    $r = Invoke-Captured $VizComp @("$vzp\app.vzp", "copies")
+    if ($r.ExitCode -ne 0 -or $r.Err -notmatch "making .*two\.copy" -or $r.Err -match "one\.copy" -or (Get-Content "$vzp\made\two.copy") -ne "22") { $vzpFail = "a command's source edited: exit code $($r.ExitCode), got:`n$($r.Err)" }
 }
-if (-not $vcpFail) {      # NAME ?= value gives way to the environment
+if (-not $vzpFail) {      # NAME ?= value gives way to the environment
     $env:VALUE = "7"
-    $r = Invoke-Captured $VizComp @("$vcp\app.vcp")
+    $r = Invoke-Captured $VizComp @("$vzp\app.vzp")
     Remove-Item Env:\VALUE
-    if ($r.Out.Trim() -ne "4 7 a b c true") { $vcpFail = "an environment variable: got:`n$($r.Out)$($r.Err)" }
+    if ($r.Out.Trim() -ne "4 7 a b c true") { $vzpFail = "an environment variable: got:`n$($r.Out)$($r.Err)" }
 }
-if (-not $vcpFail) {
-    $r = Invoke-Captured $VizComp @("$vcp\bad.vcp")
-    if ($r.ExitCode -ne 1 -or $r.Err -notmatch "bad\.vcp\(4,12\): error: unexpected '='") { $vcpFail = "a missing ';': exit code $($r.ExitCode), got:`n$($r.Err)" }
+if (-not $vzpFail) {
+    $r = Invoke-Captured $VizComp @("$vzp\bad.vzp")
+    if ($r.ExitCode -ne 1 -or $r.Err -notmatch "bad\.vzp\(4,12\): error: unexpected '='") { $vzpFail = "a missing ';': exit code $($r.ExitCode), got:`n$($r.Err)" }
 }
-if ($vcpFail) { Write-Host "FAIL project files: $vcpFail"; $fail = $true }
+if ($vzpFail) { Write-Host "FAIL project files: $vzpFail"; $fail = $true }
 else { Write-Host "ok   project files (targets, what they depend on, commands and errors)" }
 
 # The Vulkan bindings: examples\vulkan\gpu_info.vc has the GPU fill a buffer and checks it, with the validation layer if

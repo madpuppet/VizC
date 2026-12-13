@@ -1,6 +1,6 @@
-// .vcp project files: named targets, each with its sources, libraries, options and the targets it depends on.
+// .vzp project files: named targets, each with its sources, libraries, options and the targets it depends on.
 //
-//   vizcomp game.vcp run_release      builds what run_release depends on, then run_release itself
+//   vizcomp game.vzp run_release      builds what run_release depends on, then run_release itself
 //
 // Every target is built by a vizcomp process of its own, with the command line that the target describes, so a target
 // does exactly what those options do without a project file.
@@ -19,7 +19,7 @@ struct ProjectHost {
     std::function<int(const std::string& exe, const std::vector<std::string>& args, const std::string& folder)> run;
 };
 
-// args: vizcomp's command line, which names a .vcp file. Returns vizcomp's exit code.
+// args: vizcomp's command line, which names a .vzp file. Returns vizcomp's exit code.
 int buildProject(const std::vector<std::string>& args, const ProjectHost& host);
 
 } // namespace viz

@@ -6,7 +6,7 @@
 //   vizcomp a.vc -o a.ll                     only produce LLVM IR
 //   vizcomp a.vc [b.vc ...] -o mylib.lib     build a static library (the .vc files and the runtime)
 //   vizcomp a.vc ... --dependancy            ...only if something it's built from has changed
-//   vizcomp game.vcp [target ...]            build targets of a project file (see Project.h)
+//   vizcomp game.vzp [target ...]            build targets of a project file (see Project.h)
 //
 // VIZC programs never link the C runtime. Each .vc file becomes a .ll file (in a temporary
 // folder unless --list is given), then clang compiles them with the VIZC runtime (runtime/vizrt.c) and links against
@@ -44,7 +44,7 @@ static const char* kTriple = "x86_64-pc-windows-msvc";
 static void usage() {
     std::fprintf(stderr,
         "usage: vizcomp <file.vc ...> [-o <output>] [options]\n"
-        "       vizcomp <project.vcp> [target ...] [options] [-- args...]\n"
+        "       vizcomp <project.vzp> [target ...] [options] [-- args...]\n"
         "\n"
         "  -o app.exe          build a program (the default is <first source>.exe)\n"
         "  -o file.ll          only write LLVM IR, for a single .vc file\n"
@@ -85,10 +85,10 @@ static void usage() {
         "  -v                  print the clang command line\n"
         "  --tokens            print the token stream of the first source and stop\n"
         "\n"
-        "Project files (.vcp) name targets, each with its sources, libraries, options and the targets it depends on:\n"
-        "  vizcomp game.vcp run_release       build what the target needs, and it, where something has changed\n"
-        "  vizcomp game.vcp                   the same for the file's default target\n"
-        "  vizcomp game.vcp game --inspect    options are added to the target's own\n"
+        "Project files (.vzp) name targets, each with its sources, libraries, options and the targets it depends on:\n"
+        "  vizcomp game.vzp run_release       build what the target needs, and it, where something has changed\n"
+        "  vizcomp game.vzp                   the same for the file's default target\n"
+        "  vizcomp game.vzp game --inspect    options are added to the target's own\n"
         "  --targets           list the file's targets\n"
         "  --force             build even what's up to date\n");
 }
@@ -493,7 +493,7 @@ int main(int argc, char** argv) {
     gTimings = &timings;
     // A project file: each of its targets is built by another vizcomp, which prints its own timings.
     for (int i = 1; i < argc && std::string(argv[i]) != "--"; ++i) {
-        if (!endsWith(argv[i], ".vcp")) continue;
+        if (!endsWith(argv[i], ".vzp")) continue;
         timings.reported = true;
         const std::string runtime = findRuntime("");
         ProjectHost host;

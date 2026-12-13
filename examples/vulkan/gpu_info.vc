@@ -1,7 +1,7 @@
 // gpu_info: lists the Vulkan devices, then has the first one fill a buffer and checks what it wrote. No window and no
 // shaders: it shows how lib/vulkan.vc is used, from creating an instance to waiting for a submit.
 //
-// Build and run with `vizcomp examples\examples.vcp run_gpu_info`. It needs the Vulkan SDK to link. The validation layer is used if it's installed.
+// Build and run with `vizcomp examples\examples.vzp run_gpu_info`. It needs the Vulkan SDK to link. The validation layer is used if it's installed.
 // Exits with 0 if it all worked, 1 if something failed and 2 if there's no Vulkan device.
 import "../../lib/vulkan.vc";
 

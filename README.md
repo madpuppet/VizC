@@ -30,7 +30,7 @@ vizcomp hello.vc -o hello.ll              # only write LLVM IR
 vizcomp a.vc b.vc -o build\mylib.lib      # build a static library instead of an exe
 vizcomp game.vc --dependancy --run        # runs game.exe, building it first only if something has changed
 vizcomp game.vc --inspect --heatmap --profile   # a program the live inspector can attach to
-vizcomp game.vcp run_release              # build a target of a project file, and what it depends on
+vizcomp game.vzp run_release              # build a target of a project file, and what it depends on
 ```
 
 vizcomp compiles each `.vc` file to LLVM IR (in a temporary folder, or next to the exe with `--list`), then runs clang to compile those
@@ -94,19 +94,19 @@ Any difference in a file's time counts, not just a newer one, so an older file c
 
 ### Project files
 
-A `.vcp` file names the things a project can build, its *targets*, so that one short command builds any of them:
+A `.vzp` file names the things a project can build, its *targets*, so that one short command builds any of them:
 
 ```
-vizcomp examples\examples.vcp run_stackfall              # builds it if something has changed, and runs it
-vizcomp examples\examples.vcp                            # the default target
-vizcomp examples\examples.vcp run_stackfall --inspect    # options are added to the target's own
-vizcomp examples\examples.vcp run_emberdeep -- --demo    # arguments after -- go to the program, instead of the target's args
-vizcomp examples\examples.vcp --targets                  # lists the targets
-vizcomp examples\examples.vcp all --force                # builds even what's up to date
+vizcomp examples\examples.vzp run_stackfall              # builds it if something has changed, and runs it
+vizcomp examples\examples.vzp                            # the default target
+vizcomp examples\examples.vzp run_stackfall --inspect    # options are added to the target's own
+vizcomp examples\examples.vzp run_emberdeep -- --demo    # arguments after -- go to the program, instead of the target's args
+vizcomp examples\examples.vzp --targets                  # lists the targets
+vizcomp examples\examples.vzp all --force                # builds even what's up to date
 ```
 
 ```c
-// game.vcp
+// game.vzp
 default = run_release;                                   // when the command line names no target; otherwise the file's first
 
 SDL3 ?= "C:\SDL3\lib\x64";                               // ?= gives way to an environment variable with that name
@@ -145,7 +145,7 @@ target run_inspect : release { flags = --inspect, --profile, --run; args = level
 
 * Values are separated by commas or spaces. Text in `"quotes"` can have spaces, and has no escapes, so Windows paths are
   written as they are. Every list ends with `;`. Comments are VIZC's.
-* Paths are relative to the `.vcp` file's folder, wherever vizcomp is run from.
+* Paths are relative to the `.vzp` file's folder, wherever vizcomp is run from.
 * `target name : base, base` starts with what its bases have. Lists are added to theirs, and `output`, `run_in` and `command`
   replace theirs. A target can be there only as a base, with no sources.
 * `$(NAME)` is a variable set in the file (`NAME = value, ...;`), or an environment variable. `$(VIZC)` is the folder of the VizC
@@ -155,7 +155,7 @@ target run_inspect : release { flags = --inspect, --profile, --run; args = level
   The exit code is the first one that isn't 0, or the program's with `--run`.
 
 A target with a `command` runs it for each of its `sources`, or once if it has none, when its output is missing or the source, the
-command or one of the files in `inputs` has changed. It runs in the `.vcp` file's folder:
+command or one of the files in `inputs` has changed. It runs in the `.vzp` file's folder:
 
 ```c
 target shaders
@@ -310,8 +310,8 @@ built with `--inspect` and shows, while it runs:
   heat map.)
 
 ```
-vizcomp examples\examples.vcp run_bouncing_quad --inspect -- 600   # bouncing_quad for 10 minutes
-vizcomp examples\examples.vcp run_inspector                        # in another console
+vizcomp examples\examples.vzp run_bouncing_quad --inspect -- 600   # bouncing_quad for 10 minutes
+vizcomp examples\examples.vzp run_inspector                        # in another console
 build\examples\inspector.exe 1234          # attach to process 1234 (default: the first one found)
 build\examples\inspector.exe --heatmap     # start with the heat map
 build\examples\inspector.exe --dump        # one snapshot of every view, as text, and exit
@@ -401,7 +401,7 @@ changes) and a label riding on the quad, in Windows' Segoe UI font. The title is
 `TTF_DrawRendererText`).
 
 ```
-vizcomp examples\examples.vcp run_bouncing_quad
+vizcomp examples\examples.vzp run_bouncing_quad
 ```
 
 The [project file](#project-files) builds `build\examples\bouncing_quad.exe` with SDL3's libraries and copies `SDL3.dll` and
@@ -420,8 +420,8 @@ The game state is one `Game` struct, registered with `inspect(game)`, so with `-
 well, score and falling block changing as you play, alongside the heat map and profile of every game function.
 
 ```
-vizcomp examples\examples.vcp run_stackfall --inspect
-vizcomp examples\examples.vcp run_inspector           # in another console
+vizcomp examples\examples.vzp run_stackfall --inspect
+vizcomp examples\examples.vzp run_inspector           # in another console
 ```
 
 Keys: Left/Right or A/D move, Down or S drops faster, Up, X or W turns clockwise, Z turns back, Space drops at once.
@@ -436,9 +436,9 @@ vigour work when picked up. Killing earns experience and levels. The map is lit 
 it's explored; clicking a place walks there. The whole game state is one `Game` struct passed to `inspect(game)`.
 
 ```
-vizcomp examples\examples.vcp run_emberdeep --inspect
-vizcomp examples\examples.vcp test_emberdeep                        # 3000 levels, then a bot plays it through
-vizcomp examples\examples.vcp run_emberdeep --inspect -- --demo     # watch that bot play
+vizcomp examples\examples.vzp run_emberdeep --inspect
+vizcomp examples\examples.vzp test_emberdeep                        # 3000 levels, then a bot plays it through
+vizcomp examples\examples.vzp run_emberdeep --inspect -- --demo     # watch that bot play
 ```
 
 Keys: arrows, WASD or the numpad move and attack, Q/E/Z/C move diagonally, Space waits, Enter takes the stairs,
@@ -1536,7 +1536,7 @@ must appear in cdb's output; these are skipped if cdb (Windows SDK Debugging Too
 | `src/IrGen.*` | Syntax tree → LLVM IR text |
 | `src/Types.*` | Built-in and struct types |
 | `src/Dependencies.*` | The `.dep` file written beside each output, and `--dependancy`'s check of it |
-| `src/Project.*` | `.vcp` project files: reading them, and building their targets |
+| `src/Project.*` | `.vzp` project files: reading them, and building their targets |
 | `src/main.cpp` | Command line, and running clang to build the exe |
 | `runtime/vizrt.c` | The VIZC runtime: output, exit, and the helpers LLVM code needs |
 | `runtime/vizrt_fs_win32.c` | The filesystem functions for Windows, included by `vizrt.c` |
@@ -1551,4 +1551,4 @@ must appear in cdb's output; these are skipped if cdb (Windows SDK Debugging Too
 | `tools/vkgen/vkgen.py` | Generates the Vulkan bindings from the Vulkan SDK's `vk.xml` (needs Python 3) |
 | `editors/vscode/` | The VS Code extension: syntax highlighting for `.vc` files, and its `install.ps1` |
 | `examples/inspector/` | The live inspector, a VIZC + SDL3 program |
-| `examples/` | Example programs, such as `print_vc_files.vc` (prints every .vc file in the current folder), and `examples.vcp`, which builds them |
+| `examples/` | Example programs, such as `print_vc_files.vc` (prints every .vc file in the current folder), and `examples.vzp`, which builds them |

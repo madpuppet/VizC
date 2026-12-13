@@ -53,7 +53,7 @@ const FieldInfo kFields[] = {{"sources", true}, {"output", false}, {"depends", t
                              {"inputs", true}};
 
 struct Project {
-    fs::path folder; // the .vcp file's: what its paths are relative to
+    fs::path folder; // the .vzp file's: what its paths are relative to
     std::map<std::string, Variable> variables;
     std::vector<Target> targets; // in the file's order
     Items defaultTarget;
@@ -631,16 +631,16 @@ int buildProject(const std::vector<std::string>& args, const ProjectHost& host) 
         }
         if (option == "--force") force = true;
         else if (option == "--targets") list = true;
-        else if (a == "-o") return usageError("-o can't be used with a .vcp file: its targets say what they make");
+        else if (a == "-o") return usageError("-o can't be used with a .vzp file: its targets say what they make");
         else if (a == "-I" || option == "--clang" || option == "--runtime" || option == "--run-in") {
             if (i + 1 >= args.size()) return usageError(a + " needs a value");
             options.insert(options.end(), {a, args[i + 1]});
             ++i;
         } else if (a.rfind("-", 0) == 0) options.push_back(a);
-        else if (extensionOf(a) == ".vcp") {
-            if (!file.empty()) return usageError("only one .vcp file can be built at a time");
+        else if (extensionOf(a) == ".vzp") {
+            if (!file.empty()) return usageError("only one .vzp file can be built at a time");
             file = a;
-        } else if (extensionOf(a) == ".vc") return usageError("'" + a + "' can't be given with a .vcp file: its targets name their sources");
+        } else if (extensionOf(a) == ".vc") return usageError("'" + a + "' can't be given with a .vzp file: its targets name their sources");
         else names.push_back(a);
     }
 
