@@ -2,14 +2,34 @@
 
 Syntax highlighting for `.vc` files, with comment toggling, bracket matching and auto-closing.
 
-To install it, or to update it after changing anything here, run this and reload VS Code:
+## Installing
+
+1. Download the `.vsix` file from the newest "VizC for VS Code" release at <https://github.com/madpuppet/vizc/releases>.
+2. In VS Code, open the Extensions view, then its `...` menu, and choose **Install from VSIX...**. Or run
+   `code --install-extension vizc-0.1.0.vsix` with the name of the file you downloaded.
+3. If VS Code was already open, run **Developer: Reload Window**.
+
+It updates the same way: install the newer `.vsix` over the old one. To remove it, uninstall VizC in the Extensions view.
+
+## Changing it
+
+After changing anything here, run this and reload VS Code:
 
 ```
 editors\vscode\install.ps1
 ```
 
-It packs the folder into `build\vizc-vscode.vsix` and installs that with the `code` command. It doesn't need Node.
+It packs the folder into `build\vizc-<version>.vsix` and installs that with the `code` command. It doesn't need Node.
 `-PackOnly` makes the `.vsix` without installing it.
+
+To publish a release, raise `version` in `package.json`, push that to main, then push a tag with the same version:
+
+```
+git tag vscode-v0.1.0
+git push origin vscode-v0.1.0
+```
+
+`.github/workflows/vscode-release.yml` then packs the `.vsix` and attaches it to a new GitHub release.
 
 | File | Role |
 | --- | --- |

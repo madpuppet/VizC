@@ -1,11 +1,11 @@
-# Packs this folder into build\vizc-vscode.vsix and installs it in Visual Studio Code.
+# Packs this folder into build\vizc-<version>.vsix and installs it in Visual Studio Code.
 param([switch]$PackOnly)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 
 $package = Get-Content "$PSScriptRoot\package.json" -Raw | ConvertFrom-Json
 $build = Join-Path (Resolve-Path "$PSScriptRoot\..\..") 'build'
-$vsix = Join-Path $build 'vizc-vscode.vsix'
+$vsix = Join-Path $build "vizc-$($package.version).vsix"
 New-Item -ItemType Directory -Force $build | Out-Null
 if (Test-Path $vsix) { Remove-Item $vsix }
 
