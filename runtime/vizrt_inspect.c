@@ -95,6 +95,12 @@ typedef struct vizc_reflect_method { /* reflect_method: name, heat_map id, retur
     i32 line;
 } vizc_reflect_method;
 
+typedef struct vizc_reflect_param { /* reflect_param: name, type, isRef */
+    vizc_str name;
+    const vizc_reflect_type* type;
+    u8 isRef;
+} vizc_reflect_param;
+
 #define INSP_OUT_CAP (4 << 20)       /* the reply buffer, reserved once, never grown */
 #define INSP_OUT_STOP (INSP_OUT_CAP - 65536) /* no new value node starts past this */
 #define INSP_ITEMS 64                /* array and hashtable items shown */
@@ -513,6 +519,60 @@ static void insp_section(const char* name, const char* value) {
     out_nl();
 }
 
+/* The function or method with that heat_map id, and the type it's in (the globals' type for a function). */
+static const vizc_reflect_method* insp_method(i32 id, const vizc_reflect_type** owner) {
+    if (!insp_types) return 0;
+    const vizc_reflect_type* types = (const vizc_reflect_type*)insp_types->data;
+    for (i32 i = 0; i < insp_types->size; ++i) {
+        const vizc_reflect_type* t = &types[i];
+        if (t->type != RK_STRUCT) continue;
+        const vizc_reflect_method* m = (const vizc_reflect_method*)t->methods.data;
+        for (i32 j = 0; j < t->methods.size; ++j)
+            if (m[j].id == id) {
+                *owner = t;
+                return &m[j];
+            }
+    }
+    return 0;
+}
+
+/* locals: per thread stopped at a breakpoint, a section (its index and name, then where it stopped), and in it the
+   function's this (for a method) and parameters, as the value tree. */
+static void insp_locals(i32 maxDepth) {
+    insp_truncated = 0;
+    if (maxDepth < 1) maxDepth = 1;
+    if (maxDepth > 32) maxDepth = 32;
+    AcquireSRWLockExclusive(&rt_ctx_lock);
+    for (vizc_thread_ctx* c = rt_ctx_list; c; c = c->nextCtx) {
+        if (!__atomic_load_n(&c->halted, __ATOMIC_ACQUIRE)) continue;
+        const vizc_reflect_type* owner = 0;
+        const vizc_reflect_method* m = insp_method(c->breakId, &owner);
+        insp_d->count = 0;
+        out_text("0\tc\t#");
+        out_int(c->index);
+        if (c->name.size) out_text(" ");
+        out_safe(c->name.data, c->name.size);
+        out_text("\t\t");
+        if (m && owner != insp_globals_type) {
+            out_str(&owner->name);
+            out_text(".");
+        }
+        if (m) out_str(&m->name);
+        out_nl();
+        if (!m || !c->frame) continue;
+        i32 k = 0;
+        if (owner != insp_globals_type && k < c->frameCount) insp_node(1, maxDepth, "this", 4, (const u8*)c->frame[k++], owner, 1);
+        const vizc_reflect_param* ps = (const vizc_reflect_param*)m->params.data;
+        for (i32 j = 0; j < m->params.size && k < c->frameCount; ++j) {
+            const u8* p = (const u8*)c->frame[k++];
+            if (ps[j].isRef) p = insp_readable(p, 8) ? *(const u8* const*)p : 0;
+            insp_node(1, maxDepth, ps[j].name.data, ps[j].name.size, p, ps[j].type, ps[j].isRef);
+        }
+    }
+    ReleaseSRWLockExclusive(&rt_ctx_lock);
+    if (insp_truncated) out_text("0\t-\t...\t\t(cut short: too much to send)\n");
+}
+
 static void insp_values(i32 maxDepth) {
     insp_truncated = 0;
     if (maxDepth < 1) maxDepth = 1;
@@ -661,6 +721,12 @@ static void insp_request(const char* line, i32 n) {
     }
     else if (word_is(line, n, "calls")) insp_calls();
     else if (word_is(line, n, "halted")) insp_halted();
+    else if (word_is(line, n, "locals")) {
+        i32 depth = 0;
+        for (i32 i = 6; i < n; ++i)
+            if (line[i] >= '0' && line[i] <= '9') depth = depth * 10 + (line[i] - '0');
+        insp_locals(depth ? depth : 8);
+    }
     else if (word_is(line, n, "break")) insp_break(line, n, 6, 1);
     else if (word_is(line, n, "unbreak")) insp_break(line, n, 8, 0);
     else if (word_is(line, n, "continue")) {

@@ -216,6 +216,8 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
         out_ << "@vizc_spike_map = external global { i32, i32, ptr }, align 8\n";
     if (profile_) // the current frame's totals, one i64 per function
         out_ << "declare i64 @vizc_profile_enter(i32)\ndeclare void @vizc_profile_exit(i32, i64)\n";
+    if (profile_ && inspect_) // the live inspector's breakpoints
+        out_ << "@vizc_break_map = external global ptr, align 8\ndeclare void @vizc_break_frame(i32, ptr, i32)\n";
     usesNew_ = m.usesNew;
     usesSync_ = m.usesSync;
     if (usesSync_)
@@ -823,6 +825,34 @@ void IrGen::emitFunction(const FuncDecl& fn) {
         dbgDeclareVar(p.sym, p.loc, argNo);
     }
 
+    // --profile --inspect: a breakpoint on this function stops it here, once its parameters are in their slots, and
+    // hands the runtime their addresses (this first) for the inspector's Auto view. Only a load and a branch otherwise.
+    if (int id = heatId(fn); id >= 0 && profile_ && inspect_ && !fn.isLambda) {
+        std::string map = tmp(), slot = tmp(), on = tmp(), hit = tmp(), stop = newLabel("break.stop"),
+                    go = newLabel("break.go");
+        body_ << "  " << map << " = load ptr, ptr @vizc_break_map, align 8\n"
+              << "  " << slot << " = getelementptr inbounds i8, ptr " << map << ", i64 " << id << "\n"
+              << "  " << on << " = load atomic i8, ptr " << slot << " monotonic, align 1\n"
+              << "  " << hit << " = icmp ne i8 " << on << ", 0\n"
+              << "  br i1 " << hit << ", label %" << stop << ", label %" << go << "\n";
+        startBlock(stop);
+        std::vector<std::string> addrs;
+        if (fn.owner) addrs.push_back("%this");
+        for (auto& p : fn.params) addrs.push_back(p.sym.irName);
+        std::string frame = "null";
+        if (!addrs.empty()) {
+            frame = "%break.frame";
+            allocas_ << "  %break.frame = alloca [" << addrs.size() << " x ptr], align 8\n";
+            for (size_t i = 0; i < addrs.size(); ++i) {
+                std::string at = tmp();
+                body_ << "  " << at << " = getelementptr inbounds [" << addrs.size() << " x ptr], ptr %break.frame, i64 0, i64 "
+                      << i << "\n  store ptr " << addrs[i] << ", ptr " << at << ", align 8\n";
+            }
+        }
+        body_ << "  call void @vizc_break_frame(i32 " << id << ", ptr " << frame << ", i32 " << addrs.size() << ")\n"
+              << "  br label %" << go << "\n";
+        startBlock(go);
+    }
     emitStmt(*fn.body);
     if (!terminated_) releaseScopes(0); // falling off the end of a void function
     owned_.pop_back();

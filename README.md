@@ -216,7 +216,9 @@ built with `--inspect` and shows, while it runs:
 * **Breakpoints**: with `--profile`, right-click a method (a quad in the heat map, or a row in a list of functions) to
   set a breakpoint, shown by a magenta square, and right-click it again to clear it. The next thread to call it stops
   there, before the method runs, and the header says where. A **Call stack** panel lists each stopped thread with the
-  VIZC functions it's in, innermost first (click one to find it in the heat map). Double-clicking a method, there or in
+  VIZC functions it's in, innermost first (click one to find it in the heat map). An **Auto** panel shows, for each
+  stopped thread, the method's `this` and its parameters as a value tree (a thread stops once its parameters are set,
+  before the method's own code runs, so its other locals don't exist yet). Double-clicking a method, there or in
   the heat map or a list, opens it in Visual Studio Code at its line (through a `vscode://file/path:line` link). **Continue** (or c) lets every
   stopped thread go on; with the breakpoint still set, the next call stops again. Other threads keep running, and the
   values, heap and heat map can be looked at while it's stopped. Closing the inspector clears its breakpoints. The call
@@ -274,6 +276,7 @@ programs, sending requests, parsing each reply), which the inspector and `tests\
 | `break id`, `unbreak id` | `ok`, after setting or clearing a breakpoint on that function (needs `--profile`) |
 | `halted` | Per thread stopped at a breakpoint: `index`, the function's `id`, the ids of the functions it's in (outermost first, separated by spaces, then `...` if there were more than 128), `name` |
 | `continue` | `ok`, after letting every thread stopped at a breakpoint go on |
+| `locals [depth]` | Per thread stopped at a breakpoint, a depth-0 section named `#index name` whose value is the function, then its `this` (for a method) and parameters as `values` nodes, at most `depth` levels (default 8) |
 | `heap` | `count`, `bytes`, `type` per type of live `new` object |
 | `values [depth]` | The value tree, depth first, at most `depth` levels (default 8): `depth`, `kind` (`c` if its children follow, `-` for a leaf), `name`, `type` (`&T` for a reference), `value`. Sections `globals`, `watched` and `heap` are at depth 0. Strings are quoted and escaped, at most 200 bytes; arrays and hashtables show at most 64 items |
 | `pause`, `resume`, `step` | `ok` |

@@ -1218,6 +1218,8 @@ typedef struct vizc_thread_ctx {
     i32 stack[VIZC_STACK_MAX];
     i32 halted;             /* stopped at a breakpoint, until the live inspector says to continue */
     i32 breakId;            /* the function it stopped in */
+    void* const* frame;     /* while stopped: the addresses of its this (for a method) and parameters, in order */
+    i32 frameCount;
 } vizc_thread_ctx;
 
 typedef struct vizc_thread_rec {
@@ -1529,14 +1531,13 @@ void vizc_profile_init(i32 count) {
 
 i64 vizc_timer_now(void);
 
-/* --profile: at the start of every function. Counts the call, puts it on the thread's call stack, stops there if the
-   inspector has a breakpoint on it, and returns the time, for vizc_profile_exit. */
+/* --profile: at the start of every function. Counts the call, puts it on the thread's call stack, and returns the
+   time, for vizc_profile_exit. */
 i64 vizc_profile_enter(i32 id) {
     if (vizc_call_work) __atomic_fetch_add(&vizc_call_work[id], 1, __ATOMIC_RELAXED);
     vizc_thread_ctx* c = vizc_thread_current();
     if (c->depth >= 0 && c->depth < VIZC_STACK_MAX) c->stack[c->depth] = id;
     ++c->depth;
-    if (vizc_break_map && __atomic_load_n(&vizc_break_map[id], __ATOMIC_RELAXED)) rt_break_hit(c, id);
     return vizc_timer_now();
 }
 
@@ -1546,6 +1547,17 @@ void vizc_profile_exit(i32 id, i64 start) {
     if (vizc_profile_work) __atomic_fetch_add(&vizc_profile_work[id], vizc_timer_now() - start, __ATOMIC_RELAXED);
     vizc_thread_ctx* c = rt_ctx_peek();
     if (c && c->depth > 0) --c->depth;
+}
+
+/* --profile --inspect: a function with a breakpoint calls this once its parameters are in their slots. frame holds
+   the addresses of its this and parameters, for the inspector's "locals". */
+void vizc_break_frame(i32 id, void* const* frame, i32 count) {
+    vizc_thread_ctx* c = vizc_thread_current();
+    c->frame = frame;
+    c->frameCount = count;
+    rt_break_hit(c, id);
+    c->frame = 0;
+    c->frameCount = 0;
 }
 
 void clear_spikes(void) {

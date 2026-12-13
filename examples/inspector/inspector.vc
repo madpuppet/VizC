@@ -9,7 +9,7 @@
 //     right, which the wheel scrolls. A left click locks
 //     what's under the mouse, so it stays while the mouse moves, and Escape or a middle click unlocks it;
 //   - breakpoints (--profile): right-click a method, in the heat map or a list, and the next thread to call it stops
-//     there, with its call stack shown, until Continue (or c). Double-click a method to open it in Visual Studio Code;
+//     there, with its call stack and its this and parameters (Auto) shown, until Continue (or c). Double-click a method to open it in Visual Studio Code;
 //   - its functions' heat (--heatmap), and time per frame in microseconds, longest frame so far and calls per frame
 //     (--profile), slowest first. Clear spikes starts the longest frames again.
 // Pause holds the program in its next vizc_frame() call, Step lets one frame run, Next switches program.
@@ -131,7 +131,7 @@ void padLeft(string &s, i32 width, string &out)
 
 // ------------------------------------------------------------------ clicks
 
-enum HitKind { node, pause, step, next, watch, view, spikes, sort, map, mapMethod, func, cont };
+enum HitKind { node, pause, step, next, watch, view, spikes, sort, map, mapMethod, func, cont, local };
 
 // Somewhere the last frame drew that a click does something.
 struct Hit
@@ -174,7 +174,7 @@ f32 panel(Ui &ui, string &heading, string &note, f32 x, f32 y, f32 w, f32 h)
 
 // ------------------------------------------------------------------ scrolling
 
-enum Pane { threads, heap, values, watches, functions, methods, stack };
+enum Pane { threads, heap, values, watches, functions, methods, stack, locals };
 
 // A list's scrolling, and where it was last drawn.
 struct Scroller
@@ -194,7 +194,7 @@ struct Scroller
 
 struct Scrolling
 {
-    array<Scroller, 7> panes;            // by Pane
+    array<Scroller, 8> panes;            // by Pane
     i32 dragging = -1;                   // the one whose scrollbar is held
     f32 grabbed;                         // how far down the thumb it's held
 };
@@ -356,6 +356,7 @@ struct Data
     array<f64> &callsShown;              // the calls shown: calls per frame, by function id
     array<InspectHeapGroup> &heap;
     array<InspectNode> &nodes;
+    array<InspectNode> &locals;          // the stopped threads' this and parameters
     array<string> &watches;              // pinned value paths
     hashtable<bool> &expanded;           // value paths opened or closed by a click
     array<Hit> &hits;
@@ -519,6 +520,12 @@ bool refresh(State &s, Data &d, u64 now)
     {
         if (!s.client.request("halted", d.lines)) { return false; };
         parseHalts(s, d.lines);
+        if (s.halts.size() > 0)
+        {
+            if (!s.client.request("locals 8", d.lines)) { return false; };
+            inspect_parse_values(d.lines, d.locals);
+        }
+        else { d.locals.clear(); };
     };
     s.profileSamples += 1;
     if (now - s.profileTime >= 500 && s.profileSamples > 0 && s.tps > 0)
@@ -545,11 +552,12 @@ bool refresh(State &s, Data &d, u64 now)
     return true;
 };
 
-bool isOpen(Data &d, InspectNode &n)
+// Whether a node of a value tree is open: as last clicked, else if it's no deeper than openDepth.
+bool isOpen(Data &d, InspectNode &n, i32 openDepth)
 {
     i64 h = n.path.hash();
     if (d.expanded.contains(h)) { return d.expanded.find(h); };
-    return n.depth == 0;                 // the sections start open, everything else closed
+    return n.depth <= openDepth;
 };
 
 i32 watchIndex(Data &d, string &path)
@@ -670,24 +678,26 @@ void drawHeap(Ui &ui, State &s, Data &d, f32 x, f32 y, f32 w, f32 h)
     };
 };
 
-void drawValues(Ui &ui, State &s, Data &d, f32 x, f32 y, f32 w, f32 h)
+// A value tree (Values, or Auto): nodes, with a click on a row giving kind and its index. Nodes no deeper than
+// openDepth start open.
+void drawTree(Ui &ui, State &s, Data &d, array<InspectNode> &nodes, HitKind kind, Pane pane, i32 openDepth, f32 top, f32 x,
+              f32 y, f32 w, f32 h)
 {
-    f32 top = panel(ui, "Values", "click + to open, right-click to watch", x, y, w, h);
     i32 rows = 0;                        // visible rows so far (before scrolling)
     i32 hideBelow = -1;                  // inside a closed node of this depth: skip deeper nodes
-    iterate<i, n&> d.nodes
+    iterate<i, n&> nodes
     {
         if (hideBelow >= 0 && n.depth > hideBelow) { continue; };
         hideBelow = -1;
-        if (n.container && !isOpen(d, n)) { hideBelow = n.depth; };
+        if (n.container && !isOpen(d, n, openDepth)) { hideBelow = n.depth; };
         rows += 1;
     };
-    Scroller &list := scrollList(ui, s.scroll, Pane.values, rows, top, x, y, w, h);
+    Scroller &list := scrollList(ui, s.scroll, pane, rows, top, x, y, w, h);
     w -= barWidth();
     i32 maxChars = cast<i32>((w - 40.0) / ui.charW);
     rows = 0;
     hideBelow = -1;
-    iterate<i, n&> d.nodes
+    iterate<i, n&> nodes
     {
         bool hidden = false;
         if (hideBelow >= 0)
@@ -696,7 +706,7 @@ void drawValues(Ui &ui, State &s, Data &d, f32 x, f32 y, f32 w, f32 h)
         };
         if (!hidden)
         {
-            bool open = isOpen(d, n);
+            bool open = isOpen(d, n, openDepth);
             if (n.container && !open) { hideBelow = n.depth; };
             i32 row = rows - list.first;
             rows += 1;
@@ -704,7 +714,7 @@ void drawValues(Ui &ui, State &s, Data &d, f32 x, f32 y, f32 w, f32 h)
             if (row >= 0 && row < list.fit)
             {
                 if (inside(ui.mouseX, ui.mouseY, x + 2.0, ry, w - 4.0, ui.rowH)) { fill(ui, x + 2.0, ry, w - 4.0, ui.rowH, rgb(34, 37, 60)); };
-                d.hits.append({ HitKind.node, i, x + 2.0, ry, w - 4.0, ui.rowH });
+                d.hits.append({ kind, i, x + 2.0, ry, w - 4.0, ui.rowH });
                 f32 tx = x + 10.0 + cast<f32>(n.depth * 2) * ui.charW;
                 i32 left = maxChars - n.depth * 2;
                 string marker = "  ";
@@ -736,10 +746,23 @@ void drawValues(Ui &ui, State &s, Data &d, f32 x, f32 y, f32 w, f32 h)
                         text(ui, value, tx, ry, vc, left);
                     };
                 };
-                if (watchIndex(d, n.path) >= 0) { text(ui, "*", x + w - 18.0, ry, rgb(255, 210, 90), 0); };
+                if (kind == HitKind.node && watchIndex(d, n.path) >= 0) { text(ui, "*", x + w - 18.0, ry, rgb(255, 210, 90), 0); };
             };
         };
     };
+};
+
+void drawValues(Ui &ui, State &s, Data &d, f32 x, f32 y, f32 w, f32 h)
+{
+    f32 top = panel(ui, "Values", "click + to open, right-click to watch", x, y, w, h);
+    drawTree(ui, s, d, d.nodes, HitKind.node, Pane.values, 0, top, x, y, w, h);
+};
+
+// The stopped threads' this and parameters.
+void drawAuto(Ui &ui, State &s, Data &d, f32 x, f32 y, f32 w, f32 h)
+{
+    f32 top = panel(ui, "Auto", "this and the parameters, where it stopped", x, y, w, h);
+    drawTree(ui, s, d, d.locals, HitKind.local, Pane.locals, 1, top, x, y, w, h);
 };
 
 void drawWatches(Ui &ui, State &s, Data &d, f32 x, f32 y, f32 w, f32 h)
@@ -1220,9 +1243,11 @@ void drawHeatView(Ui &ui, State &s, Data &d, f32 x, f32 y, f32 w, f32 h)
     };
     if (s.halts.size() > 0)
     {
-        f32 detailH = whole(h * 0.55);
+        f32 detailH = whole(h * 0.35);
+        f32 stackH = whole(h * 0.28);
         drawDetails(ui, s, d, moved, x + mapW + 10.0, y, detailW, detailH - 5.0);
-        drawStack(ui, s, d, x + mapW + 10.0, y + detailH + 5.0, detailW, h - detailH - 5.0);
+        drawStack(ui, s, d, x + mapW + 10.0, y + detailH + 5.0, detailW, stackH - 10.0);
+        drawAuto(ui, s, d, x + mapW + 10.0, y + detailH + stackH + 5.0, detailW, h - detailH - stackH - 5.0);
     }
     else { drawDetails(ui, s, d, moved, x + mapW + 10.0, y, detailW, h); };
 };
@@ -1301,6 +1326,11 @@ void click(State &s, Data &d, f32 px, f32 py, u8 which, u8 clicks)
         s.wantPid = 0;
     }
     elif (kind == HitKind.watch) { d.watches.remove(index); }
+    elif (kind == HitKind.local && index < d.locals.size())
+    {
+        InspectNode &n := d.locals[index];
+        if (n.container) { d.expanded.insert(n.path.hash(), !isOpen(d, n, 1)); };
+    }
     elif (kind == HitKind.node && index < d.nodes.size())
     {
         InspectNode &n := d.nodes[index];
@@ -1309,7 +1339,7 @@ void click(State &s, Data &d, f32 px, f32 py, u8 which, u8 clicks)
             i32 at = watchIndex(d, n.path);
             if (at >= 0) { d.watches.remove(at); } else { d.watches.append(n.path); };
         }
-        elif (n.container) { d.expanded.insert(n.path.hash(), !isOpen(d, n)); };
+        elif (n.container) { d.expanded.insert(n.path.hash(), !isOpen(d, n, 0)); };
     };
 };
 
@@ -1366,6 +1396,7 @@ i32 main(array<string> args)
     array<f64> callsShown;
     array<InspectHeapGroup> heap;
     array<InspectNode> nodes;
+    array<InspectNode> locals;
     array<string> watches;
     hashtable<bool> expanded;
     array<Hit> hits;
@@ -1384,6 +1415,7 @@ i32 main(array<string> args)
     d.callsShown := callsShown;
     d.heap := heap;
     d.nodes := nodes;
+    d.locals := locals;
     d.watches := watches;
     d.expanded := expanded;
     d.hits := hits;
@@ -1512,9 +1544,10 @@ i32 main(array<string> args)
             f32 rightX = midX + midW + 10.0;
             if (s.halts.size() > 0)
             {
-                drawStack(ui, s, d, rightX, top, rightW, avail * 0.4 - 5.0);
-                drawWatches(ui, s, d, rightX, top + avail * 0.4 + 5.0, rightW, avail * 0.2 - 10.0);
-                drawFunctions(ui, s, d, rightX, top + avail * 0.6 + 5.0, rightW, avail * 0.4 - 5.0);
+                drawStack(ui, s, d, rightX, top, rightW, avail * 0.25 - 5.0);
+                drawAuto(ui, s, d, rightX, top + avail * 0.25 + 5.0, rightW, avail * 0.35 - 10.0);
+                drawWatches(ui, s, d, rightX, top + avail * 0.6 + 5.0, rightW, avail * 0.15 - 10.0);
+                drawFunctions(ui, s, d, rightX, top + avail * 0.75 + 5.0, rightW, avail * 0.25 - 5.0);
             }
             else
             {

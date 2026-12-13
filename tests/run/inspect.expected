@@ -47,5 +47,13 @@ break: frame held true
   ok
 continued: frames moving true
 halted after: 0
+locals:
+  0 | c | #0 main |  | Vec2.nudge
+  1 | c | this | &Vec2 | 
+  2 | - | x | f32 | 3.0
+  2 | - | y | f32 | 4.0
+  1 | - | by | f32 | 0.0
+  1 | - | why | &string | "steady"
+locals after: 0
   error unknown request 'bogus'
 done 0

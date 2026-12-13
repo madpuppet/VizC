@@ -2,7 +2,7 @@
 // --inspect: the program serves the live inspector on \\.\pipe\vizc-<pid>-<program>. Here a thread of the program
 // itself is the client (lib/inspect_client.vc): it reads the status, threads, functions, heat map, the globals,
 // the inspect(x) values and the new objects, pauses and steps the main thread at vizc_frame(), and stops it at a
-// breakpoint.
+// breakpoint, showing the function's this and parameters.
 // Must print exactly inspect.expected.
 import "../../lib/inspect_client.vc";
 
@@ -12,6 +12,8 @@ struct Vec2
 {
     f32 x;
     f32 y;
+
+    void nudge(f32 by, string &why) { x += by; };
 };
 
 struct Node
@@ -25,7 +27,7 @@ i32 gScore = 42;
 Vec2 gOrigin = { 1.5, -2.0 };
 atomic<i32> gStop;
 
-void tick() { gScore += 0; };
+void tick() { gScore += 0; sleep_ms(1); };   // long enough to be timed
 
 // Prints a reply's lines with each tab shown as " | ".
 void show(array<string> &lines)
@@ -175,6 +177,19 @@ struct Checker
         c.request("halted", lines);
         print("halted after: {}\n", lines.size());
 
+        // A breakpoint on a method: locals shows its this and parameters while it's stopped.
+        i32 nudgeId = -1;
+        iterate<i, f&> funcs { if (f.name.hash() == "Vec2.nudge".hash()) { nudgeId = f.id; }; };
+        c.request(string.format("break {}", nudgeId), lines);
+        sleep_ms(50);
+        print("locals:\n");
+        c.request("locals", lines);
+        show(lines);
+        c.request(string.format("unbreak {}", nudgeId), lines);
+        c.request("continue", lines);
+        c.request("locals", lines);
+        print("locals after: {}\n", lines.size());
+
         c.request("bogus", lines);
         show(lines);
         c.close();
@@ -202,7 +217,7 @@ i32 main()
     {
         vizc_frame();
         tick();
-        sleep_ms(1);
+        local.nudge(0.0, "steady");
     };
     i32 r = t.join();
     uninspect(local);
