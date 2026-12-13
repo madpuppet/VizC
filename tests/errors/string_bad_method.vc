@@ -1,2 +1,2 @@
-// expect: strings have no method 'upper'
-i32 main() { string s; s.upper(); return 0; };
+// expect: strings have no method 'reverse'
+i32 main() { string s; s.reverse(); return 0; };

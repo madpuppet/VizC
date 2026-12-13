@@ -1,0 +1,191 @@
+// std/vector.vc: vectors, rectangles and boxes.   import "std/vector.vc";
+//
+//   vec3 a = { 1.0, 2.0, 3.0 };
+//   vec3 b = (a * 2.0 - a).normalized();
+//
+// Operators also take temporaries. Methods return a new value and never change the vector. Everything starts at zero.
+// Two vectors multiply and divide part by part.
+import "math.vc";
+
+//========== Vectors ============================================
+
+struct vec2
+{
+    f32 x;
+    f32 y;
+
+    f32 dot(vec2 v) { return x * v.x + y * v.y; };
+    f32 length() { return sqrtf(x * x + y * y); };
+    vec2 normalized() { f32 n = length(); return { x / n, y / n }; };            // not a number if the length is 0
+    vec2 lerp(vec2 to, f32 t) { return { x + t * (to.x - x), y + t * (to.y - y) }; };
+    vec2 lerp_each(vec2 to, vec2 t) { return { x + t.x * (to.x - x), y + t.y * (to.y - y) }; };   // t for each part
+    vec2 min(vec2 v) { return { min_f32(x, v.x), min_f32(y, v.y) }; };             // the smaller of each part
+    vec2 max(vec2 v) { return { max_f32(x, v.x), max_f32(y, v.y) }; };
+};
+
+struct vec3
+{
+    f32 x;
+    f32 y;
+    f32 z;
+
+    vec2 xy() { return { x, y }; };
+    vec2 xz() { return { x, z }; };
+    f32 dot(vec3 v) { return x * v.x + y * v.y + z * v.z; };
+    vec3 cross(vec3 v) { return { y * v.z - v.y * z, z * v.x - v.z * x, x * v.y - v.x * y }; };
+    f32 length() { return sqrtf(x * x + y * y + z * z); };
+    vec3 normalized() { f32 n = length(); return { x / n, y / n, z / n }; };     // not a number if the length is 0
+    vec3 lerp(vec3 to, f32 t) { return { x + t * (to.x - x), y + t * (to.y - y), z + t * (to.z - z) }; };
+    vec3 lerp_each(vec3 to, vec3 t) { return { x + t.x * (to.x - x), y + t.y * (to.y - y), z + t.z * (to.z - z) }; };
+    vec3 min(vec3 v) { return { min_f32(x, v.x), min_f32(y, v.y), min_f32(z, v.z) }; };
+    vec3 max(vec3 v) { return { max_f32(x, v.x), max_f32(y, v.y), max_f32(z, v.z) }; };
+};
+
+// Also used for colours: x y z w are red, green, blue and alpha.
+struct vec4
+{
+    f32 x;
+    f32 y;
+    f32 z;
+    f32 w;
+
+    vec3 xyz() { return { x, y, z }; };
+    vec4 lerp(vec4 to, f32 t) { return { x + t * (to.x - x), y + t * (to.y - y), z + t * (to.z - z), w + t * (to.w - w) }; };
+    vec4 lerp_each(vec4 to, vec4 t)
+    {
+        return { x + t.x * (to.x - x), y + t.y * (to.y - y), z + t.z * (to.z - z), w + t.w * (to.w - w) };
+    };
+    vec4 min(vec4 v) { return { min_f32(x, v.x), min_f32(y, v.y), min_f32(z, v.z), min_f32(w, v.w) }; };
+    vec4 max(vec4 v) { return { max_f32(x, v.x), max_f32(y, v.y), max_f32(z, v.z), max_f32(w, v.w) }; };
+};
+
+struct ivec2
+{
+    i32 x;
+    i32 y;
+
+    vec2 to_vec2() { return { cast<f32>(x), cast<f32>(y) }; };
+};
+
+struct ivec3
+{
+    i32 x;
+    i32 y;
+    i32 z;
+
+    vec3 to_vec3() { return { cast<f32>(x), cast<f32>(y), cast<f32>(z) }; };
+};
+
+struct ivec4
+{
+    i32 x;
+    i32 y;
+    i32 z;
+    i32 w;
+
+    vec4 to_vec4() { return { cast<f32>(x), cast<f32>(y), cast<f32>(z), cast<f32>(w) }; };
+};
+
+vec2 operator+(vec2 &a, vec2 &b) { return { a.x + b.x, a.y + b.y }; };
+vec2 operator-(vec2 &a, vec2 &b) { return { a.x - b.x, a.y - b.y }; };
+vec2 operator*(vec2 &a, vec2 &b) { return { a.x * b.x, a.y * b.y }; };
+vec2 operator/(vec2 &a, vec2 &b) { return { a.x / b.x, a.y / b.y }; };
+vec2 operator+(vec2 &v, f32 n) { return { v.x + n, v.y + n }; };
+vec2 operator-(vec2 &v, f32 n) { return { v.x - n, v.y - n }; };
+vec2 operator*(vec2 &v, f32 n) { return { v.x * n, v.y * n }; };
+vec2 operator/(vec2 &v, f32 n) { return { v.x / n, v.y / n }; };
+bool operator==(vec2 &a, vec2 &b) { return a.x == b.x && a.y == b.y; };
+
+vec3 operator+(vec3 &a, vec3 &b) { return { a.x + b.x, a.y + b.y, a.z + b.z }; };
+vec3 operator-(vec3 &a, vec3 &b) { return { a.x - b.x, a.y - b.y, a.z - b.z }; };
+vec3 operator*(vec3 &a, vec3 &b) { return { a.x * b.x, a.y * b.y, a.z * b.z }; };
+vec3 operator/(vec3 &a, vec3 &b) { return { a.x / b.x, a.y / b.y, a.z / b.z }; };
+vec3 operator+(vec3 &v, f32 n) { return { v.x + n, v.y + n, v.z + n }; };
+vec3 operator-(vec3 &v, f32 n) { return { v.x - n, v.y - n, v.z - n }; };
+vec3 operator*(vec3 &v, f32 n) { return { v.x * n, v.y * n, v.z * n }; };
+vec3 operator/(vec3 &v, f32 n) { return { v.x / n, v.y / n, v.z / n }; };
+bool operator==(vec3 &a, vec3 &b) { return a.x == b.x && a.y == b.y && a.z == b.z; };
+
+vec4 operator+(vec4 &a, vec4 &b) { return { a.x + b.x, a.y + b.y, a.z + b.z, a.w + b.w }; };
+vec4 operator-(vec4 &a, vec4 &b) { return { a.x - b.x, a.y - b.y, a.z - b.z, a.w - b.w }; };
+vec4 operator*(vec4 &a, vec4 &b) { return { a.x * b.x, a.y * b.y, a.z * b.z, a.w * b.w }; };
+vec4 operator/(vec4 &a, vec4 &b) { return { a.x / b.x, a.y / b.y, a.z / b.z, a.w / b.w }; };
+vec4 operator+(vec4 &v, f32 n) { return { v.x + n, v.y + n, v.z + n, v.w + n }; };
+vec4 operator-(vec4 &v, f32 n) { return { v.x - n, v.y - n, v.z - n, v.w - n }; };
+vec4 operator*(vec4 &v, f32 n) { return { v.x * n, v.y * n, v.z * n, v.w * n }; };
+vec4 operator/(vec4 &v, f32 n) { return { v.x / n, v.y / n, v.z / n, v.w / n }; };
+bool operator==(vec4 &a, vec4 &b) { return a.x == b.x && a.y == b.y && a.z == b.z && a.w == b.w; };
+
+vec2 operator-(vec2 &v) { return { -v.x, -v.y }; };
+vec3 operator-(vec3 &v) { return { -v.x, -v.y, -v.z }; };
+vec4 operator-(vec4 &v) { return { -v.x, -v.y, -v.z, -v.w }; };
+
+ivec2 operator+(ivec2 &a, ivec2 &b) { return { a.x + b.x, a.y + b.y }; };
+ivec2 operator-(ivec2 &a, ivec2 &b) { return { a.x - b.x, a.y - b.y }; };
+ivec2 operator*(ivec2 &v, i32 n) { return { v.x * n, v.y * n }; };
+bool operator==(ivec2 &a, ivec2 &b) { return a.x == b.x && a.y == b.y; };
+
+ivec3 operator+(ivec3 &a, ivec3 &b) { return { a.x + b.x, a.y + b.y, a.z + b.z }; };
+ivec3 operator-(ivec3 &a, ivec3 &b) { return { a.x - b.x, a.y - b.y, a.z - b.z }; };
+ivec3 operator*(ivec3 &v, i32 n) { return { v.x * n, v.y * n, v.z * n }; };
+bool operator==(ivec3 &a, ivec3 &b) { return a.x == b.x && a.y == b.y && a.z == b.z; };
+
+ivec4 operator+(ivec4 &a, ivec4 &b) { return { a.x + b.x, a.y + b.y, a.z + b.z, a.w + b.w }; };
+ivec4 operator-(ivec4 &a, ivec4 &b) { return { a.x - b.x, a.y - b.y, a.z - b.z, a.w - b.w }; };
+ivec4 operator*(ivec4 &v, i32 n) { return { v.x * n, v.y * n, v.z * n, v.w * n }; };
+bool operator==(ivec4 &a, ivec4 &b) { return a.x == b.x && a.y == b.y && a.z == b.z && a.w == b.w; };
+
+// v[0] is v.x. The index is bounds-checked. The rawptr views the fields, which are packed, as an array.
+f32 &operator[](vec3 &v, i32 i) { rawptr p := v; array<f32,3> &parts := p; return parts[i]; };
+f32 &operator[](vec4 &v, i32 i) { rawptr p := v; array<f32,4> &parts := p; return parts[i]; };
+
+//========== Shapes =============================================
+
+struct plane
+{
+    vec3 point;
+    vec3 normal;
+};
+
+// The right and bottom edges are outside.
+struct rect
+{
+    f32 x;
+    f32 y;
+    f32 w;
+    f32 h;
+
+    bool contains(vec2 pos) { return pos.x >= x && pos.y >= y && pos.x < x + w && pos.y < y + h; };
+    // Also true when o's left or top edge only touches this one's right or bottom edge.
+    bool overlaps(rect o) { return x < o.x2() && x2() >= o.x && y < o.y2() && y2() >= o.y; };
+    void translate(vec2 offset) { x += offset.x; y += offset.y; };
+    f32 x2() { return x + w; };
+    f32 y2() { return y + h; };
+    vec2 centre_pos() { return { x + w / 2.0, y + h / 2.0 }; };
+    vec2 min_pos() { return { x, y }; };
+    vec2 max_pos() { return { x + w, y + h }; };
+    vec2 size() { return { w, h }; };
+};
+
+rect rect_from_min_max(vec2 min_pos, vec2 max_pos) { return { min_pos.x, min_pos.y, max_pos.x - min_pos.x, max_pos.y - min_pos.y }; };
+
+// An axis-aligned box. Edges work as in rect.
+struct volume
+{
+    vec3 min;
+    vec3 size;
+
+    vec3 max_pos() { return min + size; };
+    bool contains(vec3 pos)
+    {
+        vec3 end = max_pos();
+        return pos.x >= min.x && pos.y >= min.y && pos.z >= min.z && pos.x < end.x && pos.y < end.y && pos.z < end.z;
+    };
+    bool overlaps(volume o)
+    {
+        vec3 end = max_pos();
+        vec3 o_end = o.max_pos();
+        return min.x < o_end.x && end.x >= o.min.x && min.y < o_end.y && end.y >= o.min.y && min.z < o_end.z && end.z >= o.min.z;
+    };
+    void translate(vec3 offset) { min += offset; };
+};

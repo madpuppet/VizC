@@ -17,6 +17,8 @@
 // `emberdeep.exe --selftest` checks 300 dungeons for reachable stairs, then lets a bot that can't die play a whole game
 // from the surface to the Dawnblade and back, and prints how it went (no window). `--demo` opens the window and lets
 // that bot play while you watch (or watch it in the inspector).
+import "std/math.vc";
+import "std/random.vc";
 import "../sdl3/sdl3.vc";
 import "../sdl3/sdl3_ttf.vc";
 
@@ -39,29 +41,6 @@ array<i32, 8> kDirX = { -1, 0, 1, -1, 1, -1, 0, 1 };
 array<i32, 8> kDirY = { -1, -1, -1, 0, 0, 1, 1, 1 };
 array<i32, 4> kStepX = { 0, 1, 0, -1 };
 array<i32, 4> kStepY = { -1, 0, 1, 0 };
-
-i32 iabs(i32 v) { if (v < 0) { return -v; }; return v; };
-i32 imin(i32 a, i32 b) { if (a < b) { return a; }; return b; };
-i32 imax(i32 a, i32 b) { if (a > b) { return a; }; return b; };
-i32 clampi(i32 v, i32 lo, i32 hi) { return imax(lo, imin(hi, v)); };
-
-// xorshift64.
-struct Rng
-{
-    u64 state = 0x9E3779B97F4A7C15;
-
-    void seed(u64 s) { state = s ^ 0x9E3779B97F4A7C15; if (state == 0) { state = 1; }; next(); next(); };
-    u64 next()
-    {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        return state;
-    };
-    i32 below(i32 n) { return cast<i32>((next() >> 33) % cast<u64>(n)); };
-    i32 range(i32 lo, i32 hi) { return lo + below(hi - lo + 1); };
-    bool chance(i32 percent) { return below(100) < percent; };
-};
 
 // ------------------------------------------------------------------ what's in the dungeon
 
@@ -505,8 +484,8 @@ struct Game
     // True if the hero could see (x, y) from (x0, y0): no wall on the line between them.
     bool lineClear(i32 x0, i32 y0, i32 x1, i32 y1)
     {
-        i32 dx = iabs(x1 - x0);
-        i32 dy = iabs(y1 - y0);
+        i32 dx = abs_i32(x1 - x0);
+        i32 dy = abs_i32(y1 - y0);
         i32 sx = 1;
         if (x1 < x0) { sx = -1; };
         i32 sy = 1;
@@ -595,7 +574,7 @@ struct Game
         {
             i32 x = rng.range(1, kMapW - 2);
             i32 y = rng.range(1, kMapH - 2);
-            i32 far = imax(iabs(x - hero.x), iabs(y - hero.y));
+            i32 far = max_i32(abs_i32(x - hero.x), abs_i32(y - hero.y));
             if (tiles[at(x, y)] == Tile.floor && far > away && monsterAt(x, y) < 0 && itemAt(x, y) < 0)
             {
                 outX = x;
@@ -642,7 +621,7 @@ struct Game
     {
         i32 t = (depth + 1) / 2 + rng.range(-1, 1);
         if (rng.chance(12)) { t += 1; };
-        return clampi(t, 1, 7);
+        return clamp_i32(t, 1, 7);
     };
 
     // Monsters for the level: more of them deeper down, and more and worse once the Dawnblade is taken.
@@ -652,10 +631,10 @@ struct Game
         i32 want = 4 + depth * 2;
         if (hero.hasBlade)
         {
-            level = imin(kDeepest, depth + 2);
+            level = min_i32(kDeepest, depth + 2);
             want += 4;
         };
-        want = imin(want, kMaxMonsters - 2);
+        want = min_i32(want, kMaxMonsters - 2);
         array<i32, 11> pool;
         i32 n = 0;
         countup<k> 0..kWyrm - 1
@@ -746,7 +725,7 @@ struct Game
         if (hero.hasBlade) { return 22 + hero.might; };
         return weaponMax(hero.weapon) + hero.might;
     };
-    i32 hitChance(i32 def) { return clampi(75 + 3 * (hero.level - 1) + 2 * hero.might - 6 * def, 25, 95); };
+    i32 hitChance(i32 def) { return clamp_i32(75 + 3 * (hero.level - 1) + 2 * hero.might - 6 * def, 25, 95); };
 
     void gainXp(i32 xp)
     {
@@ -755,7 +734,7 @@ struct Game
         {
             hero.level += 1;
             hero.maxHp += 6;
-            hero.hp = imin(hero.maxHp, hero.hp + 10);
+            hero.hp = min_i32(hero.maxHp, hero.hp + 10);
             say(string.format("You feel tougher: you are now level {}.", hero.level), kGold);
             floatText(hero.x, hero.y, "LEVEL UP", kGold);
         };
@@ -804,7 +783,7 @@ struct Game
     void monsterAttacks(Monster &m)
     {
         MonsterInfo &k := kinds[m.kind];
-        if (rng.below(100) >= clampi(62 + 4 * k.hit - 3 * hero.armour, 15, 92))
+        if (rng.below(100) >= clamp_i32(62 + 4 * k.hit - 3 * hero.armour, 15, 92))
         {
             say(string.format("The {} misses you.", k.name), kGrey);
             return;
@@ -886,7 +865,7 @@ struct Game
         if (phase != Phase.playing) { return; };
         if (hero.potions <= 0) { say("You have no healing potions.", kGrey); return; };
         if (hero.hp >= hero.maxHp) { say("You're already at full health.", kGrey); return; };
-        i32 heal = imin(hero.maxHp - hero.hp, 12 + hero.maxHp / 3);
+        i32 heal = min_i32(hero.maxHp - hero.hp, 12 + hero.maxHp / 3);
         hero.potions -= 1;
         hero.hp += heal;
         say(string.format("You drink a healing potion and recover {} health.", heal), kGreen);
@@ -969,7 +948,7 @@ struct Game
     {
         i32 dx = hero.x - x;
         i32 dy = hero.y - y;
-        return iabs(dx) <= 1 && iabs(dy) <= 1 && (dx != 0 || dy != 0) && canStep(x, y, dx, dy);
+        return abs_i32(dx) <= 1 && abs_i32(dy) <= 1 && (dx != 0 || dy != 0) && canStep(x, y, dx, dy);
     };
 
     bool freeFor(i32 x, i32 y) { return monsterAt(x, y) < 0 && (x != hero.x || y != hero.y); };
@@ -1062,7 +1041,7 @@ struct Game
             if (tiles[at(x, y)] == Tile.stairsDown || tiles[at(x, y)] == Tile.stairsUp) { useStairs(); } else { wait(); };
             return;
         };
-        if (iabs(x - hero.x) <= 1 && iabs(y - hero.y) <= 1) { moveHero(x - hero.x, y - hero.y); return; };
+        if (abs_i32(x - hero.x) <= 1 && abs_i32(y - hero.y) <= 1) { moveHero(x - hero.x, y - hero.y); return; };
         if (!remembered(x, y) || tiles[at(x, y)] == Tile.wall) { return; };
         travelling = true;
         travelX = x;
@@ -1282,7 +1261,7 @@ SDL_Color shade(SDL_Color c, i32 pct)
         return { cast<u8>(cast<i32>(c.r) * pct / 100), cast<u8>(cast<i32>(c.g) * pct / 100),
                  cast<u8>(cast<i32>(c.b) * pct / 100), c.a };
     };
-    i32 t = imin(pct - 100, 100);
+    i32 t = min_i32(pct - 100, 100);
     return { cast<u8>(cast<i32>(c.r) + (255 - cast<i32>(c.r)) * t / 100),
              cast<u8>(cast<i32>(c.g) + (255 - cast<i32>(c.g)) * t / 100),
              cast<u8>(cast<i32>(c.b) + (255 - cast<i32>(c.b)) * t / 100), c.a };
@@ -1329,7 +1308,7 @@ i32 light(Game &g, i32 x, i32 y, u64 now)
     i32 dy = y - g.hero.y;
     i32 r = g.sight() + 1;
     i32 pct = 112 - (dx * dx + dy * dy) * 70 / (r * r) - flicker(now);
-    return clampi(pct, 34, 112);
+    return clamp_i32(pct, 34, 112);
 };
 
 void drawTile(SDL_Renderer r, Game &g, i32 x, i32 y, u64 now)
@@ -1537,7 +1516,7 @@ void drawBar(SDL_Renderer r, f32 x, f32 y, f32 w, i32 value, i32 most, SDL_Color
 {
     fill(r, { 30, 26, 28, 255 }, x, y, w, 10.0);
     f32 part = 0.0;
-    if (most > 0) { part = w * cast<f32>(imax(0, imin(value, most))) / cast<f32>(most); };
+    if (most > 0) { part = w * cast<f32>(max_i32(0, min_i32(value, most))) / cast<f32>(most); };
     fill(r, c, x, y, part, 10.0);
     fill(r, shade(c, 140), x, y, part, 2.0);
     outline(r, { 80, 66, 60, 255 }, x, y, w, 10.0);
@@ -1826,8 +1805,8 @@ i32 main(array<string> args)
     bool demo = false;                   // --demo: the self test's bot plays, a turn every 90 ms, and can't die
     if (args.size() > 1)
     {
-        if (args[1].hash() == "--selftest".hash()) { return selfTest(); };
-        if (args[1].hash() == "--demo".hash()) { demo = true; };
+        if (args[1] == "--selftest") { return selfTest(); };
+        if (args[1] == "--demo") { demo = true; };
     };
 
     hashtable<TTF_Text> texts;

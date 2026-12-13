@@ -1,0 +1,147 @@
+// lib/std, which vizcomp finds by itself: maths, vectors, matrices, random numbers and text.
+import "std/math.vc";
+import "std/matrix.vc";
+import "std/random.vc";
+import "std/text.vc";
+
+i32 gFailed;
+void check(string &what, bool ok) { if (!ok) { print("FAILED: {}\n", what); gFailed += 1; }; };
+bool near(f32 a, f32 b) { return abs_f32(a - b) < 0.0001; };
+bool near3(vec3 a, vec3 b) { return (a - b).length() < 0.0001; };
+bool near_mat(mat4x4 a, mat4x4 b)
+{
+    countup<i> 0..3 { countup<j> 0..3 { if (!near(a[i][j], b[i][j])) { return false; }; }; };
+    return true;
+};
+vec3 point(vec3 p, mat4x4 m) { vec4 v = { p.x, p.y, p.z, 1.0 }; return (v * m).xyz(); };
+vec3 project(vec3 p, mat4x4 m) { vec4 v = { p.x, p.y, p.z, 1.0 }; v = v * m; return v.xyz() / v.w; };
+
+void numbers()
+{
+    check("trig", near(sinf(HALF_PI), 1.0) && near(cosf(PI), -1.0) && near(tanf(PI / 4.0), 1.0) && near(atan2f(1.0, -1.0), PI * 0.75));
+    check("inverse trig", near(asinf(1.0), HALF_PI) && near(acosf(0.0), HALF_PI) && near(atanf(1.0), PI / 4.0));
+    check("f64 trig", abs_f64(sin(PI_F64 / 6.0) - 0.5) < 0.000000000001 && atan2(0.0, -1.0) == PI_F64);
+    check("powers", sqrtf(9.0) == 3.0 && powf(2.0, 10.0) == 1024.0 && near(logf(expf(2.0)), 2.0) && log2f(8.0) == 3.0 && near(log10f(1000.0), 3.0));
+    check("rounding", floorf(-1.5) == -2.0 && ceilf(-1.5) == -1.0 && fmodf(7.5, 2.0) == 1.5 && floor(2.7) == 2.0 && ceil(2.1) == 3.0);
+    check("round_to_i32", round_to_i32(2.5) == 3 && round_to_i32(2.4) == 2 && round_to_i32(-2.5) == -3 && round_to_i32(0.0) == 0);
+    check("min max", min_i32(3, -4) == -4 && max_f32(1.5, 2.5) == 2.5 && max_i64(5, 6) == 6 && min_f64(1.0, 2.0) == 1.0);
+    check("clamp", clamp_i32(12, 0, 10) == 10 && clamp_f32(-1.0, 0.0, 1.0) == 0.0 && in_range_i32(10, 0, 10) && !in_range_i32(11, 0, 10));
+    check("sign", sign_i32(-5) == -1 && sign_i32(0) == 1 && sign_f32(-0.5) == -1.0);
+    check("is_power_of_two", is_power_of_two(64) && !is_power_of_two(12));
+    check("lerp", lerp_f32(2.0, 4.0, 0.5) == 3.0 && inv_lerp_f32(2.0, 4.0, 3.0) == 0.5 && remap_range(5.0, 0.0, 10.0, 100.0, 200.0) == 150.0);
+    check("lerp_i32", lerp_i32(0, 10, 0.5) == 5 && lerp_i32(10, 0, 0.3) == 7 && lerp_i32(0, 10, 2.0) == 10 && lerp_i32(10, 0, 2.0) == 0);
+    check("degrees", near(deg_to_rad(180.0), PI) && near(rad_to_deg(HALF_PI), 90.0));
+    check("wrap_angle", near(wrap_angle(-HALF_PI), PI * 1.5) && near(wrap_angle(TWO_PI * 100.0 + 1.0), 1.0) && wrap_angle(-0.0000000001) == 0.0);
+    check("angle_delta", near(angle_delta(0.1, TWO_PI - 0.1), 0.2) && near(angle_delta(-20.0, 0.0), -20.0 + 3.0 * TWO_PI));
+    check("lerp_angle goes the short way", near(lerp_angle(0.1, TWO_PI - 0.1, 0.5), 0.0));
+    check("move_to_angle", near(move_to_angle(0.1, TWO_PI - 0.1, 0.05), 0.05));
+};
+
+void vectors()
+{
+    vec3 a = { 1.0, 2.0, 3.0 };
+    vec3 b = { 4.0, 5.0, 6.0 };
+    vec3 sum = { 5.0, 7.0, 9.0 };
+    check("+", a + b == sum && a + b != a);
+    check("dot and cross", a.dot(b) == 32.0 && near(a.cross(b).dot(a), 0.0));
+    a += b * 2.0;
+    check("+=", a.x == 9.0 && a.y == 12.0 && a.z == 15.0);
+    a[1] = 7.0;
+    check("[] =", a.y == 7.0);
+    check("negate", (-a).x == -9.0 && (-a).y == -7.0);
+    ivec3 whole = { 1, -2, 3 };
+    ivec3 twice = { 2, -4, 6 };
+    check("ivec3", whole + whole == twice && whole * 2 == twice && twice - whole == whole && near3(whole.to_vec3(), { 1.0, -2.0, 3.0 }));
+    rect r = { 10.0, 20.0, 30.0, 40.0 };
+    check("rect", r.contains(r.min_pos()) && !r.contains(r.max_pos()) && r.overlaps({ 39.0, 59.0, 5.0, 5.0 }));
+    volume v = { { 1.0, 1.0, 1.0 }, { 2.0, 2.0, 2.0 } };
+    check("volume", v.contains({ 1.0, 2.0, 2.9 }) && !v.contains({ 1.0, 2.0, 3.0 }));
+};
+
+void matrices()
+{
+    check("a matrix is 64 bytes", mat4x4.reflect.size == 64);
+    mat4x4 m = mat_scale({ 2.0, 3.0, 4.0 }) * mat_rotate({ 0.0, 1.0, 0.0 }, 0.7) * mat_translate({ 5.0, 6.0, 7.0 });
+    check("mat_inverse", near_mat(m * mat_inverse(m), mat_identity()));
+    check("scale, then rotate, then translate", near3(point({ 0.0, 1.0, 0.0 }, m), { 5.0, 9.0, 7.0 }));
+    check("mat_euler", near_mat(mat_euler(0.0, 0.7, 0.0), mat_rotate({ 0.0, 1.0, 0.0 }, 0.7)));
+    mat4x4 proj = mat_perspective(HALF_PI, 1.0, 0.5, 20.0);
+    check("mat_perspective", near3(project({ 0.0, 0.0, 0.5 }, proj), { 0.0, 0.0, 0.0 }) && near3(project({ 20.0, 20.0, 20.0 }, proj), { 1.0, -1.0, 1.0 }));
+    check("mat_ortho", near3(point({ 110.0, 70.0, 1.0 }, mat_ortho({ 10.0, 20.0, 100.0, 50.0 }, 0.0, 1.0)), { 1.0, -1.0, 1.0 }));
+    vec3 eye = { 1.0, 10.0, -3.0 };
+    vec3 target = { 4.0, 2.0, 5.0 };
+    mat4x4 view = mat_inverse(mat_look_at(eye, target, { 0.0, 1.0, 0.0 }));
+    check("mat_look_at", near3(point(eye, view), { 0.0, 0.0, 0.0 }) && near3(point(target, view), { 0.0, 0.0, (target - eye).length() }));
+};
+
+void randoms()
+{
+    Rng a;
+    Rng b;
+    a.seed(7);
+    b.seed(7);
+    check("the same seed", a.next() == b.next() && a.next() == b.next());
+    b.seed(8);
+    check("another seed", a.next() != b.next());
+    array<i32,6> seen;
+    countup<i> 1..6000 { seen[a.range(-3, 2) + 3] += 1; };
+    iterate<i, n> seen { check("range covers its range evenly", n > 850 && n < 1150); };
+    i32 hits = 0;
+    f32 total = 0.0;
+    countup<i> 1..10000
+    {
+        if (a.chance(30)) { hits += 1; };
+        f32 v = a.unit();
+        check("unit", v >= 0.0 && v < 1.0);
+        total += v;
+        f32 w = a.range_f32(-2.0, 3.0);
+        check("range_f32", w >= -2.0 && w <= 3.0);
+    };
+    check("chance", hits > 2800 && hits < 3200);
+    check("unit is even", total > 4800.0 && total < 5200.0);
+    bool low = false;
+    bool high = false;
+    countup<i> 1..100 { i32 v = a.range(-2147483648, 2147483647); if (v < -1000000000) { low = true; }; if (v > 1000000000) { high = true; }; };
+    check("the widest range", low && high && a.range(5, 5) == 5);
+};
+
+void texts()
+{
+    iterate<i, t&> text_tokens("if(x>=10) my_y += 2;\r\n") { print("[{}] ", t); };
+    print("\n{} {}\n", text_tokens("").size(), text_tokens(" \n ").size());
+    print("{:x} {:x} {:x} {}\n", hex_to_u64("1aB"), hex_to_u64("ffg1"), hex_to_u64("DEADBEEF01"), hex_digit('g'));
+
+    array<u32> codes;
+    string back;
+    string snowman = "caf\xc3\xa9 \xe2\x82\xac \xf0\x9f\x9a\x82";
+    print("{}:", utf8_to_codes(snowman, codes));
+    iterate<i, c> codes { print(" {:x}", c); utf8_append(back, c); };
+    print("\n{}\n", back == snowman);
+    print("{} {}", utf8_to_codes("a\xff", codes), codes.size());
+    print(" {} {}", utf8_to_codes("\xe2\x82", codes), codes.size());
+    print(" {} {}\n", utf8_to_codes("\xc3z", codes), codes.size());
+
+    string hello = "hello";
+    rawptr none = nullptr;
+    print("{} {}\n", string_from_c(hello.cstr()) == hello, string_from_c(none).size());
+
+    array<string> paths = { "C:\\games\\ui\\main.font", "data:ui/a.b.c", "file", "", ".hidden", "old.dir/name", "a/", "b:c" };
+    iterate<i, p&> paths
+    {
+        path_parts parts = path_split(p);
+        print("[{}] [{}] [{}] [{}] [{}]\n", parts.drive, parts.folder, parts.name, parts.extension, path_filename(p));
+    };
+    print("{} {} {}\n", path_join("data", "a.txt"), path_join("data/", "a.txt"), path_join("", "a.txt"));
+    print("{} {}\n", path_name("x/main.font"), path_extension("x/main.font"));
+};
+
+i32 main()
+{
+    numbers();
+    vectors();
+    matrices();
+    randoms();
+    texts();
+    print("{} failed, {} blocks left\n", gFailed, heapAllocations());
+    return 0;
+};

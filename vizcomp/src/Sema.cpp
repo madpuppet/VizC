@@ -432,14 +432,52 @@ const ContainerMethod kContainerMethods[] = {
     {"remove",              1, false, true,  true,  true},
     {"remove_unordered",    1, false, true,  true,  false},
     {"sort",                1, true,  true,  true,  false},
-    {"find",                1, false, false, false, true},
-    {"contains",            1, false, false, false, true},
+    {"find",                1, false, false, true,  true},
+    {"contains",            1, false, false, true,  true},
     {"clear",               0, false, true,  true,  true},
     {"free",                0, false, true,  true,  true},
     {"hash",                0, false, false, true,  false},
     {"lower",               0, false, false, true,  false},
+    {"upper",               0, false, false, true,  false},
+    {"trim",                0, false, false, true,  false},
+    {"starts_with",          1, false, false, true,  false},
     {"ends_with",            1, false, false, true,  false},
+    {"equals_ignore_case",   1, false, false, true,  false},
+    {"substring",           2, false, false, true,  false},
+    {"replace",             2, false, false, true,  false},
+    {"split",               1, false, false, true,  false},
+    {"to_i32",              0, false, false, true,  false},
+    {"to_i64",              0, false, false, true,  false},
+    {"to_f32",              0, false, false, true,  false},
+    {"to_f64",              0, false, false, true,  false},
     {"cstr",                0, false, false, true,  false},
+};
+
+// The string methods that become calls of runtime functions (see Sema::stringCall). In params, 's' is a string, 'c'
+// one character (a u8), and 'i' an i32. A method with two rows takes either. '?' starts the ones that can be left out.
+struct StringCallMethod {
+    const char* name;
+    const char* params;
+    const char* fn;
+};
+const StringCallMethod kStringCalls[] = {
+    {"find", "s?i", ".str_find"},
+    {"find", "c?i", ".str_find_char"},
+    {"contains", "s", ".str_contains"},
+    {"contains", "c", ".str_contains_char"},
+    {"starts_with", "s", ".str_starts_with"},
+    {"equals_ignore_case", "s", ".str_equals_ignore_case"},
+    {"upper", "", ".str_upper"},
+    {"trim", "", ".str_trim"},
+    {"substring", "i?i", ".str_substring"},
+    {"replace", "ss", ".str_replace"},
+    {"replace", "cc", ".str_replace_char"},
+    {"split", "s", ".str_split"},
+    {"split", "c", ".str_split_char"},
+    {"to_i32", "", ".str_to_i32"},
+    {"to_i64", "", ".str_to_i64"},
+    {"to_f32", "", ".str_to_f32"},
+    {"to_f64", "", ".str_to_f64"},
 };
 bool hasMethod(const ContainerMethod& m, const Type* t) {
     return t->isArray()       ? m.staticArray
@@ -454,6 +492,12 @@ int containerMethodArgs(const Type* t, const std::string& name) {
     for (auto& m : kContainerMethods)
         if (name == m.name && hasMethod(m, t)) return m.args;
     return -1;
+}
+
+bool isStringCall(const std::string& name) {
+    for (auto& m : kStringCalls)
+        if (name == m.name) return true;
+    return false;
 }
 
 // "size(), capacity(), ..." for messages.
@@ -1257,6 +1301,7 @@ void Sema::collect(Module& m) {
         };
         std::vector<P> params;
     };
+    const Type* strings = Type::array(Type::string(), 0, true);
     const RuntimeFn runtimeFns[] = {
         {"exitProcess", Type::voidTy(), {{Type::i32(), "code"}}},
         {"heapAllocations", Type::i32(), {}},
@@ -1273,6 +1318,26 @@ void Sema::collect(Module& m) {
         {"sleep_ms", Type::voidTy(), {{Type::i32(), "ms"}}},
         // print(s) with one string becomes a call to this. Its name starts with '.', so VIZC code can't name it.
         {".print_str", Type::voidTy(), {{Type::string(), "msg", true}}},
+        // a == b, and the methods in kStringCalls. The runtime only reads the strings.
+        {".str_same", Type::boolean(), {{Type::string(), "a", true}, {Type::string(), "b", true}}},
+        {".str_find", Type::i32(), {{Type::string(), "s", true}, {Type::string(), "text", true}, {Type::i32(), "from"}}},
+        {".str_find_char", Type::i32(), {{Type::string(), "s", true}, {Type::u8(), "c"}, {Type::i32(), "from"}}},
+        {".str_contains", Type::boolean(), {{Type::string(), "s", true}, {Type::string(), "text", true}}},
+        {".str_contains_char", Type::boolean(), {{Type::string(), "s", true}, {Type::u8(), "c"}}},
+        {".str_starts_with", Type::boolean(), {{Type::string(), "s", true}, {Type::string(), "prefix", true}}},
+        {".str_equals_ignore_case", Type::boolean(), {{Type::string(), "s", true}, {Type::string(), "other", true}}},
+        {".str_upper", Type::string(), {{Type::string(), "s", true}}},
+        {".str_trim", Type::string(), {{Type::string(), "s", true}}},
+        {".str_substring", Type::string(), {{Type::string(), "s", true}, {Type::i32(), "start"}, {Type::i32(), "end"}}},
+        {".str_replace", Type::string(),
+         {{Type::string(), "s", true}, {Type::string(), "from", true}, {Type::string(), "to", true}}},
+        {".str_replace_char", Type::string(), {{Type::string(), "s", true}, {Type::u8(), "from"}, {Type::u8(), "to"}}},
+        {".str_split", strings, {{Type::string(), "s", true}, {Type::string(), "separator", true}}},
+        {".str_split_char", strings, {{Type::string(), "s", true}, {Type::u8(), "separator"}}},
+        {".str_to_i32", Type::i32(), {{Type::string(), "s", true}}},
+        {".str_to_i64", Type::i64(), {{Type::string(), "s", true}}},
+        {".str_to_f32", Type::f32(), {{Type::string(), "s", true}}},
+        {".str_to_f64", Type::f64(), {{Type::string(), "s", true}}},
         // The filesystem (runtime/vizrt_fs_<os>.c). Paths are string& so literals and temporaries work too.
         {"file_open", fileError, {{Type::string(), "path", true}, {openMode, "mode"}, {Type::file(), "f", true}}},
         {"file_size", fileError, {{Type::file(), "f", true}, {Type::i64(), "size", true}}},
@@ -2753,6 +2818,64 @@ bool Sema::bindPointer(ExprPtr& e, const std::string& context, bool raw, const T
     return true;
 }
 
+// Makes e a call of a string function of the runtime, with args checked already and of the right types.
+void Sema::stringCall(ExprPtr& e, const std::string& name, SourceLoc loc, std::vector<ExprPtr> args) {
+    FuncDecl& fn = *funcs_.at(name);
+    auto call = std::make_unique<CallExpr>(loc, name);
+    bindingForRuntime_ = true; // it only reads them, so reflection data's strings will do
+    for (size_t i = 0; i < args.size(); ++i)
+        if (fn.params[i].type.isRef && isLValue(*args[i])) bindReference(args[i], Type::string(), "a string");
+    bindingForRuntime_ = false;
+    call->args = std::move(args);
+    call->fn = &fn;
+    call->type = fn.ret.type;
+    call->cat = category(*call);
+    module_->usesStrings = module_->usesArrays = true;
+    e = std::move(call);
+}
+
+// s.find(x), s.trim(), ...: one of kStringCalls, on any string, a literal or temporary too. s is checked already.
+void Sema::checkStringCall(ExprPtr& e) {
+    auto& c = static_cast<MethodCallExpr&>(*e);
+    for (auto& a : c.args) checkExpr(a);
+    for (auto& a : c.args)
+        if (!a->type) return;
+    std::vector<const StringCallMethod*> rows;
+    for (auto& m : kStringCalls)
+        if (c.method == m.name) rows.push_back(&m);
+    // With two rows, a string for the first argument picks the string one, and anything else the character one.
+    const StringCallMethod* m = rows[0];
+    if (rows.size() > 1 && !c.args.empty() && !c.args[0]->type->isString()) m = rows[1];
+    std::string params = m->params;
+    size_t least = params.find('?');
+    if (least == std::string::npos) least = params.size();
+    else params.erase(least, 1);
+    if (c.args.size() < least || c.args.size() > params.size()) {
+        std::string want = std::to_string(least) + (least == params.size() ? "" : " or " + std::to_string(params.size()));
+        diag_.error(c.loc, "'." + c.method + "()' expects " + want + " argument(s), got " + std::to_string(c.args.size()));
+        return;
+    }
+    for (size_t i = 0; i < c.args.size(); ++i) {
+        std::string what = (c.args.size() == 1 ? std::string("the argument") : "argument " + std::to_string(i + 1)) + " of '." + c.method + "()'";
+        const Type* to = params[i] == 's' ? Type::string() : params[i] == 'c' ? Type::u8() : Type::i32();
+        if (params[i] == 'c' && !c.args[i]->type->isInteger()) {
+            diag_.error(c.args[i]->loc, what + " must be a string or a character (a u8), not " + c.args[i]->type->name);
+            return;
+        }
+        if (!coerce(c.args[i], to, what)) return;
+    }
+    if (c.args.size() < params.size()) { // find from the start, or a substring to the end
+        auto rest = std::make_unique<IntLitExpr>(c.loc, c.method == "find" ? 0 : INT32_MAX);
+        rest->type = Type::i32();
+        rest->cat = category(*rest);
+        c.args.push_back(std::move(rest));
+    }
+    std::vector<ExprPtr> args;
+    args.push_back(std::move(c.object));
+    for (auto& a : c.args) args.push_back(std::move(a));
+    stringCall(e, m->fn, c.loc, std::move(args));
+}
+
 void Sema::checkArgs(std::vector<ExprPtr>& args, FuncDecl& fn, SourceLoc loc) {
     std::string display = displayName(fn);
     if (args.size() != fn.params.size()) {
@@ -3037,14 +3160,31 @@ void Sema::checkExprKind(ExprPtr& e) {
         bool strL = b.lhs->type && b.lhs->type->isString(), strR = b.rhs->type && b.rhs->type->isString();
         bool structs = (b.lhs->type && b.lhs->type->isStruct()) || (b.rhs->type && b.rhs->type->isStruct());
         if ((strL || strR) && !structs) {
-            if (b.op != Tok::Plus) {
-                diag_.error(b.loc, std::string("operator '") + opSpelling(b.op) + "' doesn't work on strings; only '+' joins them");
+            bool equality = b.op == Tok::EqEq || b.op == Tok::NotEq;
+            if (b.op != Tok::Plus && !equality) {
+                diag_.error(b.loc, std::string("operator '") + opSpelling(b.op) + "' doesn't work on strings; '+' joins them, and "
+                                   "'==' and '!=' compare them");
                 break;
             }
             if (!b.lhs->type || !b.rhs->type) break;
             if (!strL || !strR) {
                 const Type* other = strL ? b.rhs->type : b.lhs->type;
-                diag_.error(b.loc, "'+' can only join a string to another string, not to " + other->name);
+                diag_.error(b.loc, equality ? std::string("'") + opSpelling(b.op) + "' can only compare a string with another string, not with " + other->name
+                                            : "'+' can only join a string to another string, not to " + other->name);
+                break;
+            }
+            if (equality) { // the same bytes
+                SourceLoc loc = b.loc;
+                bool negate = b.op == Tok::NotEq;
+                std::vector<ExprPtr> args;
+                args.push_back(std::move(b.lhs));
+                args.push_back(std::move(b.rhs));
+                stringCall(e, ".str_same", loc, std::move(args));
+                if (negate) {
+                    auto no = std::make_unique<UnaryExpr>(loc, Tok::Bang, std::move(e));
+                    no->type = Type::boolean();
+                    e = std::move(no);
+                }
                 break;
             }
             b.type = Type::string();
@@ -3332,7 +3472,7 @@ void Sema::checkExprKind(ExprPtr& e) {
         }
         if ((c.object->type->isArray() || c.object->type->isGrowable()) && c.object->cat == ValueCat::ReadOnly &&
             !(c.object->type->isString() && (c.method == "size" || c.method == "hash" || c.method == "lower" ||
-                                             c.method == "ends_with"))) {
+                                             c.method == "ends_with" || isStringCall(c.method)))) {
             for (auto& a : c.args) checkExpr(a);
             diag_.error(c.loc, "reflection data is read-only; '." + c.method + "()' can't change it");
             break;
@@ -3459,6 +3599,10 @@ void Sema::checkExprKind(ExprPtr& e) {
             c.type = c.hashMethod == HM::Find                                 ? ht->elem
                      : c.hashMethod == HM::Contains || c.hashMethod == HM::Remove ? Type::boolean()
                                                                               : Type::voidTy();
+            break;
+        }
+        if (c.object->type->isString() && isStringCall(c.method)) {
+            checkStringCall(e);
             break;
         }
         if (c.object->type->isString()) {

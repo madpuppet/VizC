@@ -329,7 +329,7 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
     if (!m.globals.empty()) out_ << "\n";
 
     for (auto& fn : m.funcs)
-        if (fn->isExtern) emitDeclaration(*fn);
+        if (fn->isExtern && (m.usesStrings || !fn->isRuntime || fn->name.rfind(".str_", 0) != 0)) emitDeclaration(*fn);
     out_ << "\n";
 
     for (auto& s : m.structs)
@@ -1888,7 +1888,10 @@ std::string IrGen::emitCast(const std::string& v, const Type* from, const Type* 
 std::string IrGen::emitCall(const FuncDecl& fn, const std::string* thisPtr, const std::vector<ExprPtr>& args,
                              const std::string* dst, const std::string* callee) {
     std::vector<std::string> vals, temps, ops;
-    for (size_t i = 0; i < args.size(); ++i) vals.push_back(callArg(fn.params[i], *args[i], temps));
+    const bool reads = fn.isRuntime && fn.name.rfind(".str_", 0) == 0;
+    for (size_t i = 0; i < args.size(); ++i)
+        vals.push_back(reads && args[i]->kind == ExprKind::StringLit ? literalString(static_cast<const StringLitExpr&>(*args[i]))
+                                                                     : callArg(fn.params[i], *args[i], temps));
     if (thisPtr) ops.push_back("ptr noundef " + *thisPtr);
     for (size_t i = 0; i < args.size(); ++i) ops.push_back(paramIrType(fn.params[i].type) + " " + vals[i]);
     return emitCallTo(fn.ret, callee ? *callee : fn.irName, ops, temps, dst);
@@ -1985,6 +1988,16 @@ std::string IrGen::emitValueCall(const Expr& e, const std::string* dst) {
     if (c.object->type->isInterface()) return emitIfaceCall(c, dst);
     std::string self = emitAddr(*c.object);
     return emitCall(*c.fn, &self, c.args, dst);
+}
+
+// A string that uses a literal's own bytes, for the runtime's functions that only read it (s == "x"), so nothing is
+// allocated. A capacity of 0 says that the bytes aren't on the heap.
+std::string IrGen::literalString(const StringLitExpr& s) {
+    std::string slot = tempSlot(Type::string()), data = tmp();
+    body_ << "  store i64 " << s.value.size() << ", ptr " << slot << ", align 8\n"; // the size, then the capacity
+    body_ << "  " << data << " = getelementptr inbounds i8, ptr " << slot << ", i64 8\n";
+    body_ << "  store ptr " << (s.value.empty() ? "null" : s.irName) << ", ptr " << data << ", align 8\n";
+    return slot;
 }
 
 // An argument's operand. A string temporary passed to a string& parameter is built in a temporary

@@ -63,6 +63,8 @@ private:
     void checkInterfaces(Module& m); // each struct's ': Shape, Named' list against the interfaces' methods
     bool requireValue(Expr& e, const char* what);
     bool isLValue(const Expr& e) const { return e.cat != ValueCat::Value; } // can be referred to (maybe read-only)
+    void stringCall(ExprPtr& e, const std::string& name, SourceLoc loc, std::vector<ExprPtr> args);
+    void checkStringCall(ExprPtr& e);
     void checkArgs(std::vector<ExprPtr>& args, FuncDecl& fn, SourceLoc loc);
 
     VarSymbol* lookupVar(const std::string& name);

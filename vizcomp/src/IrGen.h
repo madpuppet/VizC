@@ -83,6 +83,7 @@ private:
     std::string emitHashMethod(const MethodCallExpr& c);
     void htLayout(const Type* t, unsigned& slotSize, unsigned& itemOffset) const;
     std::string emitStringMethod(const MethodCallExpr& c);
+    std::string literalString(const StringLitExpr& s);
     std::string stringPtr(const Expr& e, std::vector<std::string>& temps); // a vizc.str* for any string expression
     std::string stringBytes(const std::string& p);
 

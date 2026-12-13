@@ -937,6 +937,254 @@ i32 vizc_str_endswith_str(const vizc_str* s, const vizc_str* suffix) {
     return vizc_str_endswith(s, suffix->data, (u64)suffix->size);
 }
 
+/* The string methods below are calls that Sema makes (kStringCalls). They only read their arguments: a literal
+   argument is a vizc_str that points at the program's constant. A result is a new string. */
+
+_Bool vizc_str_same(const vizc_str* a, const vizc_str* b) { /* a == b */
+    return vizc_str_equals(a, b->data, (u64)b->size) != 0;
+}
+
+static char str_to_lower(char c) { return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c; }
+
+_Bool vizc_str_equals_ignore_case(const vizc_str* a, const vizc_str* b) { /* of ASCII letters */
+    if (a->size != b->size) return 0;
+    for (i32 i = 0; i < a->size; ++i)
+        if (str_to_lower(a->data[i]) != str_to_lower(b->data[i])) return 0;
+    return 1;
+}
+
+/* The index of the first c at or after from, or -1. A negative from is 0. */
+i32 vizc_str_find_char(const vizc_str* s, u8 c, i32 from) {
+    for (i32 i = from < 0 ? 0 : from; i < s->size; ++i)
+        if ((u8)s->data[i] == c) return i;
+    return -1;
+}
+
+/* The same for a string. An empty one is found where the search starts, if that's in s or at its end. */
+i32 vizc_str_find(const vizc_str* s, const vizc_str* text, i32 from) {
+    if (from < 0) from = 0;
+    if (text->size == 0) return from <= s->size ? from : -1;
+    for (i32 i = from; i <= s->size - text->size; ++i)
+        if (s->data[i] == text->data[0] && memcmp(s->data + i, text->data, (usize)text->size) == 0) return i;
+    return -1;
+}
+
+_Bool vizc_str_contains(const vizc_str* s, const vizc_str* text) { return vizc_str_find(s, text, 0) >= 0; }
+_Bool vizc_str_contains_char(const vizc_str* s, u8 c) { return vizc_str_find_char(s, c, 0) >= 0; }
+
+_Bool vizc_str_starts_with(const vizc_str* s, const vizc_str* prefix) {
+    return prefix->size <= s->size && (prefix->size == 0 || memcmp(s->data, prefix->data, (usize)prefix->size) == 0);
+}
+
+vizc_str vizc_str_upper(const vizc_str* s) { /* ASCII a-z become A-Z */
+    vizc_str out;
+    vizc_str_copy(&out, s);
+    for (i32 i = 0; i < out.size; ++i)
+        if (out.data[i] >= 'a' && out.data[i] <= 'z') out.data[i] = (char)(out.data[i] - 32);
+    return out;
+}
+
+/* Bytes start to end - 1, as much of them as there is. */
+vizc_str vizc_str_substring(const vizc_str* s, i32 start, i32 end) {
+    vizc_str out = {0};
+    if (start < 0) start = 0;
+    if (end > s->size) end = s->size;
+    if (start < end) vizc_str_set(&out, s->data + start, (u64)(end - start));
+    return out;
+}
+
+static int str_is_space(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; }
+
+vizc_str vizc_str_trim(const vizc_str* s) { /* without the spaces, tabs and line ends around it */
+    i32 start = 0, end = s->size;
+    while (start < end && str_is_space(s->data[start])) ++start;
+    while (end > start && str_is_space(s->data[end - 1])) --end;
+    return vizc_str_substring(s, start, end);
+}
+
+vizc_str vizc_str_replace_char(const vizc_str* s, u8 from, u8 to) {
+    vizc_str out;
+    vizc_str_copy(&out, s);
+    for (i32 i = 0; i < out.size; ++i)
+        if ((u8)out.data[i] == from) out.data[i] = (char)to;
+    return out;
+}
+
+/* Every `from`, left to right, becomes `to`. An empty `from` changes nothing. */
+vizc_str vizc_str_replace(const vizc_str* s, const vizc_str* from, const vizc_str* to) {
+    vizc_str out = {0};
+    i32 at = 0, next;
+    while (from->size > 0 && (next = vizc_str_find(s, from, at)) >= 0) {
+        vizc_str_append(&out, s->data + at, (u64)(next - at));
+        vizc_str_append(&out, to->data, (u64)to->size);
+        at = next + from->size;
+    }
+    vizc_str_append(&out, s->data + at, (u64)(s->size - at));
+    return out;
+}
+
+/* The parts of s around each separator, as an array<string>: one more than there are separators, so "a,,b," gives
+   "a", "", "b" and "", and an empty s one empty part. An empty separator doesn't split. */
+vizc_arr vizc_str_split(const vizc_str* s, const vizc_str* separator) {
+    i32 count = 1, at = 0, next;
+    if (separator->size > 0)
+        for (; (next = vizc_str_find(s, separator, at)) >= 0; at = next + separator->size) ++count;
+    vizc_arr parts;
+    vizc_arr_init(&parts, count, sizeof(vizc_str));
+    vizc_str* part = (vizc_str*)parts.data;
+    at = 0;
+    for (i32 i = 0; i < count; ++i) {
+        i32 end = i + 1 < count ? vizc_str_find(s, separator, at) : s->size;
+        vizc_str_set(&part[i], s->data + at, (u64)(end - at));
+        at = end + separator->size;
+    }
+    return parts;
+}
+
+vizc_arr vizc_str_split_char(const vizc_str* s, u8 separator) {
+    char c = (char)separator;
+    vizc_str text = {1, 0, &c};
+    return vizc_str_split(s, &text);
+}
+
+/* The whole number at the start of s, after any spaces, or 0 if there isn't one. One that doesn't fit becomes the
+   nearest that does. */
+static i64 str_to_int(const vizc_str* s, i64 low, i64 high) {
+    i32 i = 0;
+    while (i < s->size && str_is_space(s->data[i])) ++i;
+    int negative = i < s->size && s->data[i] == '-';
+    if (i < s->size && (s->data[i] == '-' || s->data[i] == '+')) ++i;
+    u64 limit = negative ? 0 - (u64)low : (u64)high, v = 0;
+    for (; i < s->size && s->data[i] >= '0' && s->data[i] <= '9'; ++i) {
+        u64 digit = (u64)(s->data[i] - '0');
+        if (v > (limit - digit) / 10) return negative ? low : high;
+        v = v * 10 + digit;
+    }
+    return negative ? (i64)(0 - v) : (i64)v;
+}
+
+i32 vizc_str_to_i32(const vizc_str* s) { return (i32)str_to_int(s, -2147483647 - 1, 2147483647); }
+i64 vizc_str_to_i64(const vizc_str* s) { return str_to_int(s, -9223372036854775807LL - 1, 9223372036854775807LL); }
+
+/* Whole numbers of up to 2048 bits, for decimal_to_double. Lowest 32 bits first. */
+enum { BIG_WORDS = 64 };
+typedef struct rt_big { u32 w[BIG_WORDS]; } rt_big;
+
+static void big_mul_add(rt_big* b, u32 mul, u32 add) {
+    u64 carry = add;
+    for (int i = 0; i < BIG_WORDS; ++i) {
+        carry += (u64)b->w[i] * mul;
+        b->w[i] = (u32)carry;
+        carry >>= 32;
+    }
+}
+
+static int big_bits(const rt_big* b) {
+    for (int i = BIG_WORDS - 1; i >= 0; --i)
+        if (b->w[i]) return i * 32 + 32 - __builtin_clz(b->w[i]);
+    return 0;
+}
+
+static void big_shift_up(rt_big* b, int n) {
+    int words = n / 32, bits = n % 32;
+    for (int i = BIG_WORDS - 1; i >= 0; --i) {
+        u64 v = i >= words ? (u64)b->w[i - words] << 32 : 0;
+        if (i > words) v |= b->w[i - words - 1];
+        b->w[i] = (u32)((v << bits) >> 32);
+    }
+}
+
+/* b -= x if b >= x, and says whether it was. */
+static int big_take(rt_big* b, const rt_big* x) {
+    int i = BIG_WORDS - 1;
+    while (i > 0 && b->w[i] == x->w[i]) --i;
+    if (b->w[i] < x->w[i]) return 0;
+    i64 borrow = 0;
+    for (i = 0; i < BIG_WORDS; ++i) {
+        borrow += (i64)b->w[i] - (i64)x->w[i];
+        b->w[i] = (u32)borrow;
+        borrow >>= 32;
+    }
+    return 1;
+}
+
+/* digits * 10^exp10, rounded to the nearest double (halves to even). */
+static double decimal_to_double(const char* digits, int count, int exp10) {
+    static const double tens[] = {1e0,  1e1,  1e2,  1e3,  1e4,  1e5,  1e6,  1e7,  1e8,  1e9,  1e10, 1e11,
+                                  1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22};
+    if (count == 0 || exp10 + count < -330) return 0.0;
+    union { u64 u; double d; } out;
+    out.u = 0x7FFull << 52; /* infinity */
+    if (exp10 + count > 310) return out.d;
+    if (count <= 15 && exp10 >= -22 && exp10 <= 22) { /* both numbers are exact, so one operation rounds correctly */
+        u64 v = 0;
+        for (int i = 0; i < count; ++i) v = v * 10 + (u64)(digits[i] - '0');
+        return exp10 < 0 ? (double)v / tens[-exp10] : (double)v * tens[exp10];
+    }
+    /* num / den, whose quotient is worked out a bit at a time, from the highest */
+    rt_big num = {{0}}, den = {{1}};
+    for (int i = 0; i < count; ++i) big_mul_add(&num, 10, (u32)(digits[i] - '0'));
+    for (int i = 0; i < exp10; ++i) big_mul_add(&num, 10, 0);
+    for (int i = 0; i < -exp10; ++i) big_mul_add(&den, 10, 0);
+    int exp2 = big_bits(&num) - big_bits(&den); /* 2^(exp2-1) < num/den < 2^(exp2+1) */
+    if (exp2 > 0) big_shift_up(&den, exp2);
+    else if (exp2 < 0) big_shift_up(&num, -exp2);
+    if (!big_take(&num, &den)) { /* so that the first bit is a 1 */
+        --exp2;
+        big_shift_up(&num, 1);
+        big_take(&num, &den);
+    }
+    if (exp2 < -1075) return 0.0;
+    int bits = exp2 >= -1022 ? 53 : exp2 + 1075; /* fewer for the tiny ones (subnormals) */
+    u64 m = 1;
+    for (int i = 1; i < bits; ++i) {
+        big_shift_up(&num, 1);
+        m = m * 2 + (u64)big_take(&num, &den);
+    }
+    if (bits == 0) { /* between a half of the smallest number and all of it */
+        out.u = big_bits(&num) > 0;
+        return out.d;
+    }
+    big_shift_up(&num, 1);
+    if (big_take(&num, &den) && (big_bits(&num) > 0 || (m & 1))) ++m;
+    out.u = exp2 >= -1022 ? ((u64)(exp2 + 1022) << 52) + m : m; /* m's top bit, or a carry, adds to the exponent */
+    if (out.u > 0x7FFull << 52) out.u = 0x7FFull << 52;
+    return out.d;
+}
+
+/* The decimal number at the start of s (-1.5e3), after any spaces, or 0 if there isn't one. */
+double vizc_str_to_f64(const vizc_str* s) {
+    char digits[40]; /* more digits than this only matter in whether they're all 0 */
+    int count = 0, exp10 = 0, point = 0, any = 0;
+    i32 i = 0, n = s->size;
+    while (i < n && str_is_space(s->data[i])) ++i;
+    int negative = i < n && s->data[i] == '-';
+    if (i < n && (s->data[i] == '-' || s->data[i] == '+')) ++i;
+    for (; i < n; ++i) {
+        char c = s->data[i];
+        if (c == '.' && !point) { point = 1; continue; }
+        if (c < '0' || c > '9') break;
+        any = 1;
+        if (count == 0 && c == '0') { exp10 -= point; continue; }
+        if (count < 39) { digits[count++] = c; exp10 -= point; continue; }
+        if (count == 39) digits[count++] = '0', exp10 -= 1;
+        if (c != '0') digits[39] = '1';
+        if (!point) ++exp10;
+    }
+    if (any && i + 1 < n && (s->data[i] == 'e' || s->data[i] == 'E')) {
+        i32 k = i + 1;
+        int down = s->data[k] == '-', e = 0;
+        if (s->data[k] == '-' || s->data[k] == '+') ++k;
+        for (; k < n && s->data[k] >= '0' && s->data[k] <= '9'; ++k)
+            if (e < 100000000) e = e * 10 + (s->data[k] - '0');
+        exp10 += down ? -e : e;
+    }
+    double v = decimal_to_double(digits, count, exp10);
+    return negative && any ? -v : v;
+}
+
+float vizc_str_to_f32(const vizc_str* s) { return (float)vizc_str_to_f64(s); }
+
 /* An index outside 0..size-1: report it and exit with code 3. */
 void vizc_bounds_fail(i64 index, i64 size) {
     rt_write("vizc: array index ", 18);

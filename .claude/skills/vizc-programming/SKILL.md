@@ -50,7 +50,7 @@ and `tests/run/*.vc` are working examples. Check them when this skill doesn't co
    Use `countup`/`countdown`/`while`/`iterate`, with `break;` and `continue;`.
    `switch` has no fall-through: each case ends at the next label (see Statements).
 8. **Declaration order doesn't matter, and there are no headers.** `import "other.vc";` (top level, path
-   relative to the importing file, then `-I<dir>` folders) brings in another file's structs, enums, function
+   relative to the importing file, then `-I<dir>` folders, then VizC's `lib`) brings in another file's structs, enums, function
    types, globals, functions and externs. Each file is read once even if imported repeatedly or in a circle.
    An imported file can't define `main`, and only program files go on the vizcomp command line.
 9. **Strings, arrays and hashtables have methods, not properties.** Write `a.size()`, `a.capacity()`,
@@ -65,7 +65,7 @@ and `tests/run/*.vc` are working examples. Check them when this skill doesn't co
 | `i8 u8 i16 u16 i32 u32 i64 u64` | Wrap in their own width; `/ %` are signed or unsigned to match |
 | `f32 f64` | IEEE floats; float to integer truncates |
 | `bool` | `true`/`false`, 1 byte; `cast<i32>(b)`, `cast<bool>(n)` |
-| `string` | An `array<u8>` with extra methods. Owns a heap buffer, with no 0 terminator; `+` joins, `+=` appends, copies duplicate, freed at scope exit. Has every array method (`s.size()`, `s.capacity()`, `s.append(b)`, `s.insert(i, b)`, `s.set_size(n)`, ...) plus `s.hash()`, `s.lower()`, `s.ends_with(x)`, and `s.cstr()` (a `rawptr` to the bytes followed by a 0, for C functions; never null; not on temporaries; stale once the string changes). `s[i]` is a byte (u8) you can read and write |
+| `string` | An `array<u8>` with extra methods. Owns a heap buffer, with no 0 terminator; `+` joins, `+=` appends, copies duplicate, freed at scope exit. Has every array method (`s.size()`, `s.capacity()`, `s.append(b)`, `s.insert(i, b)`, `s.set_size(n)`, ...) plus `==` and `!=` (exact bytes), `s.hash()`, `s.lower()`, `s.upper()`, `s.trim()`, `s.starts_with(x)`, `s.ends_with(x)`, `s.equals_ignore_case(x)`, `s.find(x[, from])` (index or -1), `s.contains(x)`, `s.substring(start[, end])` (end excluded, clamped), `s.replace(a, b)`, `s.split(x)` (an `array<string>`), `s.to_i32()` (`i64 f32 f64` too; 0 if there's no number), and `s.cstr()` (a `rawptr` to the bytes followed by a 0, for C functions; never null; not on temporaries; stale once the string changes). `s[i]` is a byte (u8) you can read and write |
 | `array<T,N>` | Static array: N packed elements; `{ ... }` must have exactly N values; `a.size()` is N |
 | `array<T>` | Dynamic array: methods `a.size()`, `a.capacity()`, and more (see below) |
 | `hashtable<T>`, `hashtable<T&>` | Items (or references) keyed by an `i64` hash; see below |
@@ -303,8 +303,7 @@ file_erase("out.txt");
 - `fprint(f, fmt, args...)` returns a `file_error_code`, and `fprint(f, s)` writes a string as it is.
 - `file_read` can fill a string directly (`string text; file_read(h, size, text, n);`).
 - A result can be ignored, as in `file_close(h);`.
-- There's no `==` on strings. Use `name.lower().ends_with(".txt")`,
-  `name.hash() == "x.txt".hash()` for a whole name, or `s[i] == '.'`.
+- Compare names with `name == "x.txt"`, `name.lower().ends_with(".txt")` or `s[i] == '.'`.
   `examples/print_vc_files.vc` is a complete program that lists a folder and reads files.
 - `examples/sdl3/sdl3.vc` wraps part of SDL3 (externs, flag enums, `SDL_Event` as a union, typedef handles such as `SDL_Window`) and
   `examples/sdl3/sdl3_ttf.vc` wraps SDL3_ttf's text engine for drawing text, and
@@ -369,6 +368,20 @@ thread_context &ctx := thread_context.current();   // index (0 = main), os_id, n
 - `cpu_count()`, `cpu_pause()`, `thread_yield()`, `sleep_ms(ms)`.
 - `lib/jobs.vc` is a job system: `import` it, then `job_system jobs; jobs.start(0);`,
   `job_group g; jobs.run(g, [i] () { ... });`, `g.wait();` (helps run jobs), `jobs.stop();` (always call it).
+
+## Standard library
+
+`import "std/math.vc";` works anywhere, as vizcomp looks in VizC's `lib` folder last. Read the file for what's there; don't write
+these again in a program, and don't declare a name that an imported file has.
+
+- `std/math.vc`: C's `sinf cosf tanf asinf acosf atanf atan2f sqrtf powf expf logf log2f log10f floorf ceilf fmodf` (without the f for `f64`),
+  `PI TWO_PI HALF_PI`, `min_f32 max_i32 abs_f32 clamp_i32 sign_f32 lerp_f32` (with the type in the name), `round_to_i32`, `remap_range`,
+  `deg_to_rad`, `wrap_angle`, `angle_delta`, `lerp_angle`.
+- `std/vector.vc`: `vec2 vec3 vec4` (`f32` `x y z w`, operators, `dot`, `cross`, `length()`, `normalized()`, `lerp`), `ivec2 ivec3 ivec4`, `rect`, `volume`.
+- `std/matrix.vc`: `mat4x4` (row vectors: `v * m`; `a * b` applies a first), `mat_identity mat_translate mat_scale mat_rotate mat_inverse
+  mat_look_at mat_perspective mat_ortho`. Imports the two above.
+- `std/random.vc`: `Rng rng; rng.seed(n);` then `rng.range(1, 6)` (both included), `below(n)`, `unit()`, `range_f32(a, b)`, `chance(percent)`.
+- `std/text.vc`: `text_tokens`, `hex_to_u64`, `utf8_to_codes`, `utf8_append`, `string_from_c`, `path_split`, `path_join`, `path_filename`.
 
 ## Vulkan
 

@@ -1,0 +1,18 @@
+[if] [(] [x] [>=] [10] [)] [my_y] [+=] [2] [;] 
+0 0
+1ab ff deadbeef01 -1
+true: 63 61 66 e9 20 20ac 20 1f682
+true
+false 2 false 2 false 2
+true 0
+[C] [\games\ui] [main] [.font] [main.font]
+[data] [ui] [a.b] [.c] [a.b.c]
+[] [] [file] [] [file]
+[] [] [] [] []
+[] [] [] [.hidden] [.hidden]
+[] [old.dir] [name] [] [name]
+[] [a] [] [] []
+[b] [] [c] [] [c]
+data/a.txt data/a.txt a.txt
+main .font
+0 failed, 0 blocks left

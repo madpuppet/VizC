@@ -1,0 +1,2 @@
+// expect: the argument of '.find()' must be a string or a character (a u8), not f64
+i32 main() { string s; return s.find(1.5); };

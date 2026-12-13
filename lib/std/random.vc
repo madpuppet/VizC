@@ -1,0 +1,39 @@
+// std/random.vc: random numbers.   import "std/random.vc";
+//
+//   Rng rng;
+//   rng.seed(cast<u64>(timer_now()));       // or any number: the same seed always gives the same sequence
+//   i32 dice = rng.range(1, 6);
+//
+// It's the xorshift64 generator, which takes 2^64 - 1 steps to repeat. It isn't for passwords or keys, as what comes next can be
+// worked out from what came before. Each Rng is its own sequence; threads need one each.
+
+struct Rng
+{
+    u64 state = 0x9E3779B97F4A7C15;          // anything but 0
+
+    void seed(u64 s) { state = s ^ 0x9E3779B97F4A7C15; if (state == 0) { state = 1; }; next(); next(); };
+
+    u64 next()                               // 64 random bits, never all 0
+    {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        return state;
+    };
+
+    i32 below(i32 n)                         // 0 to n - 1; n is at least 1
+    {
+        assert(n > 0, "Rng.below needs at least 1");
+        return cast<i32>((next() >> 33) % cast<u64>(n));
+    };
+    i32 range(i32 low, i32 high)             // low to high, both included
+    {
+        assert(low <= high, "Rng.range needs low <= high");
+        i64 count = cast<i64>(high) - cast<i64>(low) + 1;
+        if (count <= 0x7fffffff) { return low + below(cast<i32>(count)); };
+        return cast<i32>(cast<i64>(low) + cast<i64>((next() >> 31) % cast<u64>(count)));
+    };
+    f32 unit() { return cast<f32>(next() >> 40) / 16777216.0; };                     // from 0 up to, but not including, 1
+    f32 range_f32(f32 low, f32 high) { return low + (high - low) * unit(); };        // from low to high
+    bool chance(i32 percent) { return below(100) < percent; };                       // true that often
+};

@@ -69,6 +69,7 @@ static void usage() {
         "  -Os -Oz             optimise for size (-Oz is smaller still)\n"
         "  -l<lib>, -L<dir>    extra libraries to link, e.g. -luser32 (.lib and .obj files work too)\n"
         "  -I<dir>             another folder where import \"file.vc\" looks, after the importing file's own\n"
+        "                      and before VizC's lib folder\n"
         "  -D<name>[=<value>]  a macro for the C files on the command line\n"
         "  --run [-- args...]  run the program if it built, with any arguments after --; vizcomp exits\n"
         "                      with the program's exit code\n"
@@ -181,6 +182,7 @@ static bool gOptimized = true;
 static bool gProfile = false;
 static std::unordered_map<std::string, int> gHeatIds;
 static std::vector<fs::path> gImportDirs; // -I<dir>: where import "x.vc" looks after the importing file's folder
+static fs::path gLibDir;                  // VizC's own lib folder (std/math.vc, jobs.vc, ...), where it looks last
 
 // A path as a key for "already imported": absolute and normalised (and lower case on Windows, where names
 // ignore case), so "sdl3.vc" and "..\\lib\\sdl3.vc" reached two ways count once.
@@ -196,7 +198,8 @@ static std::string importKey(const fs::path& p) {
 
 // import "file.vc"; adds that file's declarations to the module: structs, enums, function types, globals,
 // extern declarations and functions, and whatever it imports in turn. Each file is read once, however often
-// or circularly it's imported. A path is looked up next to the file that imports it, then in each -I folder.
+// or circularly it's imported. A path is looked up next to the file that imports it, then in each -I folder, then in
+// VizC's own lib folder.
 // Functions and globals from imports are marked imported, so every program file that imports them can carry a
 // copy and the linker keeps one. Errors in an imported file are reported with that file's name.
 static void loadImports(Module& root, const std::string& rootPath, Diagnostics& diag) {
@@ -216,6 +219,7 @@ static void loadImports(Module& root, const std::string& rootPath, Diagnostics& 
         else {
             tries.push_back(pending[next].dir / rel);
             for (auto& d : gImportDirs) tries.push_back(d / rel);
+            if (!gLibDir.empty()) tries.push_back(gLibDir / rel);
         }
         fs::path found;
         for (auto& p : tries) {
@@ -564,6 +568,7 @@ int main(int argc, char** argv) {
     // messages in the program can show), so the same command in another folder isn't taken for the same build.
     const std::string depFile = output + ".dep";
     const std::string runtime = findRuntime();
+    if (!runtime.empty()) gLibDir = fs::absolute(runtime).lexically_normal().parent_path().parent_path() / "lib";
     {
         auto pathOption = [](const std::string& opt, const std::string& path) {
             std::error_code ec;
@@ -785,7 +790,8 @@ int main(int argc, char** argv) {
     }
 
     // Link. No C runtime: vizcomp's mainCRTStartup is the entry point, the runtime supplies the
-    // helpers LLVM code needs (memcpy, __chkstk, ...), and kernel32 is the only default library.
+    // helpers LLVM code needs (memcpy, __chkstk, ...), and kernel32 is the only default library. After it comes ucrt, for
+    // the maths functions in lib\std\math.vc: a program that calls none of them doesn't use its DLL, which is part of Windows.
     // /OPT:REF drops functions and data nothing refers to (unused runtime and program functions alike),
     // and /OPT:ICF folds identical ones together.
     // With debug information: a PDB beside the exe, with runtime\vizc.natvis in it (how debuggers show VIZC's
@@ -803,7 +809,11 @@ int main(int argc, char** argv) {
     cmd.insert(cmd.end(), objects.begin(), objects.end());
     cmd.insert(cmd.end(), defines.begin(), defines.end());
     cmd.insert(cmd.end(), linkInputs.begin(), linkInputs.end());
-    cmd.insert(cmd.end(), {"-lkernel32", "-o", output});
+    cmd.push_back("-lkernel32");
+#if defined(_WIN32)
+    cmd.push_back("-lucrt");
+#endif
+    cmd.insert(cmd.end(), {"-o", output});
 
     if (timings.time(Link, [&] { return runCommand(cmd, verbose); }) != 0) {
         std::fprintf(stderr, "vizcomp: linking failed\n");

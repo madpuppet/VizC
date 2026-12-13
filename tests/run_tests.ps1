@@ -104,6 +104,25 @@ elseif ($unused) { Write-Host "FAIL strip: empty.map still contains $($unused -j
 elseif ($size -gt 4096) { Write-Host "FAIL strip: empty.exe is $size bytes, expected at most 4096"; $fail = $true }
 else { Write-Host "ok   strip (empty.exe is $size bytes with no unused runtime functions)" }
 
+# The C library's maths comes from its DLL: an exe names the functions it calls and no others, has none of their code,
+# and a program that calls none doesn't use the DLL.
+$mathsCalls = @{ none = "x"; one = "sinf(x)"; all = "sinf(x) + cosf(x) + tanf(x) + powf(x, x) + logf(x) + atan2f(x, x) + sqrtf(x) + floorf(x)" }
+$mathsNames = @{ none = ""; one = "sinf"; all = "atan2f cosf floorf logf powf sinf sqrtf tanf" }
+$mathsSize = @{}
+New-Item -ItemType Directory -Force "$out\maths" | Out-Null
+foreach ($n in "none", "one", "all") {
+    Set-Content "$out\maths\$n.vc" ('import "std/math.vc"; i32 main(array<string> args) { f32 x = cast<f32>(args.size()) + 0.5; print("{}\n", ' + $mathsCalls[$n] + '); return 0; };')
+    $build = Invoke-Captured $VizComp @("$out\maths\$n.vc", "-o", "$out\maths\$n.exe")
+    if ($build.ExitCode -ne 0) { Write-Host "FAIL maths $n (build):`n$($build.Out)$($build.Err)"; $fail = $true; continue }
+    $text = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes("$out\maths\$n.exe"))
+    $names = ([regex]::Matches($text, '\b(a?(sin|cos|tan)f|atan2f|sqrtf|powf|expf|log(2|10)?f|floorf|ceilf|fmodf)\b') | ForEach-Object Value | Sort-Object -Unique) -join " "
+    $mathsSize[$n] = (Get-Item "$out\maths\$n.exe").Length
+    if ($names -ne $mathsNames[$n]) { Write-Host "FAIL maths ${n}: the exe names '$names', expected '$($mathsNames[$n])'"; $fail = $true }
+    elseif ($n -eq "none" -and $text -match 'api-ms-win-crt|ucrtbase') { Write-Host "FAIL maths none: the exe uses the C library's DLL"; $fail = $true }
+    elseif ($mathsSize[$n] -gt $mathsSize["none"] + 2048) { Write-Host "FAIL maths ${n}: the exe is $($mathsSize[$n]) bytes, and $($mathsSize['none']) without maths"; $fail = $true }
+    else { Write-Host "ok   maths $n ($($mathsSize[$n]) bytes)" }
+}
+
 # Two program files that import the same file link into one exe, sharing the imported global.
 $multi = Invoke-Captured $VizComp @("$PSScriptRoot\multi\main.vc", "$PSScriptRoot\multi\second.vc", "-o", "$out\multi\main.exe")
 if ($multi.ExitCode -ne 0) { Write-Host "FAIL multi (build):`n$($multi.Out)$($multi.Err)"; $fail = $true }

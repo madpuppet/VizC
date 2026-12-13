@@ -1,2 +1,2 @@
-// expect: strings have no '.length'; they have size(), capacity(), set_size(...), set_capacity(...), insert(...), append(...), remove(...), remove_unordered(...), sort(...), clear(), free(), hash(), lower(), ends_with(...)
+// expect: strings have no '.length'; they have size(), capacity(), set_size(...), set_capacity(...), insert(...), append(...), remove(...), remove_unordered(...), sort(...), find(...), contains(...), clear(), free(), hash(), lower(), upper(), trim(), starts_with(...), ends_with(...), equals_ignore_case(...), substring(...), replace(...), split(...), to_i32(), to_i64(), to_f32(), to_f64(), cstr()
 i32 main() { string s; return s.length; };

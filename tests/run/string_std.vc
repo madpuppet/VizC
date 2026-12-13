@@ -1,0 +1,86 @@
+// The string methods for comparing, searching, cutting up and reading numbers, on variables, literals and temporaries.
+struct Named { string name; array<string> tags; };
+
+string make(i32 n) { string s; countup<i> 1..n { s += "ab "; }; return s; };
+
+void numbers()
+{
+    array<string> whole = { "42", "  -17 apples", "+8", "", "x1", "2147483647", "2147483648", "-2147483649", "007", "- 3", "12.9" };
+    iterate<i, w&> whole { print("{} ", w.to_i32()); };
+    print("\n{} {} {}\n", "9223372036854775807".to_i64(), "-9223372036854775808".to_i64(), "99999999999999999999".to_i64());
+    array<string> real = { "1.5", " -0.25e2", "1e3x", ".5", "5.", "", "e5", "-", "1e", "1e+", "3.4e38", "00012.500" };
+    iterate<i, r&> real { print("{} ", r.to_f64()); };
+    print("\n{}\n", "0.1".to_f32() == cast<f32>(0.1));
+};
+
+// The bits of the number, as rounding shows there.
+void bits(string &text)
+{
+    f64 v = text.to_f64();
+    rawptr p := v;
+    u64 &b := p;
+    print("{:016x}\n", b);
+};
+
+void run()
+{
+    string a = "Hello";
+    string b = "Hel";
+    print("{} {} {} {}\n", a == b, a != b, a == b + "lo", "" == b);
+    b += "lo";
+    print("{} {} {} {}\n", a == b, a != b, "Hello" == a, a == "hello");
+    string empty;
+    print("{} {} {}\n", empty == "", empty != "", make(0) == empty);
+    if (a == "Hello" && !(a == "Help")) { print("and\n"); };
+    print("{} {}\n", a.equals_ignore_case("hELLO"), a.equals_ignore_case("hell"));
+
+    string path = "data:ui/fonts/main.font";
+    print("{} {} {} {}\n", path.find('/'), path.find('/', 8), path.find("font"), path.find("font", 9));
+    print("{} {} {} {}\n", path.find('z'), path.find("fonts!"), path.find('/', 1000), path.find('d', -5));
+    print("{} {} {}\n", path.find(""), path.find("", path.size()), path.find("", path.size() + 1));
+    print("{} {} {} {}\n", path.contains(':'), path.contains('?'), path.contains("main"), path.contains("Main"));
+    print("{} {} {} {}\n", path.starts_with("data:"), path.starts_with("ata"), path.starts_with(""), "a".starts_with("ab"));
+
+    print("[{}] [{}] [{}]\n", path.substring(0, 4), path.substring(5), path.substring(path.find('.')));
+    print("[{}] [{}] [{}]\n", a.substring(-3, 2), a.substring(3, 99), a.substring(4, 2));
+    print("[{}] [{}] [{}]\n", " \t mid dle \r\n".trim(), "   ".trim(), make(2).trim());
+    print("{} {}\n", "Straight 9 Z".upper(), a.upper().lower());
+    print("{} {} {}\n", path.replace('/', '\\'), "aaa".replace("aa", "b"), "a-b-c".replace("-", " to "));
+    print("[{}] [{}] [{}]\n", "abc".replace("", "x"), "abab".replace("ab", ""), empty.replace("a", "b"));
+
+    array<string> parts = "a,,b,".split(',');
+    print("{}:", parts.size());
+    iterate<i, p&> parts { print(" [{}]", p); };
+    print("\n");
+    iterate<i, w> "one, two, three".split(", ") { print("{}={} ", i, w); };
+    print("\n{} {} {}\n", empty.split(',').size(), "abc".split("").size(), make(3).split(' ')[1]);
+
+    a = a.substring(1, 3);                         // over itself
+    print("{}\n", a);
+    a = a.replace("l", a);
+    print("{}\n", a);
+    parts = parts[2].split('b');
+    print("{}\n", parts.size());
+    Named n = { " x;y ", { } };
+    n.tags = n.name.trim().split(';');
+    n.name = n.name.trim();
+    print("{} {} {}\n", n.name, n.tags[1] == "y", n.tags[0] != n.tags[1]);
+    n.name.trim();                                 // unused results are freed
+    n.name.split(';');
+    reflect_type &t := Named.reflect;              // reflection's own strings can be read too
+    print("{} {} {}\n", t.name == "Named", t.members[1].name.starts_with("ta"), t.members[0].name.upper());
+
+    numbers();
+    array<string> hard = { "0.1", "1e23", "8.5e15", "9007199254740993", "9007199254740992.99999999999999999999999999999999",
+        "9007199254740993.00000000000000000000000000000000000000000001", "1.7976931348623157e308", "1.7976931348623159e308",
+        "2.2250738585072014e-308", "2.2250738585072011e-308", "4.9406564584124654e-324", "2.4703282292062327e-324",
+        "2.4703282292062328e-324", "1e-400", "1e400", "-0", "123456789012345678901234567890" };
+    iterate<i, h&> hard { bits(h); };
+};
+
+i32 main()
+{
+    run();
+    print("{} blocks left\n", heapAllocations());
+    return 0;
+};

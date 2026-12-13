@@ -2,7 +2,8 @@
 
 VIZC is a C-style language built around reflection and runtime visualisation.
 This repository holds **vizcomp**, the compiler. It turns `.vc` source files into small Windows
-executables that never link the C runtime: the only DLL they depend on is `kernel32.dll`.
+executables that never link the C runtime: the only DLL they depend on is `kernel32.dll` (and Windows' own C maths
+DLL, if they call its functions, such as `sinf`).
 
 There are no header files. A `.vc` file can `import "other.vc";` to use another file's declarations (see
 *Imports* below), and declaration order doesn't matter (a function can call one defined further down the file).
@@ -34,7 +35,7 @@ vizcomp game.vzp run_release              # build a target of a project file, an
 ```
 
 vizcomp compiles each `.vc` file to LLVM IR (in a temporary folder, or next to the exe with `--list`), then runs clang to compile those
-with the VIZC runtime (`runtime\vizrt.c`) and link them against `kernel32.lib` only.
+with the VIZC runtime (`runtime\vizrt.c`) and link them against `kernel32.lib`, and `ucrt.lib` for maths functions.
 
 | Option | Meaning |
 | --- | --- |
@@ -50,7 +51,7 @@ with the VIZC runtime (`runtime\vizrt.c`) and link them against `kernel32.lib` o
 | `-O0`…`-O3`, `-Os`, `-Oz` | Optimisation level clang uses to compile your code and the runtime (default `-O2`). `-Os` and `-Oz` optimise for size. |
 | `-l<lib>`, `-L<dir>` | Extra libraries to link; `.lib` and `.obj` files work too. |
 | `-D<name>[=<value>]` | A macro for the C files on the command line. |
-| `-I<dir>` | Another folder where `import "file.vc";` looks, after the importing file's own folder. |
+| `-I<dir>` | Another folder where `import "file.vc";` looks, after the importing file's own folder and before VizC's `lib` folder. |
 | `--force` | Build even if nothing has changed since the last build (see [Dependency files](#dependency-files)). |
 | `-v` | Print the clang command line. |
 
@@ -175,7 +176,9 @@ target shaders
 * The module that defines `i32 main()` also gets the exe's entry point, `mainCRTStartup`, which calls
   `main` and passes its result to `ExitProcess`. For `i32 main(array<string> args)` it first builds the
   arguments from `GetCommandLineW` (see *Command-line arguments* below) and frees them after `main` returns.
-* clang links with `-nostdlib /NODEFAULTLIB`, so `kernel32.lib` is the only default library.
+* clang links with `-nostdlib /NODEFAULTLIB`, then `kernel32.lib` and `ucrt.lib`. `ucrt.lib` is there for the C maths functions
+  that `std/math.vc` declares. It only refers to a DLL that's part of Windows 10 and 11, so an exe holds the names of the
+  functions it calls and none of their code, and an exe that calls none doesn't use the DLL.
 * Unused code is stripped. Every function and global is compiled into its own section
   (`-ffunction-sections -fdata-sections`) and the linker drops whatever nothing refers to (`/OPT:REF`)
   and folds identical functions (`/OPT:ICF`). That applies to the runtime and to your own functions, so an
@@ -377,7 +380,8 @@ i32 main() { string title = "Game"; rawptr window = SDL_CreateWindow(title.cstr(
 
 * `import "file.vc";` goes at the top level of a file and makes everything declared in that file available:
   structs (with their methods), interfaces, enums, function types, globals, functions and `extern` declarations.
-* The path is looked up relative to the importing file's folder, then in each `-I<dir>` folder, in order.
+* The path is looked up relative to the importing file's folder, then in each `-I<dir>` folder, in order, then in VizC's own
+  `lib` folder, so `import "std/math.vc";` works anywhere (see [Standard library](#standard-library)).
   An absolute path is used as it is.
 * Imports are followed: an imported file can import others. Each file is read once per program file,
   however many times or in whatever circle it's imported.
@@ -388,6 +392,37 @@ i32 main() { string title = "Game"; rawptr window = SDL_CreateWindow(title.cstr(
 * An imported file can't define `main`. Declaring the same name in two files that end up in one program is a
   duplicate, as it would be in one file. Errors in an imported file are reported with that file's name and
   line.
+
+### Standard library
+
+`lib/std` is VIZC source that any program can `import`, with no options. A program only gets what it uses: the rest is stripped.
+
+| File | What's in it |
+| --- | --- |
+| `std/math.vc` | The C maths functions (`sinf`, `atan2f`, `sqrtf`, ..., and `sin`, `atan2`, `sqrt` for `f64`), `PI`, and `min_f32`, `clamp_i32`, `round_to_i32`, `lerp_f32`, `remap_range`, `deg_to_rad`, `angle_delta`, ... |
+| `std/vector.vc` | `vec2`, `vec3`, `vec4`, `ivec2`, `ivec3`, `ivec4` with operators, and `rect`, `volume` and `plane` |
+| `std/matrix.vc` | `mat4x4`: `mat_translate`, `mat_rotate`, `mat_inverse`, `mat_look_at`, `mat_perspective` and `mat_ortho` (for Vulkan's clip space), ..., and `quat`, which is only storage |
+| `std/random.vc` | `Rng`, a seeded generator: `next`, `below`, `range`, `unit`, `range_f32`, `chance` |
+| `std/text.vc` | Words, hex, UTF-8 to code points and back, C strings to strings, and splitting and joining paths |
+
+```c
+import "std/matrix.vc";                  // imports std/vector.vc and std/math.vc too
+import "std/random.vc";
+
+i32 main()
+{
+    Rng rng;
+    rng.seed(42);
+    vec3 at = { rng.range_f32(-1.0, 1.0), 0.0, 2.0 };
+    mat4x4 turn = mat_rotate({ 0.0, 1.0, 0.0 }, deg_to_rad(90.0));
+    vec4 p = { at.x, at.y, at.z, 1.0 };
+    print("{:.3f}\n", (p * turn).x);
+    return 0;
+};
+```
+
+VIZC has no overloads or namespaces, so the names end in their type where there's more than one (`min_f32`, `min_i32`), and a program
+that imports a file can't declare any of its names itself. Common string functions are methods of `string` instead (see *Strings* below).
 
 ### SDL3 example
 
@@ -1378,8 +1413,21 @@ i32 useIt()
     * `s.hash()` is its 64-bit FNV-1a hash, as an `i64`: the same text always gives the same hash, and
       `"".hash()` is the FNV offset basis (`0xcbf29ce484222325`).
     * `s.lower()` is a new string with the ASCII letters `A`-`Z` made lower case.
+    * `s.upper()` is the other way round, and `s.trim()` is s without the spaces, tabs and line ends around it.
     * `s.ends_with(x)` is `true` if s ends with the string `x` (an empty `x` always matches). Case matters, so
-      `name.lower().ends_with(".vc")` ignores it.
+      `name.lower().ends_with(".vc")` ignores it. `s.starts_with(x)` is the same for the start.
+    * `s.find(x)` is the index of the first `x`, or -1 if there isn't one, and `s.find(x, from)` starts looking at index `from`.
+      `s.contains(x)` says whether there is one. `x` is a string or a character (a `u8`): `s.find("ab")`, `s.find('/')`.
+    * `s.substring(start, end)` is bytes `start` to `end - 1`, and `s.substring(start)` goes to the end of s. Positions outside s are
+      moved to its ends, so it's never an error.
+    * `s.replace(from, to)` is s with every `from` made `to`: two strings or two characters.
+    * `s.split(x)` is an `array<string>` of the parts around each `x`, a string or a character. There's always one more part than
+      there are `x`s: `"a,,b,".split(',')` is `"a"`, `""`, `"b"` and `""`.
+    * `s.to_i32()`, `s.to_i64()`, `s.to_f32()` and `s.to_f64()` read the number at the start of s, after any spaces, and ignore
+      what's after it. They give 0 if there isn't one. A whole number that doesn't fit becomes the nearest that does.
+    * `s.equals_ignore_case(x)` compares without the case of ASCII letters.
+  * `==` and `!=` compare the bytes of two strings: `if (name == "James")`. Comparing with a literal allocates nothing. There's no
+    `<` for strings.
   * `s.cstr()` gives a `rawptr` to the string's bytes followed by a 0, to pass to C functions that take a
     `const char*` (`extern i32 lstrlenA(rawptr text);`, then `lstrlenA(name.cstr())`). It works on string
     variables, fields, elements and references, not on literals or temporaries.
@@ -1547,6 +1595,7 @@ must appear in cdb's output; these are skipped if cdb (Windows SDK Debugging Too
 | `runtime/vizc.natvis` | How debuggers show VIZC's types, embedded in the PDB of builds with debug information |
 | `src/DebugInfo.cpp` | Debug information (`-g`): LLVM debug metadata for lines, variables and types |
 | `docs/debugging/` | Plans for debugging features, done and to come |
+| `lib/std/` | The [standard library](#standard-library): maths, vectors, matrices, random numbers and text, to `import` |
 | `lib/jobs.vc` | A job system (worker threads running queued lambdas), to `import` |
 | `lib/inspect_client.vc` | A client for the live inspector's pipe, to `import` |
 | `lib/vulkan.vc`, `lib/vulkan_ext.c` | The Vulkan bindings, to `import`, and the extension functions to compile with them (both generated) |

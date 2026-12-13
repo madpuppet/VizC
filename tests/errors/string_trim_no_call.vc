@@ -1,0 +1,2 @@
+// expect: 'trim' is a method of a string; call it with (): x.trim()
+i32 main() { string s; print(s.trim); return 0; };

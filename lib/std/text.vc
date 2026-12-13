@@ -1,0 +1,177 @@
+// std/text.vc: more for strings than their own methods (s.find, s.split, s.trim, ...).   import "std/text.vc";
+// Strings are UTF-8, and these work on bytes except where they say otherwise.
+
+//========== Characters and words ===============================
+
+bool is_digit(u8 c) { return c >= '0' && c <= '9'; };
+bool is_letter(u8 c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); };              // ASCII only
+bool is_space(u8 c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; };
+
+// Words (letters, digits and _) and runs of other characters, without the spaces and line ends between them:
+// "if(x>=10) y;" gives "if", "(", "x", ">=", "10", ")", "y" and ";".
+array<string> text_tokens(string &text)
+{
+    array<string> tokens;
+    i32 start = 0;
+    while (start < text.size())
+    {
+        i32 kind = token_kind(text[start]);
+        i32 end = start + 1;
+        while (end < text.size() && token_kind(text[end]) == kind) { end += 1; };
+        if (kind != 0) { tokens.append(text.substring(start, end)); };
+        start = end;
+    };
+    return tokens;
+};
+i32 token_kind(u8 c)                         // 0 for a space, 1 for part of a word, 2 for anything else
+{
+    if (is_space(c)) { return 0; };
+    if (is_letter(c) || is_digit(c) || c == '_') { return 1; };
+    return 2;
+};
+
+//========== Hex ================================================
+
+i32 hex_digit(u8 c)                          // 0 to 15, or -1 if it isn't one
+{
+    if (is_digit(c)) { return cast<i32>(c - '0'); };
+    if (c >= 'a' && c <= 'f') { return cast<i32>(c - 'a') + 10; };
+    if (c >= 'A' && c <= 'F') { return cast<i32>(c - 'A') + 10; };
+    return -1;
+};
+
+// The number that the hex digits at the start of the string make ("ff" is 255, without a 0x), or 0 if there aren't any. Only
+// the last 16 digits count.
+u64 hex_to_u64(string &text)
+{
+    u64 result = 0;
+    iterate<i, c> text
+    {
+        i32 digit = hex_digit(c);
+        if (digit < 0) { break; };
+        result = (result << 4) + cast<u64>(digit);
+    };
+    return result;
+};
+
+//========== Unicode ============================================
+
+// The string's characters as Unicode code points. Returns false, with each byte as its own character, if it isn't valid UTF-8.
+bool utf8_to_codes(string &text, array<u32> &codes)
+{
+    codes.clear();
+    i32 i = 0;
+    while (i < text.size())
+    {
+        u8 lead = text[i];
+        i32 more = 0;                        // how many bytes follow the first
+        u32 code = cast<u32>(lead);
+        bool good = true;
+        if ((lead & 0x80) == 0) { }
+        elif ((lead & 0xe0) == 0xc0) { more = 1; code = code & 0x1f; }
+        elif ((lead & 0xf0) == 0xe0) { more = 2; code = code & 0x0f; }
+        elif ((lead & 0xf8) == 0xf0) { more = 3; code = code & 0x07; }
+        else { good = false; };
+        if (i + more >= text.size()) { good = false; };                    // cut off in the middle
+        i32 k = 1;
+        while (good && k <= more)
+        {
+            u8 next = text[i + k];
+            if ((next & 0xc0) != 0x80) { good = false; };
+            code = (code << 6) | cast<u32>(next & 0x3f);
+            k += 1;
+        };
+        if (!good)
+        {
+            codes.clear();
+            iterate<j, c> text { codes.append(cast<u32>(c)); };
+            return false;
+        };
+        codes.append(code);
+        i += more + 1;
+    };
+    return true;
+};
+
+// Adds one code point to the end of a string.
+void utf8_append(string &text, u32 code)
+{
+    if (code < 0x80) { text.append(cast<u8>(code)); return; };
+    if (code < 0x800) { text.append(cast<u8>(0xc0 | (code >> 6))); }
+    else
+    {
+        if (code < 0x10000) { text.append(cast<u8>(0xe0 | (code >> 12))); }
+        else
+        {
+            text.append(cast<u8>(0xf0 | (code >> 18)));
+            text.append(cast<u8>(0x80 | ((code >> 12) & 0x3f)));
+        };
+        text.append(cast<u8>(0x80 | ((code >> 6) & 0x3f)));
+    };
+    text.append(cast<u8>(0x80 | (code & 0x3f)));
+};
+
+//========== C strings ==========================================
+
+// A copy of a C string, which ends with a 0. A null one is empty. (s.cstr() is the other way round.)
+string string_from_c(rawptr text)
+{
+    string out;
+    if (!text.valid) { return out; };
+    i64 at = cast<i64>(text);
+    while (true)
+    {
+        rawptr p = cast<rawptr>(at);
+        u8 &c := p;
+        if (c == 0) { break; };
+        out.append(c);
+        at += 1;
+    };
+    return out;
+};
+
+//========== Paths ==============================================
+
+// "C:/games/ui/main.font" is drive "C", folder "/games/ui", name "main" and extension ".font". Either slash works, and the drive
+// can be any word before a ':', as in "data:ui/main.font".
+struct path_parts
+{
+    string drive;
+    string folder;
+    string name;
+    string extension;
+};
+
+path_parts path_split(string &path)
+{
+    i32 colon = -1;
+    i32 slash = -1;
+    i32 dot = -1;
+    iterate<i, c> path
+    {
+        if (c == ':' && colon < 0) { colon = i; dot = -1; }
+        elif (c == '/' || c == '\\') { slash = i; dot = -1; }
+        elif (c == '.') { dot = i; };
+    };
+    if (dot < 0) { dot = path.size(); };
+    i32 name = slash + 1;
+    if (colon > slash) { name = colon + 1; };
+
+    path_parts parts;
+    parts.drive = path.substring(0, colon);
+    parts.folder = path.substring(colon + 1, slash);
+    parts.name = path.substring(name, dot);
+    parts.extension = path.substring(dot);
+    return parts;
+};
+
+string path_filename(string &path) { path_parts parts = path_split(path); return parts.name + parts.extension; };       // "main.font"
+string path_name(string &path) { return path_split(path).name; };                                                         // "main"
+string path_extension(string &path) { return path_split(path).extension; };                                               // ".font"
+
+// Joins them with a '/', unless base is empty or already ends in a slash.
+string path_join(string &base, string &path)
+{
+    if (base.size() == 0 || base.ends_with("/") || base.ends_with("\\")) { return base + path; };
+    return base + "/" + path;
+};

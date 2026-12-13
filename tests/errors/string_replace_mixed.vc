@@ -1,0 +1,2 @@
+// expect: cannot convert i32 to string in argument 2 of '.replace()'
+i32 main() { string s; print(s.replace("a", 'b')); return 0; };

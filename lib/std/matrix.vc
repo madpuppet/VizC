@@ -1,0 +1,225 @@
+// std/matrix.vc: 4 by 4 matrices.   import "std/matrix.vc";
+//
+// Matrices are row major and multiply row vectors: `v * m`, and `a * b` applies a first. m[3] is the translation.
+// A matrix starts at all zeros; mat_identity() makes an identity matrix. Angles are in radians.
+import "vector.vc";
+
+//========== Matrices ===========================================
+
+// 64 bytes with no padding, the layout that shaders' uniform buffers use.
+struct mat4x4
+{
+    array<vec4,4> rows;
+};
+
+// m[row][column] reads or writes one number, and m[row] a whole row.
+vec4 &operator[](mat4x4 &m, i32 row) { return m.rows[row]; };
+
+vec4 operator*(vec4 &v, mat4x4 &m)
+{
+    return { (v.x * m.rows[0].x) + (v.y * m.rows[1].x) + (v.z * m.rows[2].x) + (v.w * m.rows[3].x),
+             (v.x * m.rows[0].y) + (v.y * m.rows[1].y) + (v.z * m.rows[2].y) + (v.w * m.rows[3].y),
+             (v.x * m.rows[0].z) + (v.y * m.rows[1].z) + (v.z * m.rows[2].z) + (v.w * m.rows[3].z),
+             (v.x * m.rows[0].w) + (v.y * m.rows[1].w) + (v.z * m.rows[2].w) + (v.w * m.rows[3].w) };
+};
+
+mat4x4 operator*(mat4x4 &a, mat4x4 &b)
+{
+    mat4x4 res;
+    res.rows[0] = a.rows[0] * b;
+    res.rows[1] = a.rows[1] * b;
+    res.rows[2] = a.rows[2] * b;
+    res.rows[3] = a.rows[3] * b;
+    return res;
+};
+
+mat4x4 mat_identity()
+{
+    mat4x4 res;
+    res.rows[0].x = 1.0;
+    res.rows[1].y = 1.0;
+    res.rows[2].z = 1.0;
+    res.rows[3].w = 1.0;
+    return res;
+};
+
+mat4x4 mat_translate(vec3 pos)
+{
+    mat4x4 res = mat_identity();
+    res.rows[3] = { pos.x, pos.y, pos.z, 1.0 };
+    return res;
+};
+
+mat4x4 mat_scale(vec3 scale)
+{
+    mat4x4 res;
+    res.rows[0].x = scale.x;
+    res.rows[1].y = scale.y;
+    res.rows[2].z = scale.z;
+    res.rows[3].w = 1.0;
+    return res;
+};
+
+// The axis can be any length except 0.
+mat4x4 mat_rotate(vec3 v, f32 radians)
+{
+    f32 c = cosf(radians);
+    f32 s = sinf(radians);
+    vec3 axis = v.normalized();
+    vec3 temp = axis * (1.0 - c);
+
+    mat4x4 res;
+    res.rows[0] = { c + temp.x * axis.x, temp.x * axis.y + s * axis.z, temp.x * axis.z - s * axis.y, 0.0 };
+    res.rows[1] = { temp.y * axis.x - s * axis.z, c + temp.y * axis.y, temp.y * axis.z + s * axis.x, 0.0 };
+    res.rows[2] = { temp.z * axis.x + s * axis.y, temp.z * axis.y - s * axis.x, c + temp.z * axis.z, 0.0 };
+    res.rows[3] = { 0.0, 0.0, 0.0, 1.0 };
+    return res;
+};
+
+mat4x4 mat_euler(f32 pitch, f32 yaw, f32 roll)
+{
+    f32 c1 = cosf(pitch);
+    f32 c2 = cosf(yaw);
+    f32 c3 = cosf(roll);
+    f32 s1 = sinf(pitch);
+    f32 s2 = sinf(yaw);
+    f32 s3 = sinf(roll);
+
+    mat4x4 res;
+    res.rows[0] = { c2 * c3, c2 * s3, -s2, 0.0 };
+    res.rows[1] = { -c1 * s3 + s1 * s2 * c3, c1 * c3 + s1 * s2 * s3, s1 * c2, 0.0 };
+    res.rows[2] = { s1 * s3 + c1 * s2 * c3, -s1 * c3 + c1 * s2 * s3, c1 * c2, 0.0 };
+    res.rows[3] = { 0.0, 0.0, 0.0, 1.0 };
+    return res;
+};
+
+// For Vulkan's clip space: y points down and depth goes from 0 at near to 1 at far. fov is the vertical
+// field of view in radians.
+mat4x4 mat_perspective(f32 fov, f32 aspect, f32 near, f32 far)
+{
+    f32 half = tanf(fov / 2.0);
+
+    mat4x4 res;
+    res.rows[0].x = 1.0 / (aspect * half);
+    res.rows[1].y = -1.0 / half;
+    res.rows[2].z = far / (far - near);
+    res.rows[2].w = 1.0;
+    res.rows[3].z = -(far * near) / (far - near);
+    return res;
+};
+
+// A 2D transform for the UI: scales and rotates about the pivot, then translates.
+mat4x4 mat_transform(vec2 pivot, vec2 scale, f32 rotate, vec2 translate)
+{
+    f32 c = cosf(rotate);
+    f32 s = sinf(rotate);
+
+    mat4x4 res;
+    res.rows[0] = { scale.x * c, scale.x * s, 0.0, 0.0 };
+    res.rows[1] = { scale.y * -s, scale.y * c, 0.0, 0.0 };
+    res.rows[2] = { 0.0, 0.0, 1.0, 0.0 };
+    res.rows[3] = { -pivot.x * scale.x * c + -pivot.y * scale.y * -s + translate.x + pivot.x,
+                    -pivot.x * scale.x * s + -pivot.y * scale.y * c + translate.y + pivot.y, 0.0, 1.0 };
+    return res;
+};
+
+// The matrix that undoes m. Infinities or not-a-numbers if there isn't one (a scale of 0, for example).
+mat4x4 mat_inverse(mat4x4 m)
+{
+    vec4 &r0 := m.rows[0];
+    vec4 &r1 := m.rows[1];
+    vec4 &r2 := m.rows[2];
+    vec4 &r3 := m.rows[3];
+
+    f32 c00 = r2.z * r3.w - r3.z * r2.w;
+    f32 c02 = r1.z * r3.w - r3.z * r1.w;
+    f32 c03 = r1.z * r2.w - r2.z * r1.w;
+
+    f32 c04 = r2.y * r3.w - r3.y * r2.w;
+    f32 c06 = r1.y * r3.w - r3.y * r1.w;
+    f32 c07 = r1.y * r2.w - r2.y * r1.w;
+
+    f32 c08 = r2.y * r3.z - r3.y * r2.z;
+    f32 c10 = r1.y * r3.z - r3.y * r1.z;
+    f32 c11 = r1.y * r2.z - r2.y * r1.z;
+
+    f32 c12 = r2.x * r3.w - r3.x * r2.w;
+    f32 c14 = r1.x * r3.w - r3.x * r1.w;
+    f32 c15 = r1.x * r2.w - r2.x * r1.w;
+
+    f32 c16 = r2.x * r3.z - r3.x * r2.z;
+    f32 c18 = r1.x * r3.z - r3.x * r1.z;
+    f32 c19 = r1.x * r2.z - r2.x * r1.z;
+
+    f32 c20 = r2.x * r3.y - r3.x * r2.y;
+    f32 c22 = r1.x * r3.y - r3.x * r1.y;
+    f32 c23 = r1.x * r2.y - r2.x * r1.y;
+
+    vec4 fac0 = { c00, c00, c02, c03 };
+    vec4 fac1 = { c04, c04, c06, c07 };
+    vec4 fac2 = { c08, c08, c10, c11 };
+    vec4 fac3 = { c12, c12, c14, c15 };
+    vec4 fac4 = { c16, c16, c18, c19 };
+    vec4 fac5 = { c20, c20, c22, c23 };
+
+    vec4 vec_0 = { r1.x, r0.x, r0.x, r0.x };
+    vec4 vec_1 = { r1.y, r0.y, r0.y, r0.y };
+    vec4 vec_2 = { r1.z, r0.z, r0.z, r0.z };
+    vec4 vec_3 = { r1.w, r0.w, r0.w, r0.w };
+
+    vec4 signA = { 1.0, -1.0, 1.0, -1.0 };
+    vec4 signB = { -1.0, 1.0, -1.0, 1.0 };
+
+    mat4x4 res;
+    res.rows[0] = (vec_1 * fac0 - vec_2 * fac1 + vec_3 * fac2) * signA;
+    res.rows[1] = (vec_0 * fac0 - vec_2 * fac3 + vec_3 * fac4) * signB;
+    res.rows[2] = (vec_0 * fac1 - vec_1 * fac3 + vec_3 * fac5) * signA;
+    res.rows[3] = (vec_0 * fac2 - vec_1 * fac4 + vec_2 * fac5) * signB;
+
+    vec4 column = { res.rows[0].x, res.rows[1].x, res.rows[2].x, res.rows[3].x };
+    vec4 parts = r0 * column;
+    f32 invDet = 1.0 / ((parts.x + parts.y) + (parts.z + parts.w));
+    iterate<i, row&> res.rows { row *= invDet; };
+    return res;
+};
+
+// For Vulkan's clip space: view fills the view, with its y at the bottom.
+mat4x4 mat_ortho(rect view, f32 near, f32 far)
+{
+    f32 left = view.x;
+    f32 right = view.x2();
+    f32 bottom = view.y;
+    f32 top = view.y2();
+
+    mat4x4 res;
+    res.rows[0].x = 2.0 / (right - left);
+    res.rows[1].y = -2.0 / (top - bottom);
+    res.rows[2].z = 1.0 / (far - near);
+    res.rows[3] = { -(right + left) / (right - left), (top + bottom) / (top - bottom), -near / (far - near), 1.0 };
+    return res;
+};
+
+// A camera's matrix: at `eye`, with +z towards `target` and +y up. The view matrix is its mat_inverse.
+mat4x4 mat_look_at(vec3 eye, vec3 target, vec3 up)
+{
+    vec3 z = (target - eye).normalized();
+    vec3 x = up.cross(z).normalized();
+    vec3 y = z.cross(x);
+    mat4x4 res;
+    res.rows[0] = { x.x, x.y, x.z, 0.0 };
+    res.rows[1] = { y.x, y.y, y.z, 0.0 };
+    res.rows[2] = { z.x, z.y, z.z, 0.0 };
+    res.rows[3] = { eye.x, eye.y, eye.z, 1.0 };
+    return res;
+};
+
+//========== Quaternions ========================================
+
+// Only storage for now: there are no functions for it.
+struct quat
+{
+    f32 x;
+    f32 y;
+    f32 z;
+    f32 w;
+};

@@ -9,6 +9,7 @@
 //
 // Build and run with `vizcomp examples\examples.vzp run_stackfall` (with --profile, so the live
 // inspector, run_inspector, can watch the game's state, which it registers with inspect(game) below).
+import "std/random.vc";
 import "../sdl3/sdl3.vc";
 import "../sdl3/sdl3_ttf.vc";
 
@@ -53,22 +54,6 @@ void shapeCells(i32 kind, i32 turn, array<i32, 8> &cells)
             cells[i * 2 + 1] = x;
         };
     };
-};
-
-// xorshift64: good enough to deal the blocks.
-struct Rng
-{
-    u64 state = 0x9E3779B97F4A7C15;
-
-    void seed(u64 s) { state = s ^ 0x9E3779B97F4A7C15; if (state == 0) { state = 1; }; };
-    u64 next()
-    {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        return state;
-    };
-    i32 below(i32 n) { return cast<i32>((next() >> 33) % cast<u64>(n)); };
 };
 
 struct Game
