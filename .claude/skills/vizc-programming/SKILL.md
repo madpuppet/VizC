@@ -148,7 +148,9 @@ i32 main()
 - `continue;` goes on to the innermost loop's next pass (from inside a switch too, leaving the switch).
 - `countup<i> first..last step n { };` counts up while `i <= last`; `n > 0`, default 1.
   `countdown<i> first..last step n { };` counts down while `i >= last`; `n < 0`, default -1.
-  - The index takes the bounds' integer type, and the bounds and step are read once.
+  - `countup<u8 i> 0..7 { };` gives the index's type (any integer type); the bounds and step must be that type, or literals
+    that fit. Without one, the index takes the bounds' type, or `i32` if they're all literals.
+  - The bounds and step are read once.
   - Neither wraps past the type's min or max.
 - `iterate<index, item> arr { };` gives copies, and `iterate<index, item&> arr { };` gives references.
   It works on static arrays, dynamic arrays and hashtables.

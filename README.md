@@ -1338,7 +1338,9 @@ i32 useIt()
   countdown<index> 7..1 step -2 { print("{}\n", index); }; // 7 5 3 1
   countdown<i> v.size() - 1..0 { print("{}", v[i]); };                     // an array, backwards
   ```
-  * `index` takes the type of the bounds, which must be integers of one type. Literals adapt, so
+  * `countup<T index>` and `countdown<T index>` give the index's type, as in `countup<u8 i> 0..7`. `T` is any
+    integer type, and the bounds and step must be a `T` or literals that fit in one.
+  * Without a type, `index` takes the type of the bounds, which must be integers of one type. Literals adapt, so
     `countup<i> 0..count` with a `u8 count` gives a `u8` index, and all literals give an `i32`.
   * `first`, `last` and `step` are read once, before the first pass. Changing `index` (or the variables
     the bounds came from) inside the body doesn't change the next value.

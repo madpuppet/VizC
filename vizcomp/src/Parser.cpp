@@ -612,6 +612,7 @@ StmtPtr Parser::parseIterate() {
 }
 
 // countup<index> first..last { ... };  countdown<index> first..last step n { ... };  (step is optional)
+// countup<T index> gives the index's type: countup<u8 i> 0..7 { ... };
 StmtPtr Parser::parseLoop() {
     const Token& kw = advance();
     auto s = std::make_unique<LoopStmt>(kw.loc);
@@ -619,7 +620,11 @@ StmtPtr Parser::parseLoop() {
     std::string word = s->down ? "countdown" : "countup";
     std::string example = s->down ? "countdown<index> 10..1" : "countup<index> 1..10";
     expect(Tok::Less, ("after '" + word + "', as in " + example + " { ... };").c_str());
-    const Token& idx = expect(Tok::Ident, ("for the index name (" + word + "<index>)").c_str());
+    if (atTypeStart() && !(check(Tok::Ident) && peek(1).kind == Tok::Greater)) {
+        s->hasIndexType = true;
+        s->indexType = parseType();
+    }
+    const Token& idx = expect(Tok::Ident, ("for the index name (" + word + "<index> or " + word + "<i32 index>)").c_str());
     s->indexName = idx.text;
     s->indexLoc = idx.loc;
     expect(Tok::Greater, ("to close " + word + "<index>").c_str());

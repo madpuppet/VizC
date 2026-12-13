@@ -1,0 +1,23 @@
+// countup<T index> and countdown<T index>: the index's type is given, and literals adapt to it.
+
+typedef Slot : u16;
+
+i32 main()
+{
+    countup<u8 i> 0..3 { u8 v = i; print("{} {}; ", v, i.reflect.name); };
+    print("\n");
+    countup<u8 i> 253..255 { print("{} ", i); };            // stops at the u8 max, no wrap-around
+    countdown<u8 i> 2..0 { print("{} ", i); };              // and at 0
+    countdown<i8 i> 4..-4 step -4 { print("{} ", i); };
+    print("\n");
+    countup<i64 i> 5000000000..5000000004 step 2 { print("{} ", i); };
+    print("\n");
+    u16 last = 10;
+    countup<u16 i> 8..last { last = 0; print("{} ", i); };  // a bound of the same type
+    countup<Slot s> 1..2 { Slot t = s; print("{} ", cast<u16>(t)); };
+    print("\n");
+    countup<i> cast<u8>(0)..1 { print("{} ", i.reflect.name); };   // without a type: the bounds' type
+    countup<i> 0..1 { print("{} ", i.reflect.name); };
+    print("\n");
+    return 0;
+};

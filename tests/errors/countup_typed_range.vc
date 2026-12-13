@@ -1,0 +1,2 @@
+// expect: integer literal 300 does not fit in u8
+void f() { countup<u8 i> 0..300 { }; };

@@ -139,13 +139,15 @@
     "statements": {
       "patterns": [
         {
-          "comment": "iterate<index, item&> items {",
+          "comment": "iterate<index, item&> items {  or  countup<u8 index> 0..7 {",
           "begin": "\\b(iterate|countup|countdown)\\s*(<)",
           "beginCaptures": {"1": {"name": "keyword.control.loop.vizc"}, "2": {"name": "punctuation.definition.loop-names.begin.vizc"}},
           "end": "(>)|(?=[;{}()])",
           "endCaptures": {"1": {"name": "punctuation.definition.loop-names.end.vizc"}},
           "patterns": [
             {"include": "#comments"},
+            {"name": "storage.type.built-in.vizc", "match": "\\b(?:[iu](?:8|16|32|64))\\b"},
+            {"name": "entity.name.type.vizc", "match": "\\b[A-Za-z_]\\w*(?=\\s+[A-Za-z_])"},
             {"name": "variable.other.loop.vizc", "match": "\\b[A-Za-z_]\\w*"},
             {"name": "storage.modifier.reference.vizc", "match": "&"},
             {"name": "punctuation.separator.delimiter.vizc", "match": ","}

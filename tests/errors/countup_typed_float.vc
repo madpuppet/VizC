@@ -1,0 +1,2 @@
+// expect: countup's index must be an integer, not f32
+void f() { countup<f32 i> 0..5 { }; };

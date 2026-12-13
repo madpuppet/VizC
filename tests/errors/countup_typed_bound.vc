@@ -1,0 +1,2 @@
+// expect: cannot implicitly convert i32 to u8 in countup end
+void f() { i32 n = 5; countup<u8 i> 0..n { }; };

@@ -2185,10 +2185,19 @@ void Sema::checkStmt(Stmt& s) {
     case StmtKind::Loop: {
         auto& lp = static_cast<LoopStmt&>(s);
         std::string word = lp.down ? "countdown" : "countup";
-        // The index takes the type of whichever bound or step isn't a literal (literals adapt); all literals: i32.
+        // countup<T i>: the index is a T, and the bounds and step must be too. Otherwise it takes the type of whichever
+        // bound or step isn't a literal (literals adapt); all literals: i32.
         std::string names[3] = {word + " start", word + " end", word + " step"};
         const Type* t = nullptr;
         bool typed = true;
+        if (lp.hasIndexType) {
+            if (!resolveType(lp.indexType, "a loop index's type", false, true)) typed = false;
+            else if (lp.indexType.isRef || !lp.indexType.type->isInteger()) {
+                diag_.error(lp.indexType.loc, word + "'s index must be an integer, not " + lp.indexType.type->name +
+                                                  (lp.indexType.isRef ? "&" : ""));
+                typed = false;
+            } else t = lp.indexType.type;
+        }
         for (ExprPtr* p : {&lp.first, &lp.last, &lp.step}) {
             if (!*p) continue;
             checkExpr(*p);

@@ -388,11 +388,13 @@ struct IterateStmt : Stmt {
 // countdown<index> first..last step n { ... };  -- index = first, first+n, ... while >= last; n < 0, default -1
 struct LoopStmt : Stmt {
     bool down = false;         // countdown
+    bool hasIndexType = false; // countup<u8 i>: the index's type is given
+    TypeRef indexType;
     std::string indexName;
     SourceLoc indexLoc;
     ExprPtr first, last, step; // step may be null
     std::unique_ptr<BlockStmt> body;
-    VarSymbol indexSym;        // set by Sema; its type is the bounds' integer type
+    VarSymbol indexSym;        // set by Sema; its type is indexType, or the bounds' integer type
     // Sema proved a constant step has the right sign. For countdown, Sema replaces a constant step with
     // its size (step -2 becomes 2); a variable step stays negative and IrGen negates it after checking it.
     bool stepChecked = false;
