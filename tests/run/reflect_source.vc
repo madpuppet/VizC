@@ -1,0 +1,44 @@
+// reflect_method.file and .line: where each method and function is declared.
+// Must print exactly reflect_source.expected.
+struct Counter
+{
+    i32 n;
+    void add() { n += 1; };
+
+    i32 get()
+    {
+        return n;
+    };
+};
+
+void helper() { };
+
+// The file name without its folders, which differ from machine to machine.
+void baseName(string &path, string &out)
+{
+    i32 from = 0;
+    iterate<i, c> path { if (c == '\\' || c == '/') { from = i + 1; }; };
+    slice_text(path, from, path.size(), out);
+};
+
+void slice_text(string &s, i32 from, i32 to, string &out)
+{
+    out = "";
+    iterate<i, c> s { if (i >= from && i < to) { out.append(c); }; };
+};
+
+i32 main()
+{
+    string name;
+    iterate<i, m&> Counter.reflect.methods
+    {
+        string file = m.file;
+        baseName(file, name);
+        print("Counter.{} {} line {}\n", m.name, name, m.line);
+    };
+    iterate<i, m&> globals.reflect.methods
+    {
+        if (m.name.hash() == "helper".hash()) { string file = m.file; baseName(file, name); print("{} {} line {}\n", m.name, name, m.line); };
+    };
+    return 0;
+};

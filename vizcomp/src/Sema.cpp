@@ -472,7 +472,8 @@ std::string containerMethodList(const Type* t) {
 // struct reflect_member     { string name; reflect_type &type; i32 offset; bool isRef; };
 // struct reflect_enum_entry { string name; i64 value; };
 // struct reflect_param      { string name; reflect_type &type; bool isRef; };
-// struct reflect_method     { string name; i32 id; reflect_type &returnType; bool returnsRef; array<reflect_param> params; };
+// struct reflect_method     { string name; i32 id; reflect_type &returnType; bool returnsRef; array<reflect_param> params;
+//                             string file; i32 line; };
 // struct reflect_type       { i32 id; string name; ReflectionType type; i32 size; i32 count;
 //                             reflect_type &itemType; array<reflect_member> members;
 //                             array<reflect_enum_entry> entries; reflect_type &returnType; array<reflect_param> params;
@@ -555,6 +556,8 @@ void Sema::makeReflectionTypes(Module& m) {
     field(rf, "returnType", reflectType_, true);
     field(rf, "returnsRef", Type::boolean());
     field(rf, "params", Type::array(&rp->type, 0, true));
+    field(rf, "file", Type::string());
+    field(rf, "line", Type::i32());
 }
 
 void Sema::seeType(const Type* t) {

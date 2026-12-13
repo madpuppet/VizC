@@ -216,7 +216,8 @@ built with `--inspect` and shows, while it runs:
 * **Breakpoints**: with `--profile`, right-click a method (a quad in the heat map, or a row in a list of functions) to
   set a breakpoint, shown by a magenta square, and right-click it again to clear it. The next thread to call it stops
   there, before the method runs, and the header says where. A **Call stack** panel lists each stopped thread with the
-  VIZC functions it's in, innermost first (click one to find it in the heat map). **Continue** (or c) lets every
+  VIZC functions it's in, innermost first (click one to find it in the heat map). Double-clicking a method, there or in
+  the heat map or a list, opens it in Visual Studio Code at its line (through a `vscode://file/path:line` link). **Continue** (or c) lets every
   stopped thread go on; with the breakpoint still set, the next call stops again. Other threads keep running, and the
   values, heap and heat map can be looked at while it's stopped. Closing the inspector clears its breakpoints. The call
   stack is kept by `--profile`'s hooks, so it has VIZC's names on any platform, and C code (or the first 128 calls
@@ -264,7 +265,7 @@ programs, sending requests, parsing each reply), which the inspector and `tests\
 | --- | --- |
 | `status` | `key value` lines: `program`, `pid`, `frame` (calls to `vizc_frame()` so far), `paused` (0 or 1), `threads`, `heap` (live `new` objects), `heat`, `profile` and `calls` (their sizes), `tps` (`timer_ticks_per_second()`) |
 | `threads` | `index`, `os id`, `state`, `name` per thread |
-| `funcs` | `id`, `name` for every function and method with a `heat_map`/`profile_map` id (`Struct.method` for methods) |
+| `funcs` | `id`, `name`, `file`, `line` for every function and method with a `heat_map`/`profile_map` id (`Struct.method` for methods; `file` and `line` say where it's declared) |
 | `heat` | One line: `heat_map`, two hex digits per function, by id |
 | `profile` | One line: `profile_map` (ticks in the last frame), by id, separated by spaces |
 | `calls` | One line: `call_map` (calls in the last frame), by id, separated by spaces |
@@ -1107,7 +1108,8 @@ i32 useIt()
   struct reflect_enum_entry { string name; i64 value; };   // value: any enum type's value fits
   struct reflect_param      { string name; reflect_type &type; bool isRef; };   // name is "" if unnamed
   struct reflect_method     { string name; i32 id; reflect_type &returnType; bool returnsRef;
-                              array<reflect_param> params; };   // id: heat_map/profile_map index (--heatmap, --profile), else -1
+                              array<reflect_param> params;      // id: heat_map/profile_map index (--heatmap, --profile), else -1
+                              string file; i32 line; };         // where it's declared: the source's full path, and the line
 
   struct reflect_type
   {

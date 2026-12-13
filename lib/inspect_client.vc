@@ -259,6 +259,8 @@ struct InspectFunc
 {
     i32 id;
     string name;
+    string file;                         // where it's declared: the full path, and its line
+    i32 line;
 };
 
 void inspect_parse_funcs(array<string> &lines, array<InspectFunc> &funcs)
@@ -268,7 +270,8 @@ void inspect_parse_funcs(array<string> &lines, array<InspectFunc> &funcs)
     iterate<i, line&> lines
     {
         split_text(line, 9, parts);
-        if (parts.size() >= 2) { funcs.append({ cast<i32>(parse_i64(parts[0])), parts[1] }); };
+        if (parts.size() >= 4) { funcs.append({ cast<i32>(parse_i64(parts[0])), parts[1], parts[2], cast<i32>(parse_i64(parts[3])) }); }
+        elif (parts.size() >= 2) { funcs.append({ cast<i32>(parse_i64(parts[0])), parts[1], "", 0 }); };
     };
 };
 

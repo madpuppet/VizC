@@ -9,7 +9,7 @@
 //     right, which the wheel scrolls. A left click locks
 //     what's under the mouse, so it stays while the mouse moves, and Escape or a middle click unlocks it;
 //   - breakpoints (--profile): right-click a method, in the heat map or a list, and the next thread to call it stops
-//     there, with its call stack shown, until Continue (or c);
+//     there, with its call stack shown, until Continue (or c). Double-click a method to open it in Visual Studio Code;
 //   - its functions' heat (--heatmap), and time per frame in microseconds, longest frame so far and calls per frame
 //     (--profile), slowest first. Clear spikes starts the longest frames again.
 // Pause holds the program in its next vizc_frame() call, Step lets one frame run, Next switches program.
@@ -1142,7 +1142,7 @@ void drawDetails(Ui &ui, State &s, Data &d, bool moved, f32 x, f32 y, f32 w, f32
 // The threads stopped at a breakpoint, and the calls each is in, innermost first.
 void drawStack(Ui &ui, State &s, Data &d, f32 x, f32 y, f32 w, f32 h)
 {
-    f32 top = panel(ui, "Call stack", "click to find, right-click for a breakpoint", x, y, w, h);
+    f32 top = panel(ui, "Call stack", "double-click opens it, right-click: breakpoint", x, y, w, h);
     array<string> texts;
     array<i32> funcs;                    // in Data.funcs (-1: a thread's line)
     iterate<i, t&> s.halts
@@ -1251,8 +1251,22 @@ void lockOn(State &s, i32 group, i32 method)
     s.locked = true;
 };
 
-// A click at (px, py) with button 1 (left), 2 (middle) or 3 (right): what the last frame drew there.
-void click(State &s, Data &d, f32 px, f32 py, u8 which)
+// Opens a function where it's declared, in Visual Studio Code, through its vscode://file/path:line links.
+void openSource(Data &d, i32 f)
+{
+    if (f < 0 || f >= d.funcs.size() || d.funcs[f].file.size() == 0) { return; };
+    string path;
+    iterate<i, c> d.funcs[f].file
+    {
+        if (c == '\\') { path.append('/'); } elif (c == ' ') { path += "%20"; } else { path.append(c); };
+    };
+    string url = string.format("vscode://file/{}:{}", path, d.funcs[f].line);
+    SDL_OpenURL(url.cstr());
+};
+
+// A click at (px, py) with button 1 (left), 2 (middle) or 3 (right), once or more (clicks): what the last frame
+// drew there.
+void click(State &s, Data &d, f32 px, f32 py, u8 which, u8 clicks)
 {
     if (which == 1 && grabScrollbar(s.scroll, px, py)) { return; };
     if (which == 2) { s.locked = false; return; };                              // a middle click unlocks the heat map
@@ -1276,6 +1290,7 @@ void click(State &s, Data &d, f32 px, f32 py, u8 which)
         s.scroll.panes[cast<i32>(Pane.methods)].first = 0;
     }
     elif (kind == HitKind.map && which == 1) { lockOn(s, index, -1); }          // locks onto it, even if locked already
+    elif ((kind == HitKind.mapMethod || kind == HitKind.func) && which == 1 && clicks >= 2) { openSource(d, index); }
     elif ((kind == HitKind.mapMethod || kind == HitKind.func) && which == 1) { lockOn(s, -1, index); }
     elif ((kind == HitKind.mapMethod || kind == HitKind.func) && which == 3) { toggleBreak(s, d, index); }
     elif (kind == HitKind.cont) { s.client.request("continue", d.lines); }
@@ -1451,7 +1466,7 @@ i32 main(array<string> args)
             elif (event.type == cast<u32>(SDL_EventType.mouse_button_up)) { s.scroll.dragging = -1; }
             elif (event.type == cast<u32>(SDL_EventType.mouse_button_down))
             {
-                click(s, d, event.button.x, event.button.y, event.button.button);
+                click(s, d, event.button.x, event.button.y, event.button.button, event.button.clicks);
                 lastRefresh = 0;
             }
             elif (event.type == cast<u32>(SDL_EventType.mouse_wheel))

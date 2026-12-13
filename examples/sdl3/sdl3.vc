@@ -239,6 +239,7 @@ extern bool SDL_RenderTexture(SDL_Renderer renderer, SDL_Texture texture, SDL_FR
 extern void SDL_DestroySurface(SDL_Surface surface);
 
 extern bool SDL_PollEvent(SDL_Event &event);  // true if it filled event
+extern bool SDL_OpenURL(rawptr url);           // url: a C string; opens it with whatever handles it (a browser, an editor)
 extern u64 SDL_GetTicks();                    // milliseconds since SDL_Init
 extern void SDL_Delay(u32 ms);
 

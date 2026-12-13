@@ -5,6 +5,9 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <map>
+namespace fs = std::filesystem;
 
 namespace viz {
 
@@ -466,9 +469,27 @@ void IrGen::emitReflection(const Module& m) {
     std::vector<std::string> table; // each reflect_type's initialiser, in id order
     auto cstr = [&](const std::string& global, const std::string& text) -> std::string {
         if (text.empty()) return "%vizc.arr zeroinitializer"; // the empty string: size 0, no buffer
-        out_ << global << " = private unnamed_addr constant [" << text.size() + 1 << " x i8] c\"" << text
+        std::string bytes; // '"', '\\' and anything unprintable as \XX
+        for (unsigned char c : text) {
+            if (c < 32 || c > 126 || c == '"' || c == '\\') {
+                const char* hex = "0123456789ABCDEF";
+                bytes += '\\';
+                bytes += hex[c >> 4];
+                bytes += hex[c & 15];
+            } else bytes += static_cast<char>(c);
+        }
+        out_ << global << " = private unnamed_addr constant [" << text.size() + 1 << " x i8] c\"" << bytes
              << "\\00\", align 1\n";
         return "%vizc.arr { i32 " + std::to_string(text.size()) + ", i32 " + std::to_string(text.size()) + ", ptr " + global + " }";
+    };
+    // A source file's full path, as a string constant shared by every method declared in it.
+    std::map<int, std::string> files;
+    auto filePath = [&](int file) -> std::string {
+        auto it = files.find(file);
+        if (it != files.end()) return it->second;
+        std::error_code ec;
+        std::string path = fs::absolute(diag_.fileName(file), ec).lexically_normal().string();
+        return files[file] = cstr("@vizc.rtsrc." + std::to_string(file), path);
     };
     // A function's parameters, as an array<reflect_param> constant named prefix.
     auto paramList = [&](const std::vector<Param>& ps, const std::string& prefix) -> std::string {
@@ -556,7 +577,8 @@ void IrGen::emitReflection(const Module& m) {
                     items += (i ? ", " : "") + std::string("%reflect_method { ") + cstr("@vizc.rtfn." + mid, fn.name) +
                              ", i32 " + std::to_string(heatId(fn)) + ", ptr " +
                              reflectName(fn.ret.type ? fn.ret.type : Type::voidTy()) + ", i1 " +
-                             (fn.ret.isRef ? "true" : "false") + ", " + paramList(fn.params, "@vizc.rtfp." + mid) + " }";
+                             (fn.ret.isRef ? "true" : "false") + ", " + paramList(fn.params, "@vizc.rtfp." + mid) + ", " +
+                             filePath(fn.loc.file) + ", i32 " + std::to_string(fn.loc.line) + " }";
                 }
                 std::string n = std::to_string(list.size());
                 out_ << "@vizc.rtf." << sid << " = private constant [" << n << " x %reflect_method] [" << items

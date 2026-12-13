@@ -85,12 +85,14 @@ void vizc_inspect_remove(const void* addr, const vizc_reflect_type* t) {
 
 /* ------------------------------------------------------------------ the server's state */
 
-typedef struct vizc_reflect_method { /* reflect_method: name, heat_map id, return type, returnsRef, params */
+typedef struct vizc_reflect_method { /* reflect_method: name, heat_map id, return type, returnsRef, params, file, line */
     vizc_str name;
     i32 id;
     const void* returnType;
     u8 returnsRef;
     vizc_arr_view params;
+    vizc_str file;
+    i32 line;
 } vizc_reflect_method;
 
 #define INSP_OUT_CAP (4 << 20)       /* the reply buffer, reserved once, never grown */
@@ -423,6 +425,10 @@ static void insp_funcs(void) {
                 out_text(".");
             }
             out_str(&m[j].name);
+            out_tab();
+            out_str(&m[j].file);
+            out_tab();
+            out_int(m[j].line);
             out_nl();
         }
     }
