@@ -564,43 +564,40 @@ SDL_Color heatColour(u8 heat)
     return rgb(cast<u8>(40 + h * 195 / 255), cast<u8>(190 - h * 150 / 255), cast<u8>(60 - h * 20 / 255));
 };
 
-// The heat map as a grid: a block per function, in id order, from green (cold) to red (hot). Hovering a block names
-// its function.
+// The heat map as a grid: a block per function, in id order, from green (cold) to red (hot). The blocks are as big as
+// they can be with every function in the panel. Hovering a block names its function.
 void drawHeatGrid(Ui &ui, State &s, Data &d, f32 x, f32 y, f32 w, f32 h)
 {
     string note = "build with --heatmap";
     if (s.heatCount > 0) { note = string.format("{} functions", d.heat.size()); };
-    // the function under the mouse, found from last frame's layout below
-    f32 block = 22.0;
-    f32 gap = 3.0;
-    f32 left = x + 10.0;
-    f32 top = y + 30.0;
-    i32 columns = cast<i32>((w - 20.0 + gap) / (block + gap));
+    i32 left = cast<i32>(x) + 10;
+    i32 top = cast<i32>(y) + 30;
+    i32 wide = cast<i32>(w) - 20;
+    i32 high = cast<i32>(h) - 38;
+    i32 step = 25;                       // from one block to the next, in pixels
+    while (step > 1 && (wide / step) * (high / step) < d.heat.size()) { step -= 1; };
+    i32 gap = 3;
+    if (step < 4) { gap = 0; } elif (step < 10) { gap = 1; } elif (step < 16) { gap = 2; };
+    i32 columns = wide / step;
     if (columns < 1) { columns = 1; };
+    f32 block = cast<f32>(step - gap);
     i32 hovered = -1;
-    iterate<i, heat> d.heat
+    if (inside(ui.mouseX, ui.mouseY, cast<f32>(left), cast<f32>(top), cast<f32>(columns * step), cast<f32>(high)))
     {
-        f32 bx = left + cast<f32>(i % columns) * (block + gap);
-        f32 by = top + cast<f32>(i / columns) * (block + gap);
-        if (inside(ui.mouseX, ui.mouseY, bx, by, block, block)) { hovered = i; };
+        hovered = (cast<i32>(ui.mouseY) - top) / step * columns + (cast<i32>(ui.mouseX) - left) / step;
     };
-    if (hovered >= 0)
+    iterate<i, f&> d.funcs
     {
-        iterate<i, f&> d.funcs
-        {
-            if (f.id == hovered) { note = f.name; };
-        };
+        if (hovered >= 0 && f.id == hovered) { note = f.name; };
     };
     panel(ui, "Heat map", note, x, y, w, h);
     iterate<i, heat> d.heat
     {
-        f32 bx = left + cast<f32>(i % columns) * (block + gap);
-        f32 by = top + cast<f32>(i / columns) * (block + gap);
-        if (by + block <= y + h - 4.0)
-        {
-            fill(ui, bx, by, block, block, heatColour(heat));
-            if (i == hovered) { outline(ui, bx - 1.0, by - 1.0, block + 2.0, block + 2.0, rgb(240, 240, 255)); };
-        };
+        f32 bx = cast<f32>(left + i % columns * step);
+        f32 by = cast<f32>(top + i / columns * step);
+        if (by + block > y + h - 4.0) { break; };                // a tiny window
+        fill(ui, bx, by, block, block, heatColour(heat));
+        if (i == hovered) { outline(ui, bx - 1.0, by - 1.0, block + 2.0, block + 2.0, rgb(240, 240, 255)); };
     };
 };
 
