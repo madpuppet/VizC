@@ -40,5 +40,12 @@ paused: frame held true
   thread 0 main: paused
 step: one frame true
 resumed: frames moving true
+  ok
+break: frame held true
+  thread 0 main stopped at tick true, in main tick
+  thread 0 main: breakpoint
+  ok
+continued: frames moving true
+halted after: 0
   error unknown request 'bogus'
 done 0

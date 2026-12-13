@@ -1198,6 +1198,8 @@ typedef struct vizc_pointer {
     const void* type;
 } vizc_pointer;
 
+#define VIZC_STACK_MAX 128
+
 /* Starts laid out like VIZC's thread_context: i32 index; u32 os_id; string name; pointer user; VIZC only ever
    has a reference to one, so the runtime's own fields can follow: what the thread is waiting in, for the live
    inspector, and the link in the list of every context. */
@@ -1210,6 +1212,12 @@ typedef struct vizc_thread_ctx {
     const void* waitOn;     /* the mutex, semaphore or thread record waited on */
     i32 finished;           /* a thread VIZC started that has returned */
     struct vizc_thread_ctx* nextCtx;
+    /* --profile: the VIZC functions running on this thread, by id, outermost first, for the live inspector's call
+       stacks. depth counts them all; only the first VIZC_STACK_MAX are kept. */
+    i32 depth;
+    i32 stack[VIZC_STACK_MAX];
+    i32 halted;             /* stopped at a breakpoint, until the live inspector says to continue */
+    i32 breakId;            /* the function it stopped in */
 } vizc_thread_ctx;
 
 typedef struct vizc_thread_rec {
@@ -1494,9 +1502,15 @@ u32* vizc_call_work;
    called on any thread (the live inspector's does), so the entries are read and written atomically. */
 vizc_arr vizc_spike_map;
 
-/* Before main, with --profile: count zeroed entries in both. */
+/* --profile: one byte per function, set by the live inspector for a breakpoint there. */
+u8* vizc_break_map;
+static void rt_break_hit(vizc_thread_ctx* c, i32 id);
+
+/* Before main, with --profile: count zeroed entries in each. */
 void vizc_profile_init(i32 count) {
     if (count <= 0) return;
+    vizc_threads_init(); /* for the call stacks */
+    vizc_break_map = (u8*)HeapAlloc(GetProcessHeap(), 8 /* HEAP_ZERO_MEMORY */, (usize)count);
     i64* work = (i64*)HeapAlloc(GetProcessHeap(), 8 /* HEAP_ZERO_MEMORY */, (usize)count * 8);
     void* shown = HeapAlloc(GetProcessHeap(), 8, (usize)count * 8);
     u32* calls = (u32*)HeapAlloc(GetProcessHeap(), 8, (usize)count * 4);
@@ -1511,6 +1525,27 @@ void vizc_profile_init(i32 count) {
     vizc_call_work = calls;
     vizc_spike_map.data = spikes;
     vizc_spike_map.size = vizc_spike_map.capacity = count;
+}
+
+i64 vizc_timer_now(void);
+
+/* --profile: at the start of every function. Counts the call, puts it on the thread's call stack, stops there if the
+   inspector has a breakpoint on it, and returns the time, for vizc_profile_exit. */
+i64 vizc_profile_enter(i32 id) {
+    if (vizc_call_work) __atomic_fetch_add(&vizc_call_work[id], 1, __ATOMIC_RELAXED);
+    vizc_thread_ctx* c = vizc_thread_current();
+    if (c->depth >= 0 && c->depth < VIZC_STACK_MAX) c->stack[c->depth] = id;
+    ++c->depth;
+    if (vizc_break_map && __atomic_load_n(&vizc_break_map[id], __ATOMIC_RELAXED)) rt_break_hit(c, id);
+    return vizc_timer_now();
+}
+
+/* --profile: at every return. Adds the time since vizc_profile_enter, atomically, since a function can run on several
+   threads at once, and takes the call off the thread's stack. */
+void vizc_profile_exit(i32 id, i64 start) {
+    if (vizc_profile_work) __atomic_fetch_add(&vizc_profile_work[id], vizc_timer_now() - start, __ATOMIC_RELAXED);
+    vizc_thread_ctx* c = rt_ctx_peek();
+    if (c && c->depth > 0) --c->depth;
 }
 
 void clear_spikes(void) {

@@ -575,6 +575,65 @@ static void rt_inspect_paused(void) {
     rt_wait_mark(0, 0);
 }
 
+/* A thread reached a function with a breakpoint: it waits there until the inspector says to continue. */
+static void rt_break_hit(vizc_thread_ctx* c, i32 id) {
+    c->breakId = id;
+    __atomic_store_n(&c->halted, 1, __ATOMIC_RELEASE);
+    rt_wait_mark("breakpoint", 0);
+    while (__atomic_load_n(&c->halted, __ATOMIC_ACQUIRE)) Sleep(2);
+    rt_wait_mark(0, 0);
+}
+
+/* Every thread stopped at a breakpoint goes on. */
+static void insp_continue(void) {
+    AcquireSRWLockExclusive(&rt_ctx_lock);
+    for (vizc_thread_ctx* c = rt_ctx_list; c; c = c->nextCtx) __atomic_store_n(&c->halted, 0, __ATOMIC_RELEASE);
+    ReleaseSRWLockExclusive(&rt_ctx_lock);
+}
+
+/* The threads stopped at a breakpoint, one line each: index, the function's id, its call stack's ids (outermost
+   first, space-separated, then " ..." if it was deeper than VIZC_STACK_MAX), name. */
+static void insp_halted(void) {
+    AcquireSRWLockExclusive(&rt_ctx_lock);
+    for (vizc_thread_ctx* c = rt_ctx_list; c; c = c->nextCtx) {
+        if (!__atomic_load_n(&c->halted, __ATOMIC_ACQUIRE)) continue;
+        out_int(c->index);
+        out_tab();
+        out_int(c->breakId);
+        out_tab();
+        i32 depth = c->depth < VIZC_STACK_MAX ? c->depth : VIZC_STACK_MAX;
+        for (i32 i = 0; i < depth; ++i) {
+            if (i) out_text(" ");
+            out_int(c->stack[i]);
+        }
+        if (c->depth > VIZC_STACK_MAX) out_text(" ...");
+        out_tab();
+        out_safe(c->name.data, c->name.size);
+        out_nl();
+    }
+    ReleaseSRWLockExclusive(&rt_ctx_lock);
+}
+
+/* "break <id>" or "unbreak <id>": sets or clears a breakpoint. */
+static void insp_break(const char* line, i32 n, i32 from, u8 on) {
+    i32 id = 0;
+    for (i32 i = from; i < n; ++i)
+        if (line[i] >= '0' && line[i] <= '9') id = id * 10 + (line[i] - '0');
+    if (!vizc_break_map || id >= vizc_profile_map.size) {
+        out_text("error build with --profile for breakpoints\n");
+        return;
+    }
+    __atomic_store_n(&vizc_break_map[id], on, __ATOMIC_RELEASE);
+    out_text("ok\n");
+}
+
+/* The inspector went: no breakpoints, and nothing stopped at one. */
+static void insp_clear_breaks(void) {
+    if (vizc_break_map)
+        for (i32 i = 0; i < vizc_profile_map.size; ++i) __atomic_store_n(&vizc_break_map[i], 0, __ATOMIC_RELEASE);
+    insp_continue();
+}
+
 static i32 word_is(const char* line, i32 n, const char* word) {
     i32 i = 0;
     for (; word[i]; ++i)
@@ -595,6 +654,13 @@ static void insp_request(const char* line, i32 n) {
         out_text("ok\n");
     }
     else if (word_is(line, n, "calls")) insp_calls();
+    else if (word_is(line, n, "halted")) insp_halted();
+    else if (word_is(line, n, "break")) insp_break(line, n, 6, 1);
+    else if (word_is(line, n, "unbreak")) insp_break(line, n, 8, 0);
+    else if (word_is(line, n, "continue")) {
+        insp_continue();
+        out_text("ok\n");
+    }
     else if (word_is(line, n, "heap")) insp_heap();
     else if (word_is(line, n, "values")) {
         i32 depth = 0;
@@ -660,6 +726,7 @@ static u32 __stdcall insp_main(void* unused) {
         DisconnectNamedPipe(pipe);
         CloseHandle(pipe);
         __atomic_store_n(&vizc_inspect_pause, 0, __ATOMIC_RELEASE); /* the inspector went: don't stay paused */
+        insp_clear_breaks();
     }
 }
 

@@ -7,13 +7,16 @@
 //   - its heat map (--heatmap), with the Heat map button or h: the whole window as a quad for each struct, with a quad
 //     for each of its methods inside, from green (cold) to red (hot). Pointing at one lists the struct's methods on the
 //     right, which the wheel scrolls. A left click locks
-//     what's under the mouse, so it stays while the mouse moves, and a right click unlocks it;
+//     what's under the mouse, so it stays while the mouse moves, and Escape or a middle click unlocks it;
+//   - breakpoints (--profile): right-click a method, in the heat map or a list, and the next thread to call it stops
+//     there, with its call stack shown, until Continue (or c);
 //   - its functions' heat (--heatmap), and time per frame in microseconds, longest frame so far and calls per frame
 //     (--profile), slowest first. Clear spikes starts the longest frames again.
 // Pause holds the program in its next vizc_frame() call, Step lets one frame run, Next switches program.
 // The wheel scrolls the list under the mouse, as does dragging its scrollbar. Clicking a heading of a list of functions
 // sorts it by that column: time, spike, count or name.
-// Keys: space pauses or resumes, s steps, h shows or hides the heat map, n switches program, Escape quits.
+// Keys: space pauses or resumes, s steps, c continues from a breakpoint, h shows or hides the heat map, n switches
+// program, Escape unlocks the heat map.
 //
 //   inspector [pid]          attach to that program (default: the first one found), and follow the next if it ends
 //   inspector --heatmap [pid]  start with the heat map
@@ -128,7 +131,7 @@ void padLeft(string &s, i32 width, string &out)
 
 // ------------------------------------------------------------------ clicks
 
-enum HitKind { node, pause, step, next, watch, view, spikes, sort, map, mapMethod };
+enum HitKind { node, pause, step, next, watch, view, spikes, sort, map, mapMethod, func, cont };
 
 // Somewhere the last frame drew that a click does something.
 struct Hit
@@ -171,7 +174,7 @@ f32 panel(Ui &ui, string &heading, string &note, f32 x, f32 y, f32 w, f32 h)
 
 // ------------------------------------------------------------------ scrolling
 
-enum Pane { threads, heap, values, watches, functions, methods };
+enum Pane { threads, heap, values, watches, functions, methods, stack };
 
 // A list's scrolling, and where it was last drawn.
 struct Scroller
@@ -191,7 +194,7 @@ struct Scroller
 
 struct Scrolling
 {
-    array<Scroller, 6> panes;            // by Pane
+    array<Scroller, 7> panes;            // by Pane
     i32 dragging = -1;                   // the one whose scrollbar is held
     f32 grabbed;                         // how far down the thumb it's held
 };
@@ -295,6 +298,16 @@ struct HeatGroup
 // What the lists of functions are sorted by.
 enum SortBy { time, spike, calls, name };
 
+// A thread stopped at a breakpoint.
+struct Halt
+{
+    i32 thread;
+    string name;
+    i32 func;                            // where, in Data.funcs (-1: not known)
+    array<i32> stack;                    // the calls it's in, in Data.funcs, outermost first
+    bool deeper;                         // there were more than the runtime keeps
+};
+
 // The connection and the latest replies' scalars.
 struct State
 {
@@ -318,8 +331,11 @@ struct State
     array<HeatGroup> groups;             // the ones with the most methods first
     i32 group;                           // what's highlighted there, and stays so until something else is (-1: none)
     i32 method;                          // in Data.funcs (-1: the whole struct)
-    bool locked;                         // a left click on the heat map keeps them as they are, until a right click
+    bool locked;                         // a left click on the heat map keeps them as they are, until Escape
     bool jumped;                         // a click has just locked onto something else
+    array<bool> breakOn;                 // by function, in Data.funcs: a breakpoint there
+    array<i32> byId;                     // a function's id to where it is in Data.funcs
+    array<Halt> halts;                   // the threads stopped at a breakpoint
     i32 profileSamples;                  // refreshes added into Data.tickSums since the times were shown
     u64 profileTime;
 };
@@ -354,9 +370,18 @@ void groupFuncs(State &s, Data &d)
     s.method = -1;
     s.locked = false;
     s.scroll.panes[cast<i32>(Pane.methods)].first = 0;
+    s.breakOn.clear();
+    s.byId.clear();
+    s.halts.clear();
     hashtable<i32> found;
     iterate<i, f&> d.funcs
     {
+        s.breakOn.append(false);
+        if (f.id >= 0)
+        {
+            while (s.byId.size() <= f.id) { s.byId.append(-1); };
+            s.byId[f.id] = i;
+        };
         string owner = "(functions)";    // a method's name is struct.method
         iterate<j, b> f.name
         {
@@ -410,6 +435,46 @@ bool attach(State &s, Data &d)
     return true;
 };
 
+// Where the function with that id is in Data.funcs (-1: none).
+i32 funcIndex(State &s, i64 id)
+{
+    if (id < 0 || id >= cast<i64>(s.byId.size())) { return -1; };
+    return s.byId[cast<i32>(id)];
+};
+
+// The threads stopped at a breakpoint, from a "halted" reply.
+void parseHalts(State &s, array<string> &lines)
+{
+    s.halts.clear();
+    array<string> parts;
+    array<string> ids;
+    iterate<i, line&> lines
+    {
+        split_text(line, 9, parts);
+        if (parts.size() < 3) { continue; };
+        Halt h;
+        h.thread = cast<i32>(parse_i64(parts[0]));
+        h.func = funcIndex(s, parse_i64(parts[1]));
+        if (parts.size() > 3) { h.name = parts[3]; };
+        split_text(parts[2], 32, ids);
+        iterate<j, t&> ids
+        {
+            if (t.hash() == "...".hash()) { h.deeper = true; } elif (t.size() > 0) { h.stack.append(funcIndex(s, parse_i64(t))); };
+        };
+        s.halts.append(h);
+    };
+};
+
+// Sets or clears a breakpoint on a function, in Data.funcs.
+void toggleBreak(State &s, Data &d, i32 f)
+{
+    if (f < 0 || f >= s.breakOn.size() || s.profileCount == 0) { return; };
+    s.breakOn[f] = !s.breakOn[f];
+    string req = string.format("unbreak {}", d.funcs[f].id);
+    if (s.breakOn[f]) { req = string.format("break {}", d.funcs[f].id); };
+    s.client.request(req, d.lines);
+};
+
 // Asks for everything again; false once the program has gone.
 bool refresh(State &s, Data &d, u64 now)
 {
@@ -450,6 +515,11 @@ bool refresh(State &s, Data &d, u64 now)
         d.callsShown.set_size(d.calls.size());
     };
     iterate<i, c> d.calls { d.callSums[i] += c; };
+    if (s.profileCount > 0)
+    {
+        if (!s.client.request("halted", d.lines)) { return false; };
+        parseHalts(s, d.lines);
+    };
     s.profileSamples += 1;
     if (now - s.profileTime >= 500 && s.profileSamples > 0 && s.tps > 0)
     {
@@ -510,9 +580,20 @@ void drawHeader(Ui &ui, State &s, Data &d, f32 width)
     {
         string state = "running";
         if (s.paused) { state = "PAUSED"; stateColour = rgb(255, 180, 90); };
+        if (s.halts.size() > 0)
+        {
+            string where = "?";
+            if (s.halts[0].func >= 0) { where = d.funcs[s.halts[0].func].name; };
+            state = string.format("STOPPED in {}, thread #{}", where, s.halts[0].thread);
+            if (s.halts.size() > 1) { state += string.format(" (and {} more)", s.halts.size() - 1); };
+            stateColour = rgb(240, 110, 240);
+        };
         line = string.format("{}   pid {}   frame {}   {:.0f} fps   {}", s.program, s.pid, s.frame, s.fps, state);
+        if (s.halts.size() > 0) { line = string.format("{}   {}", s.program, state); };   // room for where
     };
-    text(ui, line, 200.0, 15.0, stateColour, cast<i32>((width - 630.0 - 200.0) / ui.charW));       // up to the buttons
+    f32 buttons = 630.0;
+    if (s.halts.size() > 0) { buttons = 760.0; };
+    text(ui, line, 200.0, 15.0, stateColour, cast<i32>((width - buttons - 200.0) / ui.charW));     // up to the buttons
     if (s.client.connected())
     {
         f32 x = width - 14.0 - 110.0 - 110.0 - 140.0;
@@ -520,6 +601,7 @@ void drawHeader(Ui &ui, State &s, Data &d, f32 width)
         if (s.heatView) { viewLabel = "Overview"; };
         button(ui, d.hits, viewLabel, HitKind.view, x - 110.0, 11.0, 100.0);
         if (s.profileCount > 0) { button(ui, d.hits, "Clear spikes", HitKind.spikes, x - 240.0, 11.0, 120.0); };
+        if (s.halts.size() > 0) { button(ui, d.hits, "Continue", HitKind.cont, x - 370.0, 11.0, 120.0); };
         string pauseLabel = "Pause";
         if (s.paused) { pauseLabel = "Resume"; };
         button(ui, d.hits, pauseLabel, HitKind.pause, x, 11.0, 100.0);
@@ -781,8 +863,16 @@ void drawHeadings(Ui &ui, State &s, Data &d, f32 x, f32 y)
     };
 };
 
+// A breakpoint's mark: a small magenta square.
+void breakMark(Ui &ui, f32 x, f32 y)
+{
+    fill(ui, x - 1.0, y - 1.0, 9.0, 9.0, rgb(20, 10, 24));
+    fill(ui, x, y, 7.0, 7.0, rgb(240, 90, 240));
+};
+
 void drawRow(Ui &ui, State &s, FuncRow &r, f32 x, f32 y, f32 w)
 {
+    if (r.id >= 0 && r.id < s.breakOn.size() && s.breakOn[r.id]) { breakMark(ui, x + 2.0, y + 5.0); };
     f32 barW = 40.0;
     fill(ui, x + 10.0, y + 2.0, barW, ui.rowH - 4.0, rgb(28, 30, 48));
     fill(ui, x + 10.0, y + 2.0, barW * cast<f32>(cast<i32>(r.heat)) / 255.0, ui.rowH - 4.0, heatColour(r.heat));
@@ -821,7 +911,12 @@ void drawFunctions(Ui &ui, State &s, Data &d, f32 x, f32 y, f32 w, f32 h)
     iterate<i, r&> rows
     {
         i32 row = i - list.first;
-        if (row >= 0 && row < list.fit) { drawRow(ui, s, r, x, top + cast<f32>(row) * ui.rowH, w - barWidth()); };
+        if (row >= 0 && row < list.fit)
+        {
+            f32 ry = top + cast<f32>(row) * ui.rowH;
+            drawRow(ui, s, r, x, ry, w - barWidth());
+            d.hits.append({ HitKind.func, r.id, x, ry, w - barWidth(), ui.rowH });     // right-click: a breakpoint
+        };
     };
 };
 
@@ -940,6 +1035,10 @@ i32 drawGroup(Ui &ui, State &s, Data &d, i32 index)
             methodName(d, f, name);
             text(ui, name, bx + 3.0, by + 1.0, rgb(10, 12, 20), cast<i32>((bw - 4.0) / ui.charW));
         };
+        if (f < s.breakOn.size() && s.breakOn[f])
+        {
+            if (bw >= 10.0 && bh >= 10.0) { breakMark(ui, bx + bw - 9.0, by + 2.0); } else { fill(ui, bx, by, bw, bh, rgb(240, 90, 240)); };
+        };
         if (s.group == index && s.method == f)
         {
             outline(ui, bx - 1.0, by - 1.0, bw + 2.0, bh + 2.0, rgb(255, 255, 255));
@@ -975,6 +1074,8 @@ void drawDetails(Ui &ui, State &s, Data &d, bool moved, f32 x, f32 y, f32 w, f32
         f32 hintY = panel(ui, "Details", "", x, y, w, h);
         text(ui, "Point at a struct to see its methods.", x + 10.0, hintY, rgb(150, 155, 190), 0);
         text(ui, "Green hasn't run lately, and red ran this frame.", x + 10.0, hintY + ui.rowH, rgb(150, 155, 190), 0);
+        text(ui, "Click to lock onto one, Escape or middle-click to unlock.", x + 10.0, hintY + ui.rowH * 2.0, rgb(150, 155, 190), 0);
+        if (s.profileCount > 0) { text(ui, "Right-click a method for a breakpoint.", x + 10.0, hintY + ui.rowH * 3.0, rgb(150, 155, 190), 0); };
         return;
     };
     HeatGroup &g := s.groups[s.group];
@@ -1001,7 +1102,7 @@ void drawDetails(Ui &ui, State &s, Data &d, bool moved, f32 x, f32 y, f32 w, f32
     if (s.locked)
     {
         if (s.method >= 0) { methodName(d, s.method, chosen); chosen = "Locked on " + chosen; } else { chosen = "Locked on " + g.name; };
-        chosen += " (right-click to unlock)";
+        chosen += " (Escape or middle-click to unlock)";
         colour = rgb(110, 200, 255);
     };
     text(ui, chosen, x + 10.0, top, colour, chars);
@@ -1034,6 +1135,55 @@ void drawDetails(Ui &ui, State &s, Data &d, bool moved, f32 x, f32 y, f32 w, f32
             outline(ui, x + 2.0, ry, w - 4.0, ui.rowH, rgb(255, 225, 120));
         };
         drawRow(ui, s, r, x, ry, w);
+        d.hits.append({ HitKind.func, r.id, x, ry, w, ui.rowH });   // click: lock onto it; right-click: a breakpoint
+    };
+};
+
+// The threads stopped at a breakpoint, and the calls each is in, innermost first.
+void drawStack(Ui &ui, State &s, Data &d, f32 x, f32 y, f32 w, f32 h)
+{
+    f32 top = panel(ui, "Call stack", "click to find, right-click for a breakpoint", x, y, w, h);
+    array<string> texts;
+    array<i32> funcs;                    // in Data.funcs (-1: a thread's line)
+    iterate<i, t&> s.halts
+    {
+        string where = "?";
+        if (t.func >= 0) { where = d.funcs[t.func].name; };
+        texts.append(string.format("Thread #{} {} stopped in {}", t.thread, t.name, where));
+        funcs.append(-1);
+        if (t.deeper) { texts.append("  ... (the deepest calls aren't kept)"); funcs.append(-1); };
+        i32 n = t.stack.size();
+        iterate<j, f> t.stack
+        {
+            i32 inner = t.stack[n - 1 - j];
+            string name = "?";
+            if (inner >= 0) { name = d.funcs[inner].name; };
+            texts.append("  " + name);
+            funcs.append(inner);
+        };
+    };
+    Scroller &list := scrollList(ui, s.scroll, Pane.stack, texts.size(), top, x, y, w, h);
+    w -= barWidth();
+    i32 chars = cast<i32>((w - 20.0) / ui.charW);
+    iterate<i, line&> texts
+    {
+        i32 row = i - list.first;
+        if (row < 0 || row >= list.fit) { continue; };
+        f32 ry = top + cast<f32>(row) * ui.rowH;
+        i32 f = funcs[i];
+        SDL_Color c = rgb(200, 205, 230);
+        if (f < 0) { c = rgb(240, 110, 240); }
+        else
+        {
+            if (f == s.method)
+            {
+                fill(ui, x + 2.0, ry, w - 4.0, ui.rowH, rgb(62, 58, 40));
+                outline(ui, x + 2.0, ry, w - 4.0, ui.rowH, rgb(255, 225, 120));
+            };
+            if (f < s.breakOn.size() && s.breakOn[f]) { breakMark(ui, x + 2.0, ry + 5.0); };
+            d.hits.append({ HitKind.func, f, x, ry, w, ui.rowH });
+        };
+        text(ui, line, x + 10.0, ry, c, chars);
     };
 };
 
@@ -1068,7 +1218,13 @@ void drawHeatView(Ui &ui, State &s, Data &d, f32 x, f32 y, f32 w, f32 h)
             s.method = overMethod;
         };
     };
-    drawDetails(ui, s, d, moved, x + mapW + 10.0, y, detailW, h);
+    if (s.halts.size() > 0)
+    {
+        f32 detailH = whole(h * 0.55);
+        drawDetails(ui, s, d, moved, x + mapW + 10.0, y, detailW, detailH - 5.0);
+        drawStack(ui, s, d, x + mapW + 10.0, y + detailH + 5.0, detailW, h - detailH - 5.0);
+    }
+    else { drawDetails(ui, s, d, moved, x + mapW + 10.0, y, detailW, h); };
 };
 
 void drawWaiting(Ui &ui, Data &d, f32 x, f32 y)
@@ -1080,11 +1236,26 @@ void drawWaiting(Ui &ui, Data &d, f32 x, f32 y)
 
 // ------------------------------------------------------------------ input
 
-// A click at (px, py) with button 1 (left) or 3 (right): what the last frame drew there.
+// Locks the heat map onto a function (in Data.funcs), or a struct's quad (method -1).
+void lockOn(State &s, i32 group, i32 method)
+{
+    if (method >= 0)
+    {
+        iterate<i, g&> s.groups { iterate<j, f> g.funcs { if (f == method) { group = i; }; }; };
+    };
+    if (group < 0) { return; };
+    if (group != s.group || method < 0) { s.scroll.panes[cast<i32>(Pane.methods)].first = 0; };
+    s.jumped = group != s.group || method != s.method;
+    s.group = group;
+    s.method = method;
+    s.locked = true;
+};
+
+// A click at (px, py) with button 1 (left), 2 (middle) or 3 (right): what the last frame drew there.
 void click(State &s, Data &d, f32 px, f32 py, u8 which)
 {
     if (which == 1 && grabScrollbar(s.scroll, px, py)) { return; };
-    if (which == 3 && s.heatView) { s.locked = false; return; };                  // a right click unlocks the heat map
+    if (which == 2) { s.locked = false; return; };                              // a middle click unlocks the heat map
     HitKind kind = HitKind.node;
     i32 index = -1;
     iterate<i, h&> d.hits
@@ -1104,21 +1275,10 @@ void click(State &s, Data &d, f32 px, f32 py, u8 which)
         s.scroll.panes[cast<i32>(Pane.functions)].first = 0;
         s.scroll.panes[cast<i32>(Pane.methods)].first = 0;
     }
-    elif ((kind == HitKind.map || kind == HitKind.mapMethod) && which == 1)     // locks onto it, even if locked already
-    {
-        i32 group = index;
-        i32 method = -1;
-        if (kind == HitKind.mapMethod)
-        {
-            method = index;
-            iterate<i, g&> s.groups { iterate<j, f> g.funcs { if (f == index) { group = i; }; }; };
-        };
-        if (group != s.group || method < 0) { s.scroll.panes[cast<i32>(Pane.methods)].first = 0; };
-        s.jumped = group != s.group || method != s.method;
-        s.group = group;
-        s.method = method;
-        s.locked = true;
-    }
+    elif (kind == HitKind.map && which == 1) { lockOn(s, index, -1); }          // locks onto it, even if locked already
+    elif ((kind == HitKind.mapMethod || kind == HitKind.func) && which == 1) { lockOn(s, -1, index); }
+    elif ((kind == HitKind.mapMethod || kind == HitKind.func) && which == 3) { toggleBreak(s, d, index); }
+    elif (kind == HitKind.cont) { s.client.request("continue", d.lines); }
     elif (kind == HitKind.view) { s.heatView = !s.heatView; }
     elif (kind == HitKind.next)
     {
@@ -1271,7 +1431,8 @@ i32 main(array<string> args)
             if (event.type == cast<u32>(SDL_EventType.quit)) { running = false; }
             elif (event.type == cast<u32>(SDL_EventType.key_down) && event.key.windowID == windowId)
             {
-                if (event.key.key == SDL_Keycode.escape) { running = false; }
+                if (event.key.key == SDL_Keycode.escape) { s.locked = false; }
+                elif (event.key.key == SDL_Keycode.c && s.client.connected()) { s.client.request("continue", lines); }
                 elif (event.key.key == SDL_Keycode.space && s.client.connected())
                 {
                     if (s.paused) { s.client.request("resume", lines); } else { s.client.request("pause", lines); };
@@ -1334,8 +1495,17 @@ i32 main(array<string> args)
             drawHeap(ui, s, d, 12.0, top + avail * 0.5 + 5.0, leftW, avail * 0.5 - 5.0);
             drawValues(ui, s, d, midX, top, midW, avail);
             f32 rightX = midX + midW + 10.0;
-            drawWatches(ui, s, d, rightX, top, rightW, avail * 0.3 - 5.0);
-            drawFunctions(ui, s, d, rightX, top + avail * 0.3 + 5.0, rightW, avail * 0.7 - 5.0);
+            if (s.halts.size() > 0)
+            {
+                drawStack(ui, s, d, rightX, top, rightW, avail * 0.4 - 5.0);
+                drawWatches(ui, s, d, rightX, top + avail * 0.4 + 5.0, rightW, avail * 0.2 - 10.0);
+                drawFunctions(ui, s, d, rightX, top + avail * 0.6 + 5.0, rightW, avail * 0.4 - 5.0);
+            }
+            else
+            {
+                drawWatches(ui, s, d, rightX, top, rightW, avail * 0.3 - 5.0);
+                drawFunctions(ui, s, d, rightX, top + avail * 0.3 + 5.0, rightW, avail * 0.7 - 5.0);
+            };
         }
         else { drawWaiting(ui, d, 40.0, 90.0); };
         SDL_RenderPresent(renderer);

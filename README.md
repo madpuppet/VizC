@@ -208,15 +208,24 @@ built with `--inspect` and shows, while it runs:
   a quad for each of its methods inside, from green (not run in the last 255 frames) to red (ran this frame). Functions
   outside structs share the quad called `(functions)`. Pointing at a struct lists its methods on the right, and pointing at a method also picks it out of the list. The list stays when the mouse leaves the quads, and the
   wheel scrolls it. A left click locks what's under the mouse, so it stays while the mouse moves (its outline turns blue);
-  another left click locks onto something else, and a right click unlocks it. **Overview** (or h) goes back.
+  another left click locks onto something else, and Escape or a middle click unlocks it. **Overview** (or h) goes back.
 * **Functions**: with `--heatmap`, each function's heat bar (as `heat_map`); with `--profile`, its time per frame in
   microseconds and its calls per frame (from `call_map`), averaged over half a second, slowest first, and its longest
   frame so far in microseconds (from `spike_map`). **Clear spikes** starts the longest frames again, for every function.
   Clicking a heading, here or in the heat map's list, sorts by time, spike (the longest frame), count or name.
+* **Breakpoints**: with `--profile`, right-click a method (a quad in the heat map, or a row in a list of functions) to
+  set a breakpoint, shown by a magenta square, and right-click it again to clear it. The next thread to call it stops
+  there, before the method runs, and the header says where. A **Call stack** panel lists each stopped thread with the
+  VIZC functions it's in, innermost first (click one to find it in the heat map). **Continue** (or c) lets every
+  stopped thread go on; with the breakpoint still set, the next call stops again. Other threads keep running, and the
+  values, heap and heat map can be looked at while it's stopped. Closing the inspector clears its breakpoints. The call
+  stack is kept by `--profile`'s hooks, so it has VIZC's names on any platform, and C code (or the first 128 calls
+  down, in very deep recursion) isn't in it. Time a thread spends stopped counts in its callers' times and spikes.
 * A list with more rows than fit has a **scrollbar** on its right, to drag, and the wheel scrolls the list under the mouse.
 * **Pause**, **Step** and **Resume**: a pause holds the thread that calls `vizc_frame()` in its next call, so a
   frame-based program stops between frames, where its values are steady; Step lets one frame run. Other threads
-  keep running. Closing the inspector resumes the program. (Keys: space, s; h shows the heat map, n switches program, Escape quits.)
+  keep running. Closing the inspector resumes the program. (Keys: space, s, c continues from a breakpoint; h shows the heat map, n switches program, Escape unlocks the
+  heat map.)
 
 ```
 powershell -ExecutionPolicy Bypass -File examples\sdl3\build.ps1 -Inspect -Run 600   # bouncing_quad for 10 minutes
@@ -261,6 +270,9 @@ programs, sending requests, parsing each reply), which the inspector and `tests\
 | `calls` | One line: `call_map` (calls in the last frame), by id, separated by spaces |
 | `spikes` | One line: `spike_map` (ticks in the longest frame so far), by id, separated by spaces |
 | `clear_spikes` | `ok`, after starting `spike_map` again at 0 |
+| `break id`, `unbreak id` | `ok`, after setting or clearing a breakpoint on that function (needs `--profile`) |
+| `halted` | Per thread stopped at a breakpoint: `index`, the function's `id`, the ids of the functions it's in (outermost first, separated by spaces, then `...` if there were more than 128), `name` |
+| `continue` | `ok`, after letting every thread stopped at a breakpoint go on |
 | `heap` | `count`, `bytes`, `type` per type of live `new` object |
 | `values [depth]` | The value tree, depth first, at most `depth` levels (default 8): `depth`, `kind` (`c` if its children follow, `-` for a leaf), `name`, `type` (`&T` for a reference), `value`. Sections `globals`, `watched` and `heap` are at depth 0. Strings are quoted and escaped, at most 200 bytes; arrays and hashtables show at most 64 items |
 | `pause`, `resume`, `step` | `ok` |

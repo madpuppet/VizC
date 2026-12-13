@@ -212,8 +212,7 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
     if (m.usesSpikeMap) // the runtime's spike_map, like profile_map
         out_ << "@vizc_spike_map = external global { i32, i32, ptr }, align 8\n";
     if (profile_) // the current frame's totals, one i64 per function
-        out_ << "@vizc_profile_work = external global ptr, align 8\n@vizc_call_work = external global ptr, align 8\n"
-                "declare i64 @vizc_timer_now()\n";
+        out_ << "declare i64 @vizc_profile_enter(i32)\ndeclare void @vizc_profile_exit(i32, i64)\n";
     usesNew_ = m.usesNew;
     usesSync_ = m.usesSync;
     if (usesSync_)
@@ -410,15 +409,10 @@ std::string IrGen::reflectName(const Type* t) const {
            std::to_string(it == reflectIds_.end() ? 0 : it->second) + ")";
 }
 
-// --profile: work[id] += now - entry time, atomically, since a function can run on several threads at once.
+// --profile: the runtime adds the time since entry to the function's total, and takes it off the thread's call stack.
 void IrGen::emitProfileExit() {
     if (profileStart_.empty()) return;
-    std::string now = tmp(), d = tmp(), buf = tmp(), slot = tmp(), old = tmp();
-    body_ << "  " << now << " = call i64 @vizc_timer_now()\n"
-          << "  " << d << " = sub i64 " << now << ", " << profileStart_ << "\n"
-          << "  " << buf << " = load ptr, ptr @vizc_profile_work, align 8\n"
-          << "  " << slot << " = getelementptr inbounds i64, ptr " << buf << ", i64 " << profileId_ << "\n"
-          << "  " << old << " = atomicrmw add ptr " << slot << ", i64 " << d << " monotonic, align 8\n";
+    body_ << "  call void @vizc_profile_exit(i32 " << profileId_ << ", i64 " << profileStart_ << ")\n";
 }
 
 int IrGen::heatId(const FuncDecl& fn) const {
@@ -769,14 +763,10 @@ void IrGen::emitFunction(const FuncDecl& fn) {
     }
     // --heatmap: heat_map[id] = 255, through the runtime's buffer pointer.
     profileStart_.clear();
-    if (int id = heatId(fn); id >= 0 && profile_) { // --profile: the time at entry
-        profileStart_ = tmp();
-        body_ << "  " << profileStart_ << " = call i64 @vizc_timer_now()\n";
+    if (int id = heatId(fn); id >= 0 && profile_) { // --profile: counts the call, puts it on the thread's call
+        profileStart_ = tmp();                         // stack, stops at a breakpoint, and gives the time at entry
+        body_ << "  " << profileStart_ << " = call i64 @vizc_profile_enter(i32 " << id << ")\n";
         profileId_ = id;
-        std::string buf = tmp(), slot = tmp(), old = tmp(); // and one more call this frame
-        body_ << "  " << buf << " = load ptr, ptr @vizc_call_work, align 8\n"
-              << "  " << slot << " = getelementptr inbounds i32, ptr " << buf << ", i64 " << id << "\n"
-              << "  " << old << " = atomicrmw add ptr " << slot << ", i32 1 monotonic, align 4\n";
     }
     if (int id = heatId(fn); id >= 0 && heat_) {
         std::string buf = tmp(), slot = tmp();

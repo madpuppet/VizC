@@ -1,7 +1,8 @@
 // flags: --inspect --heatmap --profile
 // --inspect: the program serves the live inspector on \\.\pipe\vizc-<pid>-<program>. Here a thread of the program
 // itself is the client (lib/inspect_client.vc): it reads the status, threads, functions, heat map, the globals,
-// the inspect(x) values and the new objects, and pauses and steps the main thread at vizc_frame().
+// the inspect(x) values and the new objects, pauses and steps the main thread at vizc_frame(), and stops it at a
+// breakpoint.
 // Must print exactly inspect.expected.
 import "../../lib/inspect_client.vc";
 
@@ -140,6 +141,39 @@ struct Checker
         c.request("resume", lines);
         sleep_ms(50);
         print("resumed: frames moving {}\n", frameNow(c) > f3);
+
+        // A breakpoint on tick(): the main thread stops in it, with its call stack, until continue.
+        c.request(string.format("break {}", tickId), lines);
+        show(lines);
+        sleep_ms(50);
+        i64 b1 = frameNow(c);
+        sleep_ms(50);
+        print("break: frame held {}\n", frameNow(c) == b1);
+        c.request("halted", lines);
+        array<string> parts;
+        array<string> ids;
+        iterate<i, line&> lines
+        {
+            split_text(line, 9, parts);
+            if (parts.size() < 4) { continue; };
+            string stack;
+            split_text(parts[2], 32, ids);
+            iterate<j, id&> ids
+            {
+                iterate<k, f&> funcs { if (cast<i64>(f.id) == parse_i64(id)) { stack += " " + f.name; }; };
+            };
+            print("  thread {} {} stopped at tick {}, in{}\n", parts[0], parts[3], parse_i64(parts[1]) == cast<i64>(tickId), stack);
+        };
+        c.request("threads", lines);
+        inspect_parse_threads(lines, threads);
+        iterate<i, t&> threads { if (t.index == 0) { print("  thread {} {}: {}\n", t.index, t.name, t.state); }; };
+        c.request(string.format("unbreak {}", tickId), lines);
+        c.request("continue", lines);
+        show(lines);
+        sleep_ms(50);
+        print("continued: frames moving {}\n", frameNow(c) > b1);
+        c.request("halted", lines);
+        print("halted after: {}\n", lines.size());
 
         c.request("bogus", lines);
         show(lines);
