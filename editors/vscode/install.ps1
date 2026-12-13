@@ -20,12 +20,14 @@ $manifest = @"
     <Properties>
       <Property Id="Microsoft.VisualStudio.Code.Engine" Value="$($package.engines.vscode)" />
     </Properties>
+    <License>extension/LICENSE.txt</License>
   </Metadata>
   <Installation><InstallationTarget Id="Microsoft.VisualStudio.Code" /></Installation>
   <Dependencies />
   <Assets>
     <Asset Type="Microsoft.VisualStudio.Code.Manifest" Path="extension/package.json" Addressable="true" />
     <Asset Type="Microsoft.VisualStudio.Services.Content.Details" Path="extension/README.md" Addressable="true" />
+    <Asset Type="Microsoft.VisualStudio.Services.Content.License" Path="extension/LICENSE.txt" Addressable="true" />
   </Assets>
 </PackageManifest>
 "@
@@ -34,6 +36,7 @@ $contentTypes = @'
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Default Extension=".json" ContentType="application/json" />
   <Default Extension=".md" ContentType="text/markdown" />
+  <Default Extension=".txt" ContentType="text/plain" />
   <Default Extension=".vsixmanifest" ContentType="text/xml" />
 </Types>
 '@
@@ -48,6 +51,7 @@ try {
     foreach ($file in 'package.json', 'language-configuration.json', 'README.md', 'syntaxes/vizc.tmLanguage.json') {
         [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, "$PSScriptRoot\$file", "extension/$file") | Out-Null
     }
+    [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, (Resolve-Path "$PSScriptRoot\..\..\LICENSE"), 'extension/LICENSE.txt') | Out-Null
 } finally { $zip.Dispose() }
 Write-Host "Packed $vsix"
 
