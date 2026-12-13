@@ -7,7 +7,7 @@
 //   - its heat map (--heatmap), with the Heat map button or h: the whole window as a quad for each struct, with a quad
 //     for each of its methods inside, from green (cold) to red (hot). Pointing at one lists the struct's methods on the
 //     right, which the wheel scrolls. A left click locks
-//     what's highlighted, so it stays while the mouse moves, and a right click unlocks it;
+//     what's under the mouse, so it stays while the mouse moves, and a right click unlocks it;
 //   - its functions' heat (--heatmap), and time per frame in microseconds, longest frame so far and calls per frame
 //     (--profile), slowest first. Clear spikes starts the longest frames again.
 // Pause holds the program in its next vizc_frame() call, Step lets one frame run, Next switches program.
@@ -128,7 +128,7 @@ void padLeft(string &s, i32 width, string &out)
 
 // ------------------------------------------------------------------ clicks
 
-enum HitKind { node, pause, step, next, watch, view, spikes, sort, map };
+enum HitKind { node, pause, step, next, watch, view, spikes, sort, map, mapMethod };
 
 // Somewhere the last frame drew that a click does something.
 struct Hit
@@ -319,6 +319,7 @@ struct State
     i32 group;                           // what's highlighted there, and stays so until something else is (-1: none)
     i32 method;                          // in Data.funcs (-1: the whole struct)
     bool locked;                         // a left click on the heat map keeps them as they are, until a right click
+    bool jumped;                         // a click has just locked onto something else
     i32 profileSamples;                  // refreshes added into Data.tickSums since the times were shown
     u64 profileTime;
 };
@@ -899,6 +900,7 @@ i32 drawGroup(Ui &ui, State &s, Data &d, i32 index)
         i32 heat = cast<i32>(funcRow(d, f).heat);
         if (heat > hottest) { hottest = heat; };
     };
+    d.hits.append({ HitKind.map, index, g.x, g.y, g.w, g.h });  // before its methods', which win in click
     fill(ui, x, y, w, h, rgb(cast<u8>(26 + hottest * 44 / 255), cast<u8>(46 - hottest * 18 / 255), 40));
     f32 top = y + 2.0;
     if (h >= ui.rowH * 1.6 && w >= ui.charW * 3.0)
@@ -931,6 +933,7 @@ i32 drawGroup(Ui &ui, State &s, Data &d, i32 index)
         f32 bh = whole(top + cast<f32>(i / columns + 1) * down) - gap - by;
         fill(ui, bx, by, bw, bh, heatColour(funcRow(d, f).heat));
         if (inside(ui.mouseX, ui.mouseY, bx, by, bw + gap, bh + gap)) { under = f; };
+        d.hits.append({ HitKind.mapMethod, f, bx, by, bw + gap, bh + gap });            // for click
         if (bh >= ui.rowH && bw >= ui.charW * 6.0)               // there's room for its name
         {
             string name;
@@ -1055,7 +1058,8 @@ void drawHeatView(Ui &ui, State &s, Data &d, f32 x, f32 y, f32 w, f32 h)
             i32 under = drawGroup(ui, s, d, i);
             if (inside(ui.mouseX, ui.mouseY, g.x, g.y, g.w, g.h)) { overGroup = i; overMethod = under; };
         };
-        d.hits.append({ HitKind.map, 0, x, y, mapW, h });       // a left click there locks, see click
+        moved = s.jumped;
+        s.jumped = false;
         if (overGroup >= 0 && s.scroll.dragging < 0 && !s.locked)
         {
             moved = overGroup != s.group || overMethod != s.method;
@@ -1100,7 +1104,21 @@ void click(State &s, Data &d, f32 px, f32 py, u8 which)
         s.scroll.panes[cast<i32>(Pane.functions)].first = 0;
         s.scroll.panes[cast<i32>(Pane.methods)].first = 0;
     }
-    elif (kind == HitKind.map) { if (which == 1 && s.group >= 0) { s.locked = true; }; }
+    elif ((kind == HitKind.map || kind == HitKind.mapMethod) && which == 1)     // locks onto it, even if locked already
+    {
+        i32 group = index;
+        i32 method = -1;
+        if (kind == HitKind.mapMethod)
+        {
+            method = index;
+            iterate<i, g&> s.groups { iterate<j, f> g.funcs { if (f == index) { group = i; }; }; };
+        };
+        if (group != s.group || method < 0) { s.scroll.panes[cast<i32>(Pane.methods)].first = 0; };
+        s.jumped = group != s.group || method != s.method;
+        s.group = group;
+        s.method = method;
+        s.locked = true;
+    }
     elif (kind == HitKind.view) { s.heatView = !s.heatView; }
     elif (kind == HitKind.next)
     {
