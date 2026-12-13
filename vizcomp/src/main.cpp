@@ -5,10 +5,12 @@
 //   vizcomp a.vc ... --map                   ...and write the linker map, app.map
 //   vizcomp a.vc -o a.ll                     only produce LLVM IR
 //   vizcomp a.vc [b.vc ...] -o mylib.lib     build a static library (the .vc files and the runtime)
+//   vizcomp a.vc ... --dependancy            ...only if something it's built from has changed
 //
 // VIZC programs never link the C runtime. Each .vc file becomes a .ll file (in a temporary
 // folder unless --list is given), then clang compiles them with the VIZC runtime (runtime/vizrt.c) and links against
 // kernel32 only. The module that defines main also gets the exe's entry point.
+#include "Dependencies.h"
 #include "IrGen.h"
 #include "Lexer.h"
 #include "Parser.h"
@@ -71,6 +73,9 @@ static void usage() {
         "                      next to vizcomp.exe or in a folder above it)\n"
         "  --run [-- args...]  run the program if it built, with any arguments after --; vizcomp exits\n"
         "                      with the program's exit code\n"
+        "  --dependancy        (or --dependency) build only if something has changed since the last build: every\n"
+        "                      build writes <output>.dep, listing the options and the files it used (.vc files and\n"
+        "                      their imports, libraries, the runtime, clang and vizcomp itself)\n"
         "  -v                  print the clang command line\n"
         "  --tokens            print the token stream of the first source and stop\n");
 }
@@ -154,6 +159,7 @@ struct Timings {
 };
 
 static Timings* gTimings; // set in main; lives until main returns
+static Dependencies gDeps; // what this build reads, for <output>.dep
 
 // Compiles one .vc file to LLVM IR text. Returns false (after printing errors) on failure.
 static bool gDebug = false; // --debug: check every use of a reference
@@ -204,6 +210,7 @@ static void loadImports(Module& root, const std::string& rootPath, Diagnostics& 
         fs::path found;
         for (auto& p : tries) {
             std::error_code ec;
+            gDeps.input(p); // the ones that aren't there too: a file appearing there would be imported instead
             if (fs::is_regular_file(p, ec)) {
                 found = p;
                 break;
@@ -267,6 +274,7 @@ static void fillHeatCount(std::string& ir) {
 static bool compileToIr(const std::string& input, std::string& ir) {
     Timings& t = *gTimings;
     std::string src;
+    gDeps.input(input);
     if (!t.time(Read, [&] { return readFile(input, src); })) return false;
     Diagnostics diag(input);
     Lexer lexer(src, diag);
@@ -290,24 +298,25 @@ static bool compileToIr(const std::string& input, std::string& ir) {
     return true;
 }
 
-static fs::path selfDirectory() {
+// vizcomp's own program file.
+static fs::path selfPath() {
 #if defined(_WIN32)
     char buf[MAX_PATH * 4];
     DWORD n = GetModuleFileNameA(nullptr, buf, sizeof buf);
-    if (n > 0 && n < sizeof buf) return fs::path(buf).parent_path();
+    if (n > 0 && n < sizeof buf) return fs::path(buf);
 #else
     std::error_code ec;
     fs::path p = fs::read_symlink("/proc/self/exe", ec);
-    if (!ec) return p.parent_path();
+    if (!ec) return p;
 #endif
-    return fs::current_path();
+    return fs::current_path() / "vizcomp";
 }
 
 static std::string findRuntime(const std::string& explicitPath) {
     if (!explicitPath.empty()) return explicitPath;
     if (const char* env = std::getenv("VIZC_RUNTIME")) return env;
     // vizcomp.exe normally lives in bin\x64\<Config>, three levels below the repo root.
-    fs::path dir = selfDirectory();
+    fs::path dir = selfPath().parent_path();
     for (int i = 0; i < 5 && !dir.empty(); ++i) {
         fs::path candidate = dir / "runtime" / "vizrt.c";
         if (fs::exists(candidate)) return candidate.string();
@@ -424,6 +433,43 @@ static int runCommand(const std::vector<std::string>& args, bool verbose) {
     return std::system(cmd.c_str());
 }
 
+// Makes sure an output is on disk. The linker writes through a memory mapping, and Windows can start an exe from the
+// disk before those pages reach it: about one in 25 then crashed on its first instruction, and kept doing so.
+// It also settles the file's time, which <output>.dep records.
+static void flushFile(const fs::path& path) {
+#if defined(_WIN32)
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return;
+    FlushFileBuffers(h);
+    CloseHandle(h);
+#else
+    (void)path;
+#endif
+}
+
+static bool isCSource(const std::string& s) { return endsWith(s, ".c") || endsWith(s, ".cc") || endsWith(s, ".cpp"); }
+
+// Records the files that linking reads: libraries, objects and C files. A -l library is looked for in the -L folders
+// as the linker does; one that isn't in any of them is a system library, which isn't tracked.
+static void recordLinkInputs(const std::vector<std::string>& linkInputs) {
+    for (auto& in : linkInputs) {
+        if (in.rfind("-L", 0) == 0) continue;
+        if (in.rfind("-l", 0) != 0) {
+            if (isCSource(in)) gDeps.cSource(in);
+            else gDeps.input(in);
+            continue;
+        }
+        for (auto& dir : linkInputs) {
+            if (dir.rfind("-L", 0) != 0) continue;
+            fs::path lib = fs::path(dir.substr(2)) / (in.substr(2) + ".lib");
+            gDeps.input(lib);
+            std::error_code ec;
+            if (fs::exists(lib, ec)) break;
+        }
+    }
+}
+
 int main(int argc, char** argv) {
     Timings timings; // prints the phase timings when main returns
     gTimings = &timings;
@@ -434,6 +480,7 @@ int main(int argc, char** argv) {
         ~ReportOpt() { t.optLevel = level; }
     } reportOpt{timings, optLevel};
     bool dumpTokens = false, verbose = false, list = false, map = false, run = false;
+    bool onlyIfChanged = false; // --dependancy
     std::vector<std::string> runArgs; // --run -- a b c: the program's arguments
 
     for (int i = 1; i < argc; ++i) {
@@ -453,6 +500,7 @@ int main(int argc, char** argv) {
         else if (a == "--map") map = true;
         else if (a == "-v") verbose = true;
         else if (a == "--run") run = true;
+        else if (a == "--dependancy" || a == "--dependency") onlyIfChanged = true;
         else if (a == "--") { // everything after -- is for the program --run starts
             for (++i; i < argc; ++i) runArgs.push_back(argv[i]);
         }
@@ -495,6 +543,56 @@ int main(int argc, char** argv) {
         return diag.errorCount() ? 1 : 0;
     }
 
+    if (output.empty()) output = fs::path(vcFiles[0]).replace_extension(".exe").string();
+
+    // What the output depends on besides the files read: the options, with full paths (as well as the paths given, which
+    // messages in the program can show), so the same command in another folder isn't taken for the same build.
+    const std::string depFile = output + ".dep";
+    const std::string runtime = findRuntime(runtimePath);
+    {
+        auto pathOption = [](const std::string& opt, const std::string& path) {
+            std::error_code ec;
+            std::string full = fs::absolute(path, ec).lexically_normal().string();
+            gDeps.option(opt + path + (full == path ? "" : " (" + full + ")"));
+        };
+        std::error_code ec;
+        gDeps.option("-o " + fs::absolute(output, ec).lexically_normal().string());
+        for (auto& vc : vcFiles) pathOption("source ", vc);
+        for (auto& dir : gImportDirs) pathOption("-I", dir.string());
+        for (auto& in : linkInputs) {
+            if (in.rfind("-l", 0) == 0) gDeps.option(in);
+            else if (in.rfind("-L", 0) == 0) pathOption("-L", in.substr(2));
+            else pathOption("link ", in);
+        }
+        gDeps.option(optLevel);
+        gDeps.option(gDebug ? "--debug" : "--release");
+        gDeps.option(gDebugInfo == 1 ? "-g" : "-g0");
+        if (gHeatMap) gDeps.option("--heatmap");
+        if (gProfile) gDeps.option("--profile");
+        if (gInspect) gDeps.option("--inspect");
+        if (list) gDeps.option("--list");
+        if (map) gDeps.option("--map");
+        const char* envClang = std::getenv("VIZC_CLANG");
+        if (!clangPath.empty() || envClang) gDeps.option("--clang " + (clangPath.empty() ? std::string(envClang) : clangPath));
+        if (!runtime.empty()) pathOption("--runtime ", runtime);
+    }
+    // --dependancy: true if the last build is still good. Otherwise says why not.
+    auto upToDate = [&] {
+        if (!onlyIfChanged) return false;
+        std::string why = gDeps.staleReason(depFile);
+        std::fprintf(stderr, "vizcomp: %s\n", why.empty() ? (output + " is up to date").c_str() : ("building " + output + ": " + why).c_str());
+        if (why.empty()) timings.reported = true; // nothing was timed
+        return why.empty();
+    };
+    // After a build: flushes what it wrote, and writes the dependency file (every time, for a later --dependancy).
+    auto writeDependencies = [&](const std::vector<fs::path>& outputs) {
+        for (auto& o : outputs) {
+            flushFile(o);
+            gDeps.output(o);
+        }
+        if (!gDeps.write(depFile)) std::fprintf(stderr, "vizcomp: warning: cannot write '%s'\n", depFile.c_str());
+    };
+
     // ---- IR only: one .vc file in, one .ll file out.
     if (!runArgs.empty() && !run) {
         std::fprintf(stderr, "vizcomp: arguments after -- are for the program, so they need --run\n");
@@ -509,10 +607,14 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "vizcomp: -o <file>.ll takes exactly one .vc file\n");
             return 2;
         }
+        if (upToDate()) return 0;
+        gDeps.input(selfPath());
         std::string ir;
         if (!compileToIr(vcFiles[0], ir)) return 1;
         fillHeatCount(ir);
-        return timings.time(WriteIr, [&] { return writeFile(output, ir); }) ? 0 : 2;
+        if (!timings.time(WriteIr, [&] { return writeFile(output, ir); })) return 2;
+        writeDependencies({output});
+        return 0;
     }
 
     // ---- static library: the same objects as an exe (each .vc file and the runtime), archived instead of linked.
@@ -533,7 +635,9 @@ int main(int argc, char** argv) {
     }
 
     // ---- exe: compile every .vc to a .ll beside the exe, then link with clang.
-    if (output.empty()) output = fs::path(vcFiles[0]).replace_extension(".exe").string();
+    if (upToDate()) return run ? runProgram(fs::absolute(output).string(), runArgs, verbose) : 0;
+    gDeps.input(selfPath());
+    recordLinkInputs(linkInputs);
     fs::path outDir = fs::path(output).parent_path();
     if (!outDir.empty()) {
         std::error_code ec;
@@ -558,6 +662,7 @@ int main(int argc, char** argv) {
     fs::path llDir = list ? outDir : tempDir;
 
     std::vector<fs::path> llFiles;
+    std::vector<fs::path> outputs{output}; // everything the build leaves behind
     bool ok = true;
     std::vector<std::string> irs; // written once every file is compiled: --heatmap needs the final function count
     for (auto& vc : vcFiles) {
@@ -570,12 +675,12 @@ int main(int argc, char** argv) {
         llFiles.push_back(llDir / fs::path(vc).filename().replace_extension(".ll"));
     }
     if (!ok) return 1;
+    if (list) outputs.insert(outputs.end(), llFiles.begin(), llFiles.end());
     for (size_t i = 0; i < irs.size(); ++i) {
         fillHeatCount(irs[i]);
         if (!timings.time(WriteIr, [&] { return writeFile(llFiles[i].string(), irs[i]); })) return 2;
     }
 
-    std::string runtime = findRuntime(runtimePath);
     if (runtime.empty() || !fs::exists(runtime)) {
         std::fprintf(stderr, "vizcomp: cannot find the VIZC runtime (runtime\\vizrt.c); use --runtime <path> or set VIZC_RUNTIME\n");
         return 2;
@@ -587,6 +692,11 @@ int main(int argc, char** argv) {
                      "Installer, add clang to PATH, or use --clang <path>\n");
         return 2;
     }
+
+    gDeps.input(clang);
+    gDeps.cSource(runtime);
+    const fs::path natvis = fs::path(runtime).parent_path() / "vizc.natvis";
+    if (gDebugInfo == 1 && !buildLib) gDeps.input(natvis);
 
     // Compile each .ll, and the runtime, to an object file named after its source, so the
     // linker (and its map file) shows hello.obj and vizc_runtime.obj rather than temporary names.
@@ -655,6 +765,7 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "vizcomp: llvm-lib failed to build '%s'\n", output.c_str());
             return 1;
         }
+        writeDependencies(outputs);
         return 0;
     }
 
@@ -668,7 +779,6 @@ int main(int argc, char** argv) {
                                     "-Xlinker", "/SUBSYSTEM:CONSOLE", "-Xlinker", "/OPT:REF"};
     if (gDebugInfo == 1) {
         cmd.insert(cmd.end(), {"-Xlinker", "/DEBUG"});
-        fs::path natvis = fs::path(runtime).parent_path() / "vizc.natvis";
         if (fs::exists(natvis)) cmd.insert(cmd.end(), {"-Xlinker", "/NATVIS:" + natvis.string()});
     } else cmd.insert(cmd.end(), {"-Xlinker", "/OPT:ICF"});
 #if !defined(_WIN32)
@@ -683,6 +793,9 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "vizcomp: linking failed\n");
         return 1;
     }
+    if (gDebugInfo == 1) outputs.push_back(fs::path(output).replace_extension(".pdb"));
+    if (map) outputs.push_back(fs::path(output).replace_extension(".map"));
+    writeDependencies(outputs);
     if (!run) return 0;
     timings.optLevel = optLevel; // (otherwise set as main returns)
     timings.report();            // before the program's own output

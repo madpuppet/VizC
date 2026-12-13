@@ -10,7 +10,8 @@ obj/
 build/
 third_party/
 
-# Build output beside the sources: copied DLLs and linker maps
+# Build output beside the sources: copied DLLs, linker maps and dependency files
 *.dll
 *.map
 *.lib
+*.dep

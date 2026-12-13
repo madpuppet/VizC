@@ -1,11 +1,12 @@
 # Builds the live inspector (inspector.vc, a VIZC + SDL3 program) into build\examples\inspector.exe, with SDL3.dll and
 # SDL3_ttf.dll beside it.
-#   powershell -ExecutionPolicy Bypass -File examples\inspector\build.ps1 [-Run] [-- args...]
+#   powershell -ExecutionPolicy Bypass -File examples\inspector\build.ps1 [-Force] [-Run] [-- args...]
 # Then run a program built with --inspect (for example examples\sdl3\build.ps1 -Inspect -Run) and the inspector
 # attaches to it. Arguments after the switches go to the inspector with -Run: a pid, or --dump for a text snapshot.
 # SDL3 and SDL3_ttf are found as for examples\sdl3: third_party\SDL3\lib\x64, or the folder in SDL3_DIR.
+# It only compiles when something has changed since the last build (vizcomp's --dependancy); -Force always compiles.
 [CmdletBinding(PositionalBinding = $false)]   # so a bare argument goes to the program, not to -Name
-param([switch]$Run, [Parameter(ValueFromRemainingArguments = $true)][string[]]$ProgramArgs)
+param([switch]$Force, [switch]$Run, [Parameter(ValueFromRemainingArguments = $true)][string[]]$ProgramArgs)
 
 $ErrorActionPreference = "Stop"
 $repo = Resolve-Path "$PSScriptRoot\..\.."
@@ -23,6 +24,7 @@ foreach ($dll in "SDL3.dll", "SDL3_ttf.dll") {
 }
 $vizcomp = "$repo\bin\x64\Debug\vizcomp.exe"
 $flags = @("$PSScriptRoot\inspector.vc", "-lSDL3", "-lSDL3_ttf", "-L$sdl", "-o", "$out\inspector.exe")
+if (-not $Force) { $flags += "--dependancy" }
 if ($Run) { $flags += "--run"; if ($ProgramArgs) { $flags += "--"; $flags += $ProgramArgs } }
 & $vizcomp @flags
 exit $LASTEXITCODE

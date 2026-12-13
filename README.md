@@ -28,6 +28,7 @@ vizcomp hello.vc --run                    # builds hello.exe and runs it if it b
 vizcomp game.vc --run -- level1 fast      # the same, passing the program everything after --
 vizcomp hello.vc -o hello.ll              # only write LLVM IR
 vizcomp a.vc b.vc -o build\mylib.lib      # build a static library instead of an exe
+vizcomp game.vc --dependancy --run        # runs game.exe, building it first only if something has changed
 vizcomp game.vc --inspect --heatmap --profile   # a program the live inspector can attach to
 ```
 
@@ -51,6 +52,7 @@ with the VIZC runtime (`runtime\vizrt.c`) and link them against `kernel32.lib` o
 | `-I<dir>` | Another folder where `import "file.vc";` looks, after the importing file's own folder. |
 | `--clang <path>` | clang to use. Default: `VIZC_CLANG`, then `PATH`, then Visual Studio's clang (found with vswhere). |
 | `--runtime <file>` | `vizrt.c` to use. Default: `VIZC_RUNTIME`, else `runtime\vizrt.c` next to or above `vizcomp.exe`. |
+| `--dependancy` | Build only if something has changed since the last build (see [Dependency files](#dependency-files)). `--dependency` works too. |
 | `-v` | Print the clang command line. |
 
 When it finishes, vizcomp prints how long each phase took (to stderr), summed over all source files:
@@ -69,6 +71,23 @@ vizcomp timings:
 ```
 
 Errors are printed as `file(line,col): error: message`, so Visual Studio's Error List can jump to them.
+
+### Dependency files
+
+Every build writes `<output>.dep` beside its output (`game.exe.dep`): a text file listing the options, every file the
+build read and every file it wrote, each file with its time and size. With `--dependancy`, vizcomp reads it first and, if
+nothing has changed, says `game.exe is up to date` and compiles nothing (`--run` still runs the program). Otherwise
+it says what changed and builds as usual. These count as a change:
+
+* a `.vc` file on the command line, anything it imports, directly or not, or a new file that an import would now find first
+* a C file on the command line, or a file it includes with `#include "..."` (`<...>` headers aren't tracked)
+* a library, found in the `-L` folders, or an object file; system libraries such as `kernel32` aren't tracked
+* the runtime, clang, or `vizcomp.exe` itself
+* an option that affects the output (so not `-v` or `--run`)
+* the output: an exe, PDB, map or `.ll` file that's missing or isn't the one the build wrote
+
+Any difference in a file's time counts, not just a newer one, so an older file copied over a source is noticed. Without
+`--dependancy` vizcomp always builds. The examples' `build.ps1` scripts use it; `-Force` makes them build anyway.
 
 ### No C runtime
 
@@ -1413,6 +1432,7 @@ must appear in cdb's output; these are skipped if cdb (Windows SDK Debugging Too
 | `src/Sema.*` | Name and type resolution, implicit conversions, constant folding |
 | `src/IrGen.*` | Syntax tree → LLVM IR text |
 | `src/Types.*` | Built-in and struct types |
+| `src/Dependencies.*` | The `.dep` file written beside each output, and `--dependancy`'s check of it |
 | `src/main.cpp` | Command line, and running clang to build the exe |
 | `runtime/vizrt.c` | The VIZC runtime: output, exit, and the helpers LLVM code needs |
 | `runtime/vizrt_fs_win32.c` | The filesystem functions for Windows, included by `vizrt.c` |

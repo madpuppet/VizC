@@ -426,6 +426,7 @@ vizcomp app.vc -g                 # release build with a PDB (-g0: none, even in
 vizcomp a.vc b.vc -o build\app.exe
 vizcomp app.vc -o app.ll          # IR only: a quick compile check that works anywhere
 vizcomp app.vc --list --map       # keep the .ll and write the linker map
+vizcomp app.vc --dependancy       # build only if a source, import, option or tool changed (every build writes app.exe.dep)
 vizcomp app.vc --debug --run      # build, then run it if it built (exit code is the program's); -- args... after
 ```
 

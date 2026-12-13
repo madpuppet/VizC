@@ -8,6 +8,7 @@
 # 3. Builds tests\multi (two files importing one file) and checks it runs, and builds tests\lib\mathlib.vc into a
 #    static library that tests\lib\app.vc links.
 #    Also runs examples\vulkan\gpu_info.vc on the GPU, if the Vulkan SDK and a Vulkan device are there.
+#    Checks that --dependancy skips a build only when nothing it depends on has changed.
 # 4. Checks that every tests\errors\*.vc fails with the message on its "// expect:" line (and exit code 1).
 # vizcomp finds Visual Studio's clang itself ("C++ Clang Compiler for Windows" component).
 param([string]$VizComp = "$PSScriptRoot\..\bin\x64\Debug\vizcomp.exe")
@@ -142,6 +143,63 @@ else {
         else { Write-Host "ok   lib (mathlib.lib built and linked into app.exe)" }
     }
 }
+
+# --dependancy builds only when something the program is built from has changed: a source, an import, a C file or its
+# header, the runtime, vizcomp itself, the options or the output. It uses copies of vizcomp and the runtime, to change them.
+$dep = "$out\dep"
+New-Item -ItemType Directory -Force "$dep\bin", "$dep\inc", "$dep\near" | Out-Null
+Copy-Item $VizComp "$dep\bin\vizcomp.exe"
+Copy-Item "$PSScriptRoot\..\runtime" "$dep\runtime" -Recurse
+Set-Content "$dep\near\app.vc" "import `"part.vc`";`nextern i32 c_value();`ni32 main() { print(`"{} {}\n`", part_value(), c_value()); return 5; };"
+Set-Content "$dep\inc\part.vc" "i32 part_value() { return 1; };"
+Set-Content "$dep\near\c.c" "#include `"c.h`"`nint c_value(void) { return C_VALUE; }"
+Set-Content "$dep\near\c.h" "#define C_VALUE 1"
+$depExe = "$dep\app.exe"
+$depFlags = @("$dep\near\app.vc", "$dep\near\c.c", "-I$dep\inc", "-o", $depExe, "--runtime", "$dep\runtime\vizrt.c", "--run")
+function Set-Newer([string]$path) { (Get-Item $path).LastWriteTime = (Get-Item $path).LastWriteTime.AddSeconds(1) }
+$depSteps = @(     # what changed, whether that should build, what the program prints, how to change it, more options
+    @("a first build", "built", "1 1", { }, @()),
+    @("nothing changed", "kept", "1 1", { }, @()),
+    @("the other spelling", "kept", "1 1", { }, @("--dependency")),
+    @("an import edited", "built", "2 1", { Set-Content "$dep\inc\part.vc" "i32 part_value() { return 2; };" }, @()),
+    @("a source touched", "built", "2 1", { Set-Newer "$dep\near\app.vc" }, @()),
+    @("an import replaced by an older file", "built", "3 1", { Set-Content "$dep\inc\part.vc" "i32 part_value() { return 3; };"; (Get-Item "$dep\inc\part.vc").LastWriteTime = "2001-01-01" }, @()),
+    @("a C header edited", "built", "3 2", { Set-Content "$dep\near\c.h" "#define C_VALUE 2" }, @()),
+    @("a nearer import added", "built", "4 2", { Set-Content "$dep\near\part.vc" "i32 part_value() { return 4; };" }, @()),
+    @("the runtime changed", "built", "4 2", { Set-Newer "$dep\runtime\vizrt_inspect.c" }, @()),
+    @("vizcomp changed", "built", "4 2", { Set-Newer "$dep\bin\vizcomp.exe" }, @()),
+    @("--profile added", "built", "4 2", { }, @("--profile")),
+    @("--profile again", "kept", "4 2", { }, @("--profile")),
+    @("--profile removed", "built", "4 2", { }, @()),
+    @("--debug and --map", "built", "4 2", { }, @("--debug", "--map")),
+    @("the map deleted", "built", "4 2", { Remove-Item "$dep\app.map" }, @("--debug", "--map")),
+    @("the exe deleted", "built", "4 2", { Remove-Item $depExe }, @()),
+    @("the .dep file cut short", "built", "4 2", { $lines = Get-Content "$depExe.dep" -TotalCount 5; Set-Content "$depExe.dep" $lines }, @()),
+    @("nothing changed again", "kept", "4 2", { }, @()))
+$depFail = $null
+foreach ($step in $depSteps) {
+    & $step[3]
+    $r = Invoke-Captured "$dep\bin\vizcomp.exe" ($depFlags + "--dependancy" + $step[4])
+    $did = if ($r.Err.Contains("is up to date")) { "kept" } else { "built" }
+    if ($did -ne $step[1] -or $r.Out.Trim() -ne $step[2] -or $r.ExitCode -ne 5) {
+        $depFail = "$($step[0]): $did, expected $($step[1]) and '$($step[2])'; exit code $($r.ExitCode), got:`n$($r.Out)$($r.Err)"; break }
+}
+if (-not $depFail) {      # without --dependancy it always builds
+    $r = Invoke-Captured "$dep\bin\vizcomp.exe" $depFlags
+    if ($r.Err -notmatch '(?m)^  link ') { $depFail = "a build without --dependancy was skipped:`n$($r.Err)" }
+}
+if (-not $depFail) {      # a failed build is tried again
+    Set-Content "$dep\near\part.vc" "i32 part_value() { return nothing; };"
+    $codes = 1..2 | ForEach-Object { (Invoke-Captured "$dep\bin\vizcomp.exe" ($depFlags + "--dependancy")).ExitCode }
+    if ("$codes" -ne "1 1") { $depFail = "a source with an error: exit codes $codes, expected 1 1" }
+}
+foreach ($name in "ir.ll", "math.lib") {      # the other kinds of output
+    if ($depFail) { break }
+    $r = 1..2 | ForEach-Object { Invoke-Captured $VizComp @("$PSScriptRoot\lib\mathlib.vc", "-o", "$dep\$name", "--dependancy") }
+    if ($r[0].ExitCode -ne 0 -or $r[0].Err.Contains("is up to date") -or $r[1].ExitCode -ne 0 -or -not $r[1].Err.Contains("is up to date")) { $depFail = "${name}:`n$($r[0].Err)$($r[1].Err)" }
+}
+if ($depFail) { Write-Host "FAIL dependancy: $depFail"; $fail = $true }
+else { Write-Host "ok   dependancy (builds only when something the output is made from has changed)" }
 
 # The Vulkan bindings: examples\vulkan\gpu_info.vc has the GPU fill a buffer and checks it, with the validation layer if
 # it's installed. Skipped without the Vulkan SDK (VULKAN_SDK) or a Vulkan device (exit code 2).
