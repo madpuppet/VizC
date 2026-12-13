@@ -1,7 +1,7 @@
 // flags: --profile
 // --profile: each call adds its ticks (timer_now() at exit minus at entry) to its function's entry for the frame,
 // and one to its count in call_map; vizc_frame() publishes the frame's totals in both and starts the next frame at
-// 0. Must print exactly profile.expected.
+// 0, and keeps the most each function has taken in spike_map until clear_spikes(). Must print exactly profile.expected.
 
 struct Worker
 {
@@ -47,6 +47,16 @@ i64 ticks(reflect_type &t, string &name)
     return -1;
 };
 
+// The same for spike_map.
+i64 spike(reflect_type &t, string &name)
+{
+    iterate<i, m&> t.methods
+    {
+        if (m.name.hash() == name.hash()) { return spike_map[m.id]; };
+    };
+    return -1;
+};
+
 i32 main()
 {
     i64 perSecond = timer_ticks_per_second();
@@ -73,5 +83,19 @@ i32 main()
     vizc_frame();
     print("next frame: wait {} spin {}\n", ticks(globals.reflect, "wait"), ticks(Worker.reflect, "spin"));
     print("next frame calls: wait {} spin {}\n", calls(globals.reflect, "wait"), calls(Worker.reflect, "spin"));
+
+    // The longest frame stays in spike_map, through shorter ones, until it's beaten or cleared.
+    print("spike kept: wait {} spin {}, {} entries\n", spike(globals.reflect, "wait") == waited, spike(Worker.reflect, "spin") == spun, spike_map.size());
+    wait(1 * ms);
+    vizc_frame();
+    print("a shorter frame: {}\n", spike(globals.reflect, "wait") == waited);
+    wait(3 * waited);
+    vizc_frame();
+    print("a longer one: {}\n", spike(globals.reflect, "wait") >= 3 * waited && spike(globals.reflect, "wait") == ticks(globals.reflect, "wait"));
+    clear_spikes();
+    print("cleared: wait {} spin {}\n", spike(globals.reflect, "wait"), spike(Worker.reflect, "spin"));
+    wait(2 * ms);
+    vizc_frame();
+    print("again: {}\n", spike(globals.reflect, "wait") >= 2 * ms && spike(globals.reflect, "wait") == ticks(globals.reflect, "wait"));
     return 0;
 };

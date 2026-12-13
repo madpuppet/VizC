@@ -8,6 +8,8 @@
 //   heat            one line, two hex digits per function (heat_map by id)
 //   profile         one line, profile_map by id, in ticks, separated by spaces
 //   calls           one line, call_map by id (calls in the last frame), separated by spaces
+//   spikes          one line, spike_map by id (the longest frame so far), in ticks, separated by spaces
+//   clear_spikes    starts spike_map again at 0
 //   heap            count, bytes, type: the live new objects by type
 //   values [depth]  depth, kind (c: children follow, -: a leaf), name, type, value: sections globals, watched, heap
 //   pause, resume, step

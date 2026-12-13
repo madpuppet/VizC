@@ -2,6 +2,7 @@ found inspect
 status: program inspect, paused 0, heat true
 funcs: tick true, Checker.run true
 heat: a byte per function true
+spikes: one per function true, cleared true, counting again true
 values:
   0 | c | globals |  | 
   1 | - | gScore | i32 | 42

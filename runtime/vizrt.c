@@ -1489,6 +1489,10 @@ i64* vizc_profile_work;
    vizc_call_work, and vizc_frame() moves the counts into call_map and starts the next frame at 0. */
 vizc_arr vizc_call_map;
 u32* vizc_call_work;
+/* spike_map: an array<i64> beside profile_map, with --profile: the most profile_map has held for each function since
+   the program started or clear_spikes() was last called. vizc_frame() keeps it up to date. clear_spikes() can be
+   called on any thread (the live inspector's does), so the entries are read and written atomically. */
+vizc_arr vizc_spike_map;
 
 /* Before main, with --profile: count zeroed entries in both. */
 void vizc_profile_init(i32 count) {
@@ -1497,13 +1501,21 @@ void vizc_profile_init(i32 count) {
     void* shown = HeapAlloc(GetProcessHeap(), 8, (usize)count * 8);
     u32* calls = (u32*)HeapAlloc(GetProcessHeap(), 8, (usize)count * 4);
     void* callsShown = HeapAlloc(GetProcessHeap(), 8, (usize)count * 4);
-    if (!work || !shown || !calls || !callsShown) return;
+    void* spikes = HeapAlloc(GetProcessHeap(), 8, (usize)count * 8);
+    if (!work || !shown || !calls || !callsShown || !spikes) return;
     vizc_profile_map.data = shown;
     vizc_profile_map.size = vizc_profile_map.capacity = count;
     vizc_profile_work = work;
     vizc_call_map.data = callsShown;
     vizc_call_map.size = vizc_call_map.capacity = count;
     vizc_call_work = calls;
+    vizc_spike_map.data = spikes;
+    vizc_spike_map.size = vizc_spike_map.capacity = count;
+}
+
+void clear_spikes(void) {
+    i64* spikes = (i64*)vizc_spike_map.data;
+    for (i32 i = 0; i < vizc_spike_map.size; ++i) __atomic_store_n(&spikes[i], 0, __ATOMIC_RELAXED);
 }
 
 /* The frame count, and the live inspector's pause: while paused, vizc_frame() waits (see vizrt_inspect.c). */
@@ -1518,9 +1530,12 @@ void vizc_frame(void) {
     for (i32 i = 0; i < vizc_heat_map.size; ++i)
         if (h[i]) --h[i];
     i64* shown = (i64*)vizc_profile_map.data;
+    i64* spikes = (i64*)vizc_spike_map.data;
     if (vizc_profile_work)
-        for (i32 i = 0; i < vizc_profile_map.size; ++i)
+        for (i32 i = 0; i < vizc_profile_map.size; ++i) {
             shown[i] = __atomic_exchange_n(&vizc_profile_work[i], 0, __ATOMIC_RELAXED);
+            if (shown[i] > __atomic_load_n(&spikes[i], __ATOMIC_RELAXED)) __atomic_store_n(&spikes[i], shown[i], __ATOMIC_RELAXED);
+        }
     u32* calls = (u32*)vizc_call_map.data;
     if (vizc_call_work)
         for (i32 i = 0; i < vizc_call_map.size; ++i) calls[i] = __atomic_exchange_n(&vizc_call_work[i], 0, __ATOMIC_RELAXED);

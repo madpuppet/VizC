@@ -12,6 +12,8 @@
  *   heat            one line: two hex digits per function, heat_map by id
  *   profile         one line: profile_map by id, in ticks, separated by spaces
  *   calls           one line: call_map by id (calls in the last frame), separated by spaces
+ *   spikes          one line: spike_map by id (the longest frame so far), in ticks, separated by spaces
+ *   clear_spikes    ok                             (starts spike_map again at 0)
  *   heap            count  bytes  type                 (live new objects, grouped by type)
  *   values [depth]  depth  kind  name  type  value     (the value tree: sections globals, watched and heap; kind is
  *                                                       c for a node whose children follow, - for a leaf)
@@ -445,9 +447,10 @@ static void insp_calls(void) {
     out_nl();
 }
 
-static void insp_profile(void) {
-    const i64* p = (const i64*)vizc_profile_map.data;
-    for (i32 i = 0; i < vizc_profile_map.size; ++i) {
+/* profile_map or spike_map */
+static void insp_ticks(const vizc_arr* map) {
+    const i64* p = (const i64*)map->data;
+    for (i32 i = 0; i < map->size; ++i) {
         if (i) out_text(" ");
         out_int(p[i]);
     }
@@ -585,7 +588,12 @@ static void insp_request(const char* line, i32 n) {
     else if (word_is(line, n, "threads")) insp_threads();
     else if (word_is(line, n, "funcs")) insp_funcs();
     else if (word_is(line, n, "heat")) insp_heat();
-    else if (word_is(line, n, "profile")) insp_profile();
+    else if (word_is(line, n, "profile")) insp_ticks(&vizc_profile_map);
+    else if (word_is(line, n, "spikes")) insp_ticks(&vizc_spike_map);
+    else if (word_is(line, n, "clear_spikes")) {
+        clear_spikes();
+        out_text("ok\n");
+    }
     else if (word_is(line, n, "calls")) insp_calls();
     else if (word_is(line, n, "heap")) insp_heap();
     else if (word_is(line, n, "values")) {

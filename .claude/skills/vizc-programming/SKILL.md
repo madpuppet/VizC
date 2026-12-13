@@ -398,7 +398,8 @@ thread_context &ctx := thread_context.current();   // index (0 = main), os_id, n
   `vizc_frame()` counts every non-zero byte down by one. Without `--heatmap`, `heat_map` is empty and ids are -1.
 - `vizcomp app.vc --profile`: each call adds its ticks (entry to exit, callees included) to its function's total for the
   frame, and one to its count; `vizc_frame()` publishes the totals in `profile_map` (a read-only `array<i64>`, by `m.id`)
-  and the counts in `call_map` (`array<u32>`), and restarts both at 0.
+  and the counts in `call_map` (`array<u32>`), and restarts both at 0. `spike_map` (a read-only `array<i64>`) keeps the
+  most `profile_map` has held for each function; `clear_spikes()` starts it again at 0.
 - `timer_now()` is the performance counter in ticks (`i64`), and `timer_ticks_per_second()` converts it.
 - `vizcomp app.vc --inspect`: the program serves the live inspector (`examples/inspector`, a VIZC + SDL3 app) on
   `\\.\pipe\vizc-<pid>-<program>`: threads, globals, `new` objects, heat map, profile, pause/step at `vizc_frame()`.

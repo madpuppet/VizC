@@ -209,6 +209,8 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
         out_ << "@vizc_profile_map = external global { i32, i32, ptr }, align 8\n";
     if (m.usesCallMap) // the runtime's call_map, like profile_map
         out_ << "@vizc_call_map = external global { i32, i32, ptr }, align 8\n";
+    if (m.usesSpikeMap) // the runtime's spike_map, like profile_map
+        out_ << "@vizc_spike_map = external global { i32, i32, ptr }, align 8\n";
     if (profile_) // the current frame's totals, one i64 per function
         out_ << "@vizc_profile_work = external global ptr, align 8\n@vizc_call_work = external global ptr, align 8\n"
                 "declare i64 @vizc_timer_now()\n";

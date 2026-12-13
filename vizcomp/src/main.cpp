@@ -55,7 +55,7 @@ static void usage() {
         "                      255 when called; vizc_frame() counts every non-zero entry down by one\n"
         "  --profile           time every function: each call adds its ticks (timer_now() at exit minus at\n"
         "                      entry) to its entry for the frame, and counts its calls; vizc_frame() publishes\n"
-        "                      them in profile_map and call_map\n"
+        "                      them in profile_map and call_map, and each function's longest frame in spike_map\n"
         "  --inspect           serve the live inspector (examples\\inspector): a thread started before main\n"
         "                      answers on the pipe \\\\.\\pipe\\vizc-<pid>-<program> with the program's threads,\n"
         "                      globals, inspect(x) values, new objects, heat map and profile; it can pause\n"

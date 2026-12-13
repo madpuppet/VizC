@@ -4,13 +4,16 @@
 //   - its values as a tree: every global, every value it passed to inspect(x), and its new objects by type;
 //     click a + to open a struct, array or hashtable, right-click a value to pin it in the watches;
 //   - its new objects counted by type;
-//   - its heat map (--heatmap) as a grid, a block per function from green (cold) to red (hot);
-//   - its functions' heat (--heatmap), and time per frame in microseconds and calls per frame (--profile), slowest
-//     first.
+//   - its heat map (--heatmap), with the Heat map button or h: the whole window as a quad for each struct, with a quad
+//     for each of its methods inside, from green (cold) to red (hot). Pointing at one lists the struct's methods on the
+//     right, which the wheel scrolls;
+//   - its functions' heat (--heatmap), and time per frame in microseconds, longest frame so far and calls per frame
+//     (--profile), slowest first. Clear spikes starts the longest frames again.
 // Pause holds the program in its next vizc_frame() call, Step lets one frame run, Next switches program.
-// Keys: space pauses or resumes, s steps, n switches program, Escape quits.
+// Keys: space pauses or resumes, s steps, h shows or hides the heat map, n switches program, Escape quits.
 //
 //   inspector [pid]          attach to that program (default: the first one found), and follow the next if it ends
+//   inspector --heatmap [pid]  start with the heat map
 //   inspector --dump [pid]   print one snapshot of every view to the console and exit (no window)
 //
 // Build with build.ps1 in this folder (it needs SDL3 and SDL3_ttf, like examples\sdl3).
@@ -122,7 +125,7 @@ void padLeft(string &s, i32 width, string &out)
 
 // ------------------------------------------------------------------ clicks
 
-enum HitKind { node, pause, step, next, watch };
+enum HitKind { node, pause, step, next, watch, view, spikes };
 
 // Somewhere the last frame drew that a click does something.
 struct Hit
@@ -165,6 +168,17 @@ f32 panel(Ui &ui, string &heading, string &note, f32 x, f32 y, f32 w, f32 h)
 
 // ------------------------------------------------------------------ what the inspector knows
 
+// A quad of the heat map: a struct and its methods, or the functions that aren't in one.
+struct HeatGroup
+{
+    string name;
+    array<i32> funcs;                    // in Data.funcs, in the order they're declared
+    f32 x;                               // where it was last drawn
+    f32 y;
+    f32 w;
+    f32 h;
+};
+
 // The connection and the latest replies' scalars.
 struct State
 {
@@ -185,6 +199,11 @@ struct State
     i32 valueScroll;                     // rows scrolled off the top of the value tree
     i32 valueRows;
     i32 funcScroll;
+    bool heatView;                       // the heat map has the window
+    array<HeatGroup> groups;             // the ones with the most methods first
+    i32 group;                           // what's highlighted there, and stays so until something else is (-1: none)
+    i32 method;                          // in Data.funcs (-1: the whole struct)
+    i32 methodScroll;
     i32 profileSamples;                  // refreshes added into Data.tickSums since the times were shown
     u64 profileTime;
 };
@@ -201,6 +220,7 @@ struct Data
     array<f64> &micros;                  // the time shown: microseconds per frame, by function id
     array<i64> &calls;                   // the last frame's call counts, by function id
     array<i64> &callSums;                // added up like tickSums
+    array<i64> &spikes;                  // the longest frame so far, in ticks, by function id
     array<f64> &callsShown;              // the calls shown: calls per frame, by function id
     array<InspectHeapGroup> &heap;
     array<InspectNode> &nodes;
@@ -208,6 +228,34 @@ struct Data
     hashtable<bool> &expanded;           // value paths opened or closed by a click
     array<Hit> &hits;
     array<string> &lines;
+};
+
+// Sorts the functions into their structs, for the heat map.
+void groupFuncs(State &s, Data &d)
+{
+    s.groups.clear();
+    s.group = -1;
+    s.method = -1;
+    s.methodScroll = 0;
+    hashtable<i32> found;
+    iterate<i, f&> d.funcs
+    {
+        string owner = "(functions)";    // a method's name is struct.method
+        iterate<j, b> f.name
+        {
+            if (b == '.') { slice_text(f.name, 0, j, owner); break; };
+        };
+        i64 key = owner.hash();
+        if (!found.contains(key))
+        {
+            HeatGroup g;
+            g.name = owner;
+            found.insert(key, s.groups.size());
+            s.groups.append(g);
+        };
+        s.groups[found.find(key)].funcs.append(i);
+    };
+    s.groups.sort([] (HeatGroup &a, HeatGroup &b) { return a.funcs.size() > b.funcs.size() || (a.funcs.size() == b.funcs.size() && a.funcs[0] < b.funcs[0]); });
 };
 
 // Attaches to a program: the one asked for, else the next one found after the last.
@@ -235,10 +283,12 @@ bool attach(State &s, Data &d)
     s.funcScroll = 0;
     s.client.request("funcs", d.lines);
     inspect_parse_funcs(d.lines, d.funcs);
+    groupFuncs(s, d);
     d.tickSums.clear();
     d.micros.clear();
     d.callSums.clear();
     d.callsShown.clear();
+    d.spikes.clear();
     s.profileSamples = 0;
     return true;
 };
@@ -273,6 +323,8 @@ bool refresh(State &s, Data &d, u64 now)
         d.micros.set_size(d.ticks.size());
     };
     iterate<i, t> d.ticks { d.tickSums[i] += t; };
+    if (!s.client.request("spikes", d.lines)) { return false; };
+    inspect_parse_profile(d.lines, d.spikes);
     if (!s.client.request("calls", d.lines)) { return false; };
     inspect_parse_profile(d.lines, d.calls);
     if (d.callSums.size() != d.calls.size())
@@ -298,6 +350,7 @@ bool refresh(State &s, Data &d, u64 now)
         s.profileSamples = 0;
         s.profileTime = now;
     };
+    if (s.heatView) { return true; };                            // the rest isn't shown there
     if (!s.client.request("heap", d.lines)) { return false; };
     inspect_parse_heap(d.lines, d.heap);
     if (!s.client.request("values 8", d.lines)) { return false; };
@@ -342,10 +395,14 @@ void drawHeader(Ui &ui, State &s, Data &d, f32 width)
         if (s.paused) { state = "PAUSED"; stateColour = rgb(255, 180, 90); };
         line = string.format("{}   pid {}   frame {}   {:.0f} fps   {}", s.program, s.pid, s.frame, s.fps, state);
     };
-    text(ui, line, 200.0, 15.0, stateColour, 0);
+    text(ui, line, 200.0, 15.0, stateColour, cast<i32>((width - 630.0 - 200.0) / ui.charW));       // up to the buttons
     if (s.client.connected())
     {
         f32 x = width - 14.0 - 110.0 - 110.0 - 140.0;
+        string viewLabel = "Heat map";
+        if (s.heatView) { viewLabel = "Overview"; };
+        button(ui, d.hits, viewLabel, HitKind.view, x - 110.0, 11.0, 100.0);
+        if (s.profileCount > 0) { button(ui, d.hits, "Clear spikes", HitKind.spikes, x - 240.0, 11.0, 120.0); };
         string pauseLabel = "Pause";
         if (s.paused) { pauseLabel = "Resume"; };
         button(ui, d.hits, pauseLabel, HitKind.pause, x, 11.0, 100.0);
@@ -505,55 +562,66 @@ struct FuncRow
     i32 id;
     u8 heat;
     f64 micros;
+    i64 spike;                           // in ticks
     f64 calls;
+};
+
+FuncRow funcRow(Data &d, i32 index)
+{
+    i32 id = d.funcs[index].id;
+    FuncRow r = { index, 0, 0.0, 0, 0.0 };
+    if (id >= 0 && id < d.heat.size()) { r.heat = d.heat[id]; };
+    if (id >= 0 && id < d.micros.size()) { r.micros = d.micros[id]; };
+    if (id >= 0 && id < d.spikes.size()) { r.spike = d.spikes[id]; };
+    if (id >= 0 && id < d.callsShown.size()) { r.calls = d.callsShown[id]; };
+    return r;
+};
+
+// The slowest first, then the hottest.
+void sortRows(array<FuncRow> &rows)
+{
+    rows.sort([] (FuncRow a, FuncRow b) { return a.micros > b.micros || (a.micros == b.micros && a.heat > b.heat); });
+};
+
+void drawRow(Ui &ui, State &s, FuncRow &r, string &name, f32 x, f32 y, f32 w)
+{
+    f32 barW = 40.0;
+    fill(ui, x + 10.0, y + 2.0, barW, ui.rowH - 4.0, rgb(28, 30, 48));
+    fill(ui, x + 10.0, y + 2.0, barW * cast<f32>(cast<i32>(r.heat)) / 255.0, ui.rowH - 4.0, heatColour(r.heat));
+    string us = "-";
+    string spike = "-";
+    string calls = "-";
+    if (s.profileCount > 0)
+    {
+        us = string.format("{:.1f}", r.micros);
+        if (s.tps > 0) { spike = string.format("{:.0f}", cast<f64>(r.spike) * 1000000.0 / cast<f64>(s.tps)); };
+        calls = string.format("{}", cast<i64>(r.calls + 0.5));   // the average, to the nearest call
+    };
+    string padded;
+    padLeft(us, 8, padded);
+    f32 tx = x + 16.0 + barW;
+    tx += text(ui, padded, tx, y, rgb(130, 230, 160), 0);
+    padLeft(spike, 8, padded);
+    tx += text(ui, padded, tx, y, rgb(255, 190, 100), 0);
+    padLeft(calls, 7, padded);
+    tx += text(ui, padded, tx, y, rgb(140, 190, 255), 0);
+    tx += 2.0 * ui.charW;
+    text(ui, name, tx, y, rgb(200, 205, 230), cast<i32>((x + w - tx - 8.0) / ui.charW));
 };
 
 void drawFunctions(Ui &ui, State &s, Data &d, f32 x, f32 y, f32 w, f32 h)
 {
     string note = "build with --heatmap and --profile";
-    if (s.heatCount > 0 || s.profileCount > 0) { note = string.format("{} functions; heat, us/frame, calls/frame", d.funcs.size()); };
+    if (s.heatCount > 0 || s.profileCount > 0) { note = string.format("{} functions; heat, us/frame, longest, calls/frame", d.funcs.size()); };
     f32 top = panel(ui, "Functions", note, x, y, w, h);
     array<FuncRow> rows;
-    iterate<i, f&> d.funcs
-    {
-        FuncRow r = { i, 0, 0.0, 0.0 };
-        if (f.id >= 0 && f.id < d.heat.size()) { r.heat = d.heat[f.id]; };
-        if (f.id >= 0 && f.id < d.micros.size()) { r.micros = d.micros[f.id]; };
-        if (f.id >= 0 && f.id < d.callsShown.size()) { r.calls = d.callsShown[f.id]; };
-        rows.append(r);
-    };
-    // the slowest first, then the hottest
-    rows.sort([] (FuncRow a, FuncRow b) { return a.micros > b.micros || (a.micros == b.micros && a.heat > b.heat); });
-    f32 barW = 60.0;
-    i32 shown = 0;
+    iterate<i, f&> d.funcs { rows.append(funcRow(d, i)); };
+    sortRows(rows);
     iterate<i, r&> rows
     {
         i32 row = i - s.funcScroll;
         f32 ry = top + cast<f32>(row) * ui.rowH;
-        if (row >= 0 && ry + ui.rowH <= y + h - 4.0)
-        {
-            i32 heat = cast<i32>(r.heat);
-            fill(ui, x + 10.0, ry + 2.0, barW, ui.rowH - 4.0, rgb(28, 30, 48));
-            fill(ui, x + 10.0, ry + 2.0, barW * cast<f32>(heat) / 255.0, ui.rowH - 4.0,
-                 heatColour(r.heat));
-            string us = "-";
-            if (s.profileCount > 0) { us = string.format("{:.1f}", r.micros); };
-            string padded;
-            padLeft(us, 8, padded);
-            f32 tx = x + 16.0 + barW;
-            tx += text(ui, padded, tx, ry, rgb(130, 230, 160), 0);
-            string calls = "-";
-            if (s.profileCount > 0)
-            {
-                calls = string.format("{}", cast<i64>(r.calls + 0.5));   // the average, to the nearest call
-            };
-            string callsPadded;
-            padLeft(calls, 7, callsPadded);
-            tx += text(ui, callsPadded, tx, ry, rgb(140, 190, 255), 0);
-            tx += 2.0 * ui.charW;
-            text(ui, d.funcs[r.id].name, tx, ry, rgb(200, 205, 230), cast<i32>((x + w - tx - 8.0) / ui.charW));
-            shown += 1;
-        };
+        if (row >= 0 && ry + ui.rowH <= y + h - 4.0) { drawRow(ui, s, r, d.funcs[r.id].name, x, ry, w); };
     };
 };
 
@@ -564,41 +632,232 @@ SDL_Color heatColour(u8 heat)
     return rgb(cast<u8>(40 + h * 195 / 255), cast<u8>(190 - h * 150 / 255), cast<u8>(60 - h * 20 / 255));
 };
 
-// The heat map as a grid: a block per function, in id order, from green (cold) to red (hot). The blocks are as big as
-// they can be with every function in the panel. Hovering a block names its function.
-void drawHeatGrid(Ui &ui, State &s, Data &d, f32 x, f32 y, f32 w, f32 h)
+// ------------------------------------------------------------------ the heat map
+
+// How long the longer side of the worst quad is against its shorter one, for quads of these areas in a strip `side` long.
+f32 stripShape(f32 total, f32 least, f32 most, f32 side)
 {
-    string note = "build with --heatmap";
-    if (s.heatCount > 0) { note = string.format("{} functions", d.heat.size()); };
-    i32 left = cast<i32>(x) + 10;
-    i32 top = cast<i32>(y) + 30;
-    i32 wide = cast<i32>(w) - 20;
-    i32 high = cast<i32>(h) - 38;
-    i32 step = 25;                       // from one block to the next, in pixels
-    while (step > 1 && (wide / step) * (high / step) < d.heat.size()) { step -= 1; };
-    i32 gap = 3;
-    if (step < 4) { gap = 0; } elif (step < 10) { gap = 1; } elif (step < 16) { gap = 2; };
-    i32 columns = wide / step;
-    if (columns < 1) { columns = 1; };
-    f32 block = cast<f32>(step - gap);
-    i32 hovered = -1;
-    if (inside(ui.mouseX, ui.mouseY, cast<f32>(left), cast<f32>(top), cast<f32>(columns * step), cast<f32>(high)))
+    f32 a = side * side * most / (total * total);
+    f32 b = total * total / (side * side * least);
+    if (a > b) { return a; };
+    return b;
+};
+
+// The room a struct gets: for its methods, and some for its name.
+f32 groupShare(HeatGroup &g) { return cast<f32>(g.funcs.size()) + 3.0; };
+
+// Fills the area with the structs' quads, as square as they'll go (a squarified treemap). They stay where they are until
+// the window's size changes.
+void placeGroups(State &s, f32 x, f32 y, f32 w, f32 h)
+{
+    f32 left = 0.0;
+    iterate<i, g&> s.groups { left += groupShare(g); };
+    f32 scale = w * h / left;
+    i32 first = 0;
+    while (first < s.groups.size())
     {
-        hovered = (cast<i32>(ui.mouseY) - top) / step * columns + (cast<i32>(ui.mouseX) - left) / step;
+        f32 side = h;                                            // the next strip goes along the shorter side
+        if (w < h) { side = w; };
+        f32 most = groupShare(s.groups[first]) * scale;
+        f32 total = most;
+        f32 shape = stripShape(total, most, most, side);
+        i32 after = first + 1;
+        while (after < s.groups.size())
+        {
+            f32 area = groupShare(s.groups[after]) * scale;
+            f32 next = stripShape(total + area, area, most, side);
+            if (next > shape) { break; };
+            shape = next;
+            total += area;
+            after += 1;
+        };
+        f32 thick = total / side;
+        f32 along = 0.0;
+        while (first < after)
+        {
+            HeatGroup &g := s.groups[first];
+            f32 length = groupShare(g) * scale / thick;
+            if (w < h) { g.x = x + along; g.y = y; g.w = length; g.h = thick; }
+            else { g.x = x; g.y = y + along; g.w = thick; g.h = length; };
+            along += length;
+            first += 1;
+        };
+        if (w < h) { y += thick; h -= thick; } else { x += thick; w -= thick; };
     };
-    iterate<i, f&> d.funcs
+};
+
+// A struct's quad, with its methods in rows that fill it. Gives the method under the mouse, or -1.
+i32 drawGroup(Ui &ui, State &s, Data &d, i32 index)
+{
+    HeatGroup &g := s.groups[index];
+    f32 x = whole(g.x) + 1.0;                                    // with a gap between it and the next
+    f32 y = whole(g.y) + 1.0;
+    f32 w = whole(g.x + g.w) - 1.0 - x;
+    f32 h = whole(g.y + g.h) - 1.0 - y;
+    i32 hottest = 0;
+    iterate<i, f> g.funcs
     {
-        if (hovered >= 0 && f.id == hovered) { note = f.name; };
+        i32 heat = cast<i32>(funcRow(d, f).heat);
+        if (heat > hottest) { hottest = heat; };
     };
-    panel(ui, "Heat map", note, x, y, w, h);
-    iterate<i, heat> d.heat
+    fill(ui, x, y, w, h, rgb(cast<u8>(26 + hottest * 44 / 255), cast<u8>(46 - hottest * 18 / 255), 40));
+    f32 top = y + 2.0;
+    if (h >= ui.rowH * 1.6 && w >= ui.charW * 3.0)
     {
-        f32 bx = cast<f32>(left + i % columns * step);
-        f32 by = cast<f32>(top + i / columns * step);
-        if (by + block > y + h - 4.0) { break; };                // a tiny window
-        fill(ui, bx, by, block, block, heatColour(heat));
-        if (i == hovered) { outline(ui, bx - 1.0, by - 1.0, block + 2.0, block + 2.0, rgb(240, 240, 255)); };
+        text(ui, g.name, x + 3.0, y + 1.0, rgb(225, 228, 245), cast<i32>((w - 4.0) / ui.charW));
+        top = y + ui.rowH;
     };
+    f32 wide = w - 4.0;
+    f32 high = y + h - 2.0 - top;
+    i32 count = g.funcs.size();
+    i32 columns = 1;                                             // whichever number makes the blocks' short sides longest
+    f32 best = 0.0;
+    countup<c> 1..count
+    {
+        f32 across = wide / cast<f32>(c);
+        f32 down = high / cast<f32>((count + c - 1) / c);
+        if (down < across) { across = down; };
+        if (across > best) { best = across; columns = c; };
+    };
+    f32 across = wide / cast<f32>(columns);
+    f32 down = high / cast<f32>((count + columns - 1) / columns);
+    f32 gap = 1.0;
+    if (best < 3.0) { gap = 0.0; };
+    i32 under = -1;
+    iterate<i, f> g.funcs
+    {
+        f32 bx = whole(x + 2.0 + cast<f32>(i % columns) * across);
+        f32 by = whole(top + cast<f32>(i / columns) * down);
+        f32 bw = whole(x + 2.0 + cast<f32>(i % columns + 1) * across) - gap - bx;
+        f32 bh = whole(top + cast<f32>(i / columns + 1) * down) - gap - by;
+        fill(ui, bx, by, bw, bh, heatColour(funcRow(d, f).heat));
+        if (inside(ui.mouseX, ui.mouseY, bx, by, bw + gap, bh + gap)) { under = f; };
+        if (bh >= ui.rowH && bw >= ui.charW * 6.0)               // there's room for its name
+        {
+            string name;
+            methodName(d, f, name);
+            text(ui, name, bx + 3.0, by + 1.0, rgb(10, 12, 20), cast<i32>((bw - 4.0) / ui.charW));
+        };
+        if (s.group == index && s.method == f)
+        {
+            outline(ui, bx - 1.0, by - 1.0, bw + 2.0, bh + 2.0, rgb(255, 255, 255));
+            outline(ui, bx, by, bw, bh, rgb(255, 255, 255));
+        };
+    };
+    if (s.group == index)
+    {
+        outline(ui, x - 1.0, y - 1.0, w + 2.0, h + 2.0, rgb(255, 225, 120));
+        outline(ui, x, y, w, h, rgb(255, 225, 120));
+    };
+    return under;
+};
+
+// A function's name without its struct's.
+void methodName(Data &d, i32 index, string &out)
+{
+    string &name := d.funcs[index].name;
+    out = name;
+    iterate<j, b> name
+    {
+        if (b == '.') { slice_text(name, j + 1, name.size(), out); return; };
+    };
+};
+
+// The highlighted struct's methods, slowest first, and the highlighted one of them.
+void drawDetails(Ui &ui, State &s, Data &d, bool moved, f32 x, f32 y, f32 w, f32 h)
+{
+    if (s.group < 0 || s.group >= s.groups.size())
+    {
+        f32 hintY = panel(ui, "Details", "", x, y, w, h);
+        text(ui, "Point at a struct to see its methods.", x + 10.0, hintY, rgb(150, 155, 190), 0);
+        text(ui, "Green hasn't run lately, and red ran this frame.", x + 10.0, hintY + ui.rowH, rgb(150, 155, 190), 0);
+        return;
+    };
+    HeatGroup &g := s.groups[s.group];
+    array<FuncRow> rows;
+    i32 ran = 0;
+    iterate<i, f> g.funcs
+    {
+        rows.append(funcRow(d, f));
+        if (rows[i].heat == 255) { ran += 1; };
+    };
+    sortRows(rows);
+    string kind = "methods";
+    if (g.name.hash() == "(functions)".hash()) { kind = "outside structs"; };
+    f32 top = panel(ui, g.name, string.format("{} {}, {} ran this frame", g.funcs.size(), kind, ran), x, y, w, h);
+    i32 chars = cast<i32>((w - 20.0) / ui.charW);
+    string chosen = "(point at a method to pick it out)";
+    SDL_Color colour = rgb(105, 112, 150);
+    if (s.method >= 0)
+    {
+        methodName(d, s.method, chosen);
+        chosen = "Highlighted: " + chosen;
+        colour = rgb(255, 225, 120);
+    };
+    text(ui, chosen, x + 10.0, top, colour, chars);
+    top += ui.rowH * 1.5;
+    text(ui, "heat   us/frame longest  calls  method", x + 10.0, top, rgb(105, 112, 150), chars);
+    top += ui.rowH;
+    i32 fit = cast<i32>((y + h - 4.0 - top) / ui.rowH);
+    if (moved && s.method >= 0)                                  // so it can be seen
+    {
+        iterate<i, r&> rows
+        {
+            if (r.id == s.method)
+            {
+                if (i < s.methodScroll) { s.methodScroll = i; };
+                if (i >= s.methodScroll + fit) { s.methodScroll = i - fit + 1; };
+            };
+        };
+    };
+    if (s.methodScroll > rows.size() - fit) { s.methodScroll = rows.size() - fit; };
+    if (s.methodScroll < 0) { s.methodScroll = 0; };
+    iterate<i, r&> rows
+    {
+        i32 row = i - s.methodScroll;
+        if (row < 0 || row >= fit) { continue; };
+        f32 ry = top + cast<f32>(row) * ui.rowH;
+        if (r.id == s.method)
+        {
+            fill(ui, x + 2.0, ry, w - 4.0, ui.rowH, rgb(62, 58, 40));
+            outline(ui, x + 2.0, ry, w - 4.0, ui.rowH, rgb(255, 225, 120));
+        };
+        string name;
+        methodName(d, r.id, name);
+        drawRow(ui, s, r, name, x, ry, w);
+    };
+};
+
+// The whole window under the header: the structs' quads, and what's highlighted on the right.
+void drawHeatView(Ui &ui, State &s, Data &d, f32 x, f32 y, f32 w, f32 h)
+{
+    f32 detailW = 490.0;
+    f32 mapW = w - detailW - 10.0;
+    bool moved = false;
+    if (s.heatCount == 0)
+    {
+        f32 top = panel(ui, "Heat map", "", x, y, mapW, h);
+        text(ui, "Build the program with --heatmap to see which functions run.", x + 10.0, top, rgb(150, 155, 190), 0);
+    }
+    elif (s.groups.size() > 0 && mapW > 50.0 && h > 50.0)
+    {
+        placeGroups(s, x, y, mapW, h);
+        i32 overGroup = -1;
+        i32 overMethod = -1;
+        iterate<i, g&> s.groups
+        {
+            i32 under = drawGroup(ui, s, d, i);
+            if (inside(ui.mouseX, ui.mouseY, g.x, g.y, g.w, g.h)) { overGroup = i; overMethod = under; };
+        };
+        if (overGroup >= 0)
+        {
+            moved = overGroup != s.group || overMethod != s.method;
+            if (moved && (overGroup != s.group || overMethod < 0)) { s.methodScroll = 0; };
+            s.group = overGroup;
+            s.method = overMethod;
+        };
+    };
+    drawDetails(ui, s, d, moved, x + mapW + 10.0, y, detailW, h);
 };
 
 void drawWaiting(Ui &ui, Data &d, f32 x, f32 y)
@@ -625,6 +884,8 @@ void click(State &s, Data &d, f32 px, f32 py, u8 which)
         if (s.paused) { s.client.request("resume", d.lines); } else { s.client.request("pause", d.lines); };
     }
     elif (kind == HitKind.step) { s.client.request("step", d.lines); }
+    elif (kind == HitKind.spikes) { s.client.request("clear_spikes", d.lines); }
+    elif (kind == HitKind.view) { s.heatView = !s.heatView; }
     elif (kind == HitKind.next)
     {
         s.client.close();
@@ -655,16 +916,18 @@ i32 dump(State &s, Data &d)
     iterate<i, t&> d.threads { print("  #{} {}: {}\n", t.index, t.name, t.state); };
     print("heap:\n");
     iterate<i, g&> d.heap { print("  {} {} ({} bytes)\n", g.count, g.type, g.bytes); };
-    print("functions (heat, ticks and calls in the last frame):\n");
+    print("functions (heat, ticks and calls in the last frame, and ticks in the longest):\n");
     iterate<i, f&> d.funcs
     {
         i32 heat = 0;
         i64 ticks = 0;
         i64 calls = 0;
+        i64 spike = 0;
         if (f.id < d.heat.size()) { heat = cast<i32>(d.heat[f.id]); };
         if (f.id < d.ticks.size()) { ticks = d.ticks[f.id]; };
         if (f.id < d.calls.size()) { calls = d.calls[f.id]; };
-        print("  {:>3} {:>10} {:>6} {}\n", heat, ticks, calls, f.name);
+        if (f.id < d.spikes.size()) { spike = d.spikes[f.id]; };
+        print("  {:>3} {:>10} {:>6} {:>10} {}\n", heat, ticks, calls, spike, f.name);
     };
     print("values:\n");
     iterate<i, n&> d.nodes
@@ -690,6 +953,7 @@ i32 main(array<string> args)
     array<f64> micros;
     array<i64> calls;
     array<i64> callSums;
+    array<i64> spikes;
     array<f64> callsShown;
     array<InspectHeapGroup> heap;
     array<InspectNode> nodes;
@@ -707,6 +971,7 @@ i32 main(array<string> args)
     d.micros := micros;
     d.calls := calls;
     d.callSums := callSums;
+    d.spikes := spikes;
     d.callsShown := callsShown;
     d.heap := heap;
     d.nodes := nodes;
@@ -721,7 +986,7 @@ i32 main(array<string> args)
     {
         if (i > 0)
         {
-            if (a.hash() == "--dump".hash()) { dumpOnly = true; } else { s.wantPid = parse_i64(a); };
+            if (a.hash() == "--dump".hash()) { dumpOnly = true; } elif (a.hash() == "--heatmap".hash()) { s.heatView = true; } else { s.wantPid = parse_i64(a); };
         };
     };
     if (dumpOnly) { return dump(s, d); };
@@ -778,6 +1043,7 @@ i32 main(array<string> args)
                     if (s.paused) { s.client.request("resume", lines); } else { s.client.request("pause", lines); };
                 }
                 elif (event.key.key == SDL_Keycode.s && s.client.connected()) { s.client.request("step", lines); }
+                elif (event.key.key == SDL_Keycode.h) { s.heatView = !s.heatView; }
                 elif (event.key.key == SDL_Keycode.n) { s.client.close(); s.wantPid = 0; };
                 lastRefresh = 0;
             }
@@ -795,7 +1061,8 @@ i32 main(array<string> args)
             {
                 i32 by = -3;
                 if (event.wheel.y < 0.0) { by = 3; };
-                if (ui.mouseX >= midX && ui.mouseX < midX + midW) { s.valueScroll += by; }
+                if (s.heatView) { s.methodScroll += by; }
+                elif (ui.mouseX >= midX && ui.mouseX < midX + midW) { s.valueScroll += by; }
                 elif (ui.mouseX >= midX + midW) { s.funcScroll += by; };
             };
         };
@@ -827,13 +1094,13 @@ i32 main(array<string> args)
         SDL_SetRenderDrawColor(renderer, 10, 11, 20, 255);
         SDL_RenderClear(renderer);
         drawHeader(ui, s, d, w);
-        if (s.client.connected())
+        f32 top = 58.0;
+        f32 avail = h - top - 12.0;
+        if (s.client.connected() && s.heatView) { drawHeatView(ui, s, d, 12.0, top, w - 24.0, avail); }
+        elif (s.client.connected())
         {
-            f32 top = 58.0;
-            f32 avail = h - top - 12.0;
-            drawThreads(ui, d, 12.0, top, leftW, avail * 0.3 - 5.0);
-            drawHeap(ui, s, d, 12.0, top + avail * 0.3 + 5.0, leftW, avail * 0.3 - 10.0);
-            drawHeatGrid(ui, s, d, 12.0, top + avail * 0.6 + 5.0, leftW, avail * 0.4 - 5.0);
+            drawThreads(ui, d, 12.0, top, leftW, avail * 0.5 - 5.0);
+            drawHeap(ui, s, d, 12.0, top + avail * 0.5 + 5.0, leftW, avail * 0.5 - 5.0);
             drawValues(ui, s, d, midX, top, midW, avail);
             f32 rightX = midX + midW + 10.0;
             drawWatches(ui, d, rightX, top, rightW, avail * 0.3 - 5.0);

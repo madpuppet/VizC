@@ -666,6 +666,12 @@ bool Sema::builtinData(ExprPtr& e, const std::string& name, bool isCall) {
         r = std::make_unique<ReflectExpr>(loc, nullptr, t);
         r->symbol = "@vizc_call_map";
         module_->usesArrays = module_->usesCallMap = true;
+    } else if (!isCall && name == "spike_map") { // --profile: each function's longest frame since clear_spikes()
+        const Type* t = Type::array(Type::i64(), 0, true);
+        seeType(t);
+        r = std::make_unique<ReflectExpr>(loc, nullptr, t);
+        r->symbol = "@vizc_spike_map";
+        module_->usesArrays = module_->usesSpikeMap = true;
     } else
         return false;
     e = std::move(r);
@@ -1253,6 +1259,7 @@ void Sema::collect(Module& m) {
         {"heapAllocations", Type::i32(), {}},
         // --heatmap: a frame has passed; every non-zero byte of heat_map goes down by one.
         {"vizc_frame", Type::voidTy(), {}},
+        {"clear_spikes", Type::voidTy(), {}},
         // The high-resolution performance counter (QueryPerformanceCounter) and its ticks per second.
         {"timer_now", Type::i64(), {}},
         {"timer_ticks_per_second", Type::i64(), {}},

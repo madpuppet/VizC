@@ -55,7 +55,7 @@ foreach ($f in Get-ChildItem "$PSScriptRoot\run\*.vc") {
 
     $run = Invoke-Captured $exe @() $rawArgs
     $size = (Get-Item $exe).Length
-    if (($run.Out -replace "`r`n", "`n") -ne $expected) { Write-Host "FAIL run\$name : output differs, got:`n$($run.Out)"; $fail = $true }
+    if (($run.Out -replace "`r`n", "`n") -ne $expected) { Write-Host "FAIL run\$name : output differs (exit code $($run.ExitCode)), got:`n$($run.Out)$($run.Err)"; $fail = $true }
     elseif ($run.ExitCode -ne $expectedCode) { Write-Host "FAIL run\$name : exit code $($run.ExitCode), expected $expectedCode"; $fail = $true }
     else { Write-Host "ok   run\$name ($size bytes)" }
 }

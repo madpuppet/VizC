@@ -1,4 +1,4 @@
-// flags: --inspect --heatmap
+// flags: --inspect --heatmap --profile
 // --inspect: the program serves the live inspector on \\.\pipe\vizc-<pid>-<program>. Here a thread of the program
 // itself is the client (lib/inspect_client.vc): it reads the status, threads, functions, heat map, the globals,
 // the inspect(x) values and the new objects, and pauses and steps the main thread at vizc_frame().
@@ -87,6 +87,26 @@ struct Checker
         array<u8> heat;
         inspect_parse_heat(lines, heat);
         print("heat: a byte per function {}\n", heat.size() == funcs.size() && funcs.size() > 0);
+
+        // The main thread is in tick() and sleep_ms(1) all the while, so tick's longest frame isn't 0. Cleared while the
+        // program is paused, it stays 0.
+        i32 tickId = -1;
+        iterate<i, f&> funcs { if (f.name.hash() == "tick".hash()) { tickId = f.id; }; };
+        array<i64> spikes;
+        c.request("spikes", lines);
+        inspect_parse_profile(lines, spikes);
+        print("spikes: one per function {}", spikes.size() == funcs.size());
+        c.request("pause", lines);
+        sleep_ms(50);
+        c.request("clear_spikes", lines);
+        c.request("spikes", lines);
+        inspect_parse_profile(lines, spikes);
+        print(", cleared {}", spikes[tickId] == 0);
+        c.request("resume", lines);
+        sleep_ms(100);
+        c.request("spikes", lines);
+        inspect_parse_profile(lines, spikes);
+        print(", counting again {}\n", spikes[tickId] > 0);
 
         print("values:\n");
         c.request("values 4", lines);
