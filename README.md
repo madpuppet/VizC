@@ -207,7 +207,8 @@ built with `--inspect` and shows, while it runs:
 * **Heat map**: with `--heatmap`, the **Heat map** button (or h) gives the whole window to a quad for each struct, with
   a quad for each of its methods inside, from green (not run in the last 255 frames) to red (ran this frame). Functions
   outside structs share the quad called `(functions)`. Pointing at a struct lists its methods on the right, and pointing at a method also picks it out of the list. The list stays when the mouse leaves the quads, and the
-  wheel scrolls it. **Overview** (or h) goes back.
+  wheel scrolls it. A left click locks what's highlighted, so it stays while the mouse moves (its outline turns blue),
+  and a right click unlocks it. **Overview** (or h) goes back.
 * **Functions**: with `--heatmap`, each function's heat bar (as `heat_map`); with `--profile`, its time per frame in
   microseconds and its calls per frame (from `call_map`), averaged over half a second, slowest first, and its longest
   frame so far in microseconds (from `spike_map`). **Clear spikes** starts the longest frames again, for every function.
