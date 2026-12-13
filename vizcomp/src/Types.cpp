@@ -7,6 +7,9 @@
 
 namespace viz {
 
+bool gC64 = false;
+static unsigned refSize() { return gC64 ? 2 : 8; } // a reference (a pointer) in bytes
+
 const Type* Type::voidTy() {
     static const Type t{TypeKind::Void, "void", "void", 0, 1, false};
     return &t;
@@ -192,6 +195,7 @@ uint64_t intMax(const Type* t) {
 }
 
 unsigned typeAlign(const Type* t) {
+    if (gC64) return 1; // the 6502 reads bytes, so llvm-mos aligns nothing
     switch (t->kind) {
     case TypeKind::Struct: {
         unsigned a = 1;
@@ -215,10 +219,10 @@ unsigned fieldOffset(const Type* t, size_t index) {
     auto& fields = t->structDecl->fields;
     for (size_t i = 0; i < fields.size(); ++i) {
         auto& f = fields[i];
-        unsigned a = f.type.isRef ? 8u : typeAlign(f.type.type);
+        unsigned a = f.type.isRef ? (gC64 ? 1u : 8u) : typeAlign(f.type.type);
         off = (off + a - 1) / a * a;
         if (i == index) return off;
-        off += f.type.isRef ? 8u : typeSize(f.type.type);
+        off += f.type.isRef ? refSize() : typeSize(f.type.type);
     }
     return off;
 }
@@ -229,8 +233,8 @@ unsigned typeSize(const Type* t) {
     case TypeKind::Struct: {
         unsigned off = 0;
         for (auto& f : t->structDecl->fields) {
-            unsigned a = f.type.isRef ? 8u : typeAlign(f.type.type);
-            unsigned size = f.type.isRef ? 8u : typeSize(f.type.type); // a reference is a pointer
+            unsigned a = f.type.isRef ? (gC64 ? 1u : 8u) : typeAlign(f.type.type);
+            unsigned size = f.type.isRef ? refSize() : typeSize(f.type.type); // a reference is a pointer
             if (t->structDecl->isUnion) off = std::max(off, size);     // a union: its largest field
             else off = (off + a - 1) / a * a + size;
         }
@@ -238,8 +242,9 @@ unsigned typeSize(const Type* t) {
         return (off + a - 1) / a * a;
     }
     case TypeKind::Function: return 32;
-    case TypeKind::String: return 16;
-    case TypeKind::DynArray: return 16;
+    case TypeKind::String: return gC64 ? 10 : 16;
+    case TypeKind::DynArray: return gC64 ? 10 : 16;
+    case TypeKind::RawPtr: return refSize();
     case TypeKind::HashTable: return 16;
     case TypeKind::Pointer: return 16;
     case TypeKind::Interface: return 16;

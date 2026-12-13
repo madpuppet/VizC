@@ -218,6 +218,16 @@ vizcomp app.vc build\mathlib.lib -o build\app.exe
 * `-l` and `-L` can't be used (a library isn't linked; give them when linking the exe), nor `--run` or `--map`.
   `-g` and `--debug` put CodeView debug information in the objects, and the exe's PDB picks it up when it links.
 
+### Commodore 64 (experimental)
+
+`vizcomp game.vc --target c64` builds a `.prg`, with [llvm-mos](https://github.com/llvm-mos/llvm-mos-sdk) in the folder
+`VIZC_MOS` names. There's no heap, so strings (other than literals), `array<T>`, hashtables, function values, `new`, pointers and
+interfaces, threads, files and reflection are compile errors. `rawptr`s are 16 bits and convert to and from `u16` too.
+`print` takes plain `{}`s. Use `u8` and `u16` where they'll do, loops included (`countup<u8 i> 0..7`), as the 6502 works on 8 bits.
+
+`import "c64.vc";` ([lib/c64.vc](lib/c64.vc)) has the hardware: `vic`, `sid`, `cia1` and `cia2` registers as structs, `screen` and
+`colour_ram`, and functions for sprites, joysticks and notes. [examples/c64/sprites.vc](examples/c64/sprites.vc) uses most of it.
+
 ### Debugging
 
 A `--debug` build (or any build with `-g`) has debug information: vizcomp writes `<exe>.pdb` beside the exe, so
@@ -1006,6 +1016,16 @@ i32 useIt()
     lambda captures and globals (which start empty). Like a reference, one doesn't keep its object alive.
   * Each file has its own vtables and reflection data, so a downcast or `s.type` check is reliable within one file of
     a multi-file program; calls through an interface work across files.
+* **Volatile:** `volatile u8 &border := cast<rawptr>(0xD020);` makes every read and write of `border` happen, in the order
+  written. Otherwise the optimiser drops a write that the next one replaces, and reads once what a loop waits on. It's for
+  hardware registers and other memory that something outside the program reads or changes, not for sharing between threads
+  (use `atomic<T>`).
+  * It goes on variables, globals, fields, parameters and references to numbers, bools, enums, rawptrs, and static arrays
+    and structs of them. What's reached through a volatile struct or array is volatile too.
+  * Reading one gives an ordinary value. A reference to something volatile has to be `volatile T &`, which can also refer to
+    something that isn't.
+  * A whole volatile array or struct can't be copied, assigned or iterated: use its elements or fields.
+  * A global reference can be bound to a constant address: `volatile u8 &border := cast<rawptr>(0xD020);`.
 * **Raw C pointers:** a `rawptr` is a plain 8-byte C pointer (`void*`), for passing pointers to and from
   `extern` functions such as `HeapAlloc`, `SDL_CreateWindow` or `GetModuleHandleA`.
   ```c

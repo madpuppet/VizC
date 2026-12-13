@@ -8,6 +8,10 @@ struct StructDecl;
 struct FuncTypeDecl;
 struct EnumDecl;
 
+// --target c64: 16-bit pointers, nothing aligned, and no heap, threads or reflection (EXPERIMENTAL).
+// Set once, before anything is parsed.
+extern bool gC64;
+
 enum class TypeKind { Void, I8, U8, I16, U16, I32, U32, I64, U64, F32, F64, Bool, String, Array, DynArray, Struct, Function, Enum, HashTable, Pointer, File, Dir, RawPtr,
                       Atomic, AtomicFlag, Mutex, Semaphore, Thread, LockGuard, Interface };
 

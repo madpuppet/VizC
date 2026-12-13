@@ -1,0 +1,106 @@
+// A C64 demo of lib/c64.vc: a joystick in port 2 moves the white ball, and fire changes its colour. Seven other balls bounce
+// around by themselves, and voice 0 plays a note when the white one touches any of them, while voice 1 plays a tune.
+// Build it with: vizcomp examples/c64/sprites.vc --target c64
+
+import "c64.vc";
+
+array<u8,63> ball =
+{
+    0, 126, 0,    3, 255, 192,  7, 255, 224,  15, 255, 240, 31, 255, 248, 63, 227, 252, 63, 193, 252,
+    127, 193, 254, 127, 227, 254, 127, 255, 254, 127, 255, 254, 127, 255, 254, 127, 255, 254, 127, 255, 254,
+    63, 255, 252, 63, 255, 252, 31, 255, 248, 15, 255, 240, 7, 255, 224,  3, 255, 192,  0, 126, 0
+};
+
+// Screen codes: A is 1.
+array<u8,14> title = { 22, 9, 26, 3, 32, 15, 14, 32, 20, 8, 5, 32, 54, 52 };
+array<u8,16> tune = { 36, 43, 48, 43, 39, 43, 48, 51, 34, 41, 46, 41, 38, 41, 46, 50 };
+
+struct Mover
+{
+    u16 x;
+    u8 y;
+    bool left;
+    bool up;
+
+    void bounce()
+    {
+        if (left) { x -= 2; } else { x += 2; };
+        if (up) { y -= 1; } else { y += 1; };
+        if (x <= 24) { left = false; };
+        if (x >= 320) { left = true; };
+        if (y <= 50) { up = false; };
+        if (y >= 229) { up = true; };
+    };
+
+    void steer(joy j)
+    {
+        if (cast<bool>(j & joy.left) && x > 24) { x -= 2; };
+        if (cast<bool>(j & joy.right) && x < 320) { x += 2; };
+        if (cast<bool>(j & joy.up) && y > 50) { y -= 2; };
+        if (cast<bool>(j & joy.down) && y < 229) { y += 2; };
+    };
+};
+
+array<Mover,8> movers;
+array<colour,8> colours =
+{
+    colour.white, colour.red, colour.cyan, colour.purple, colour.green, colour.yellow, colour.orange, colour.light_blue
+};
+
+i32 main()
+{
+    vic.border = colour.black;
+    vic.background = colour.black;
+    clear_screen(colour.dark_grey);
+    countup<u8 i> 0..13 { put_char(13 + i, 1, title[i], colour.light_green); };
+
+    sprite_load(13, ball);
+    countup<u8 n> 0..7
+    {
+        Mover &m := movers[n];
+        m.x = 40 + cast<u16>(n) * 36;
+        m.y = 60 + n * 20;
+        m.left = (n & 1) == 1;
+        sprite_move(n, m.x, m.y);
+        sprite_show(n, 13, colours[n]);
+    };
+
+    sid_start(12);
+    sid_envelope(0, 0, 6, 0, 0);
+    sid_envelope(1, 0, 8, 0, 0);
+
+    u8 frame = 0;
+    u8 note = 0;
+    bool held = false;
+    bool touching = false;
+    while (true)
+    {
+        wait_frame();
+        countup<u8 n> 0..7 { sprite_move(n, movers[n].x, movers[n].y); };
+
+        joy j = joystick(2);
+        movers[0].steer(j);
+        countup<u8 n> 1..7 { movers[n].bounce(); };
+
+        bool fire = cast<bool>(j & joy.fire);
+        if (fire && !held)
+        {
+            colours[0] = cast<colour>((cast<u8>(colours[0]) + 1) & 15);
+            vic.sprite_colours[0] = colours[0];
+        };
+        held = fire;
+
+        bool touch = (vic.sprite_hits & 1) != 0;  // reading it clears it
+        if (touch && !touching) { sid_play(0, sid_note(72), waveform.triangle); };
+        touching = touch;
+
+        frame += 1;
+        if (frame == 10)
+        {
+            frame = 0;
+            sid_play(1, sid_note(tune[note]), waveform.pulse);
+            note = (note + 1) & 15;
+        };
+    };
+    return 0;
+};

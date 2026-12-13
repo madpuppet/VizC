@@ -1,0 +1,2 @@
+// expect: string can't be volatile
+void f() { volatile string s; };

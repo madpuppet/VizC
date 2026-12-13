@@ -1,0 +1,53 @@
+// Structs, methods, references and arrays: 8 balls bounce around the 40x25 text screen for 200 frames.
+import "c64.vc";
+
+struct Ball
+{
+    u8 x;
+    u8 y;
+    i8 dx = 1;
+    i8 dy = 1;
+    colour ink = colour.white;
+
+    void draw(u8 c)
+    {
+        put_char(x, y, c, ink);
+    };
+    void move()
+    {
+        x = cast<u8>(cast<i8>(x) + dx);
+        y = cast<u8>(cast<i8>(y) + dy);
+        if (x == 0 || x == 39) { dx = -dx; };
+        if (y == 0 || y == 24) { dy = -dy; };
+    };
+};
+
+array<Ball,8> balls;
+
+i32 main()
+{
+    clear_screen(colour.black);
+    vic.border = colour.black;
+    vic.background = colour.black;
+    iterate<i, b&> balls
+    {
+        b.x = cast<u8>(3 + i * 4);
+        b.y = cast<u8>(2 + i * 2);
+        b.ink = cast<colour>(i + 1);
+    };
+    u16 bounces = 0;
+    countup<frame> 1..200
+    {
+        wait_frame();
+        iterate<i, b&> balls
+        {
+            b.draw(32);
+            i8 was = b.dx;
+            b.move();
+            if (b.dx != was) { bounces += 1; };
+            b.draw(81);
+        };
+    };
+    print("\nbounces {}\n", bounces);
+    return 0;
+};

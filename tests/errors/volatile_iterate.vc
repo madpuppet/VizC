@@ -1,0 +1,2 @@
+// expect: iterate can't go through a volatile array
+void f() { volatile array<u8,4> a; iterate<i, x> a { }; };

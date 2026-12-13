@@ -51,6 +51,7 @@ const char* tokName(Tok t) {
     case Tok::KwNew: return "'new'";
     case Tok::KwDelete: return "'delete'";
     case Tok::KwAtomic: return "'atomic'";
+    case Tok::KwVolatile: return "'volatile'";
     case Tok::KwSwitch: return "'switch'";
     case Tok::KwCase: return "'case'";
     case Tok::KwDefault: return "'default'";
@@ -358,7 +359,7 @@ Token Lexer::lexIdentOrKeyword() {
         {"extern", Tok::KwExtern}, {"this", Tok::KwThis},     {"function", Tok::KwFunction}, {"string", Tok::KwString},
         {"if", Tok::KwIf},         {"elif", Tok::KwElif},     {"else", Tok::KwElse},     {"true", Tok::KwTrue},
         {"false", Tok::KwFalse},   {"bool", Tok::KwBool},     {"array", Tok::KwArray}, {"cast", Tok::KwCast},
-        {"iterate", Tok::KwIterate}, {"countup", Tok::KwCountUp}, {"countdown", Tok::KwCountDown}, {"while", Tok::KwWhile}, {"enum", Tok::KwEnum}, {"typedef", Tok::KwTypedef}, {"nullptr", Tok::KwNullptr}, {"new", Tok::KwNew}, {"delete", Tok::KwDelete}, {"atomic", Tok::KwAtomic},
+        {"iterate", Tok::KwIterate}, {"countup", Tok::KwCountUp}, {"countdown", Tok::KwCountDown}, {"while", Tok::KwWhile}, {"enum", Tok::KwEnum}, {"typedef", Tok::KwTypedef}, {"nullptr", Tok::KwNullptr}, {"new", Tok::KwNew}, {"delete", Tok::KwDelete}, {"atomic", Tok::KwAtomic}, {"volatile", Tok::KwVolatile},
         {"hashtable", Tok::KwHashtable}, {"pointer", Tok::KwPointer}, {"union", Tok::KwUnion},
         {"switch", Tok::KwSwitch}, {"case", Tok::KwCase}, {"default", Tok::KwDefault}, {"break", Tok::KwBreak}, {"continue", Tok::KwContinue},
     };

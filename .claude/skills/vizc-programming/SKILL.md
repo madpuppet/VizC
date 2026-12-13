@@ -244,6 +244,16 @@ pointer p := s;            // the object, typed as Circle
   `delete s;`. It can't bind a temporary, and doesn't keep its object alive.
 - Interface to interface goes through the struct: `Circle &c := s; Named n := c;`.
 
+## Volatile and the C64
+
+- `volatile T` on a variable, global, field, parameter or reference makes every read and write happen, in order (hardware
+  registers, not threads). A reference to something volatile must be `volatile T &`. Use elements and fields one at a time.
+- A global reference can have a constant address: `volatile u8 &border := cast<rawptr>(0xD020);`.
+- `vizcomp game.vc --target c64` builds a `.prg` (needs `VIZC_MOS`). No heap: no string variables, `array<T>`, hashtables, lambdas,
+  `new`, pointers, interfaces, threads, files or reflection. `print` takes plain `{}`s. Prefer `u8` and `u16`, loop indexes too.
+- `import "c64.vc";` has `vic`, `sid`, `cia1`, `cia2`, `screen`, `colour_ram`, `sprite_load/show/move/hide`, `joystick(2)`,
+  `sid_start/envelope/play/release/note`, `wait_frame`, `put_char`, `peek`, `poke`. See `examples/c64/sprites.vc`.
+
 ## Raw C pointers
 
 ```c

@@ -1,0 +1,227 @@
+// The Commodore 64's hardware, for --target c64: import "c64.vc";
+//
+//   vic, sid, cia1, cia2     the chips' registers, as structs at their addresses: vic.border = colour.black;
+//   screen, colour_ram       the 40x25 text screen: 1000 screen codes (not ASCII), and their colours
+//   sprite_...               sprites 0 to 7
+//   joystick(2)              which way a joystick is pushed, as flags: cast<bool>(joystick(2) & joy.fire)
+//   sid_...                  the SID's three voices, 0 to 2
+//
+// Registers are volatile, so every read and write happens. Some can't be read back (all the SID's, except the last four),
+// and reading vic.sprite_hits, vic.background_hits or a CIA's interrupts clears them.
+
+enum colour : u8
+{
+    black, white, red, cyan, purple, green, blue, yellow,
+    orange, brown, light_red, dark_grey, grey, light_green, light_blue, light_grey
+};
+
+// ------------------------------------------------------------------ VIC-II: screen and sprites
+
+struct vic_position { volatile u8 x; volatile u8 y; };
+
+struct vic_registers                             // 0xD000
+{
+    array<vic_position,8> sprite_positions;      // x holds the low 8 bits; see sprite_x_high
+    volatile u8 sprite_x_high;                   // bit n: sprite n's x is 256 or more
+    volatile u8 control1;                        // bits 0-2 y scroll, 3 25 rows, 4 screen on, 5 bitmap, 7 raster bit 8
+    volatile u8 raster;                          // the line being drawn (its low 8 bits)
+    volatile u8 light_pen_x;
+    volatile u8 light_pen_y;
+    volatile u8 sprite_enable;                   // in these sprite registers, bit n is sprite n
+    volatile u8 control2;                        // bits 0-2 x scroll, 3 40 columns, 4 multicolour
+    volatile u8 sprite_expand_y;
+    volatile u8 memory;                          // where the screen and characters are
+    volatile u8 interrupts;
+    volatile u8 interrupt_enable;
+    volatile u8 sprite_behind;                   // 1: behind the text
+    volatile u8 sprite_multicolour;
+    volatile u8 sprite_expand_x;
+    volatile u8 sprite_hits;                     // sprites that touched another sprite
+    volatile u8 background_hits;                 // sprites that touched the text or bitmap
+    volatile colour border;                      // the colour registers' top 4 bits read as 1s
+    volatile colour background;
+    volatile array<colour,3> extra_backgrounds;
+    volatile array<colour,2> sprite_shared_colours;   // for multicolour sprites
+    volatile array<colour,8> sprite_colours;
+};
+
+vic_registers &vic := cast<rawptr>(0xD000);
+volatile array<u8,1000> &screen := cast<rawptr>(0x0400);
+volatile array<colour,1000> &colour_ram := cast<rawptr>(0xD800);
+volatile array<u8,8> &sprite_blocks := cast<rawptr>(0x07F8);   // each sprite's image: its address / 64
+
+array<u8,8> sprite_bits = { 1, 2, 4, 8, 16, 32, 64, 128 };
+
+// Waits for the bottom of the visible screen, once a frame (50 times a second on a PAL C64).
+void wait_frame()
+{
+    while (vic.raster == 251) { };
+    while (vic.raster != 251) { };
+};
+
+void clear_screen(colour c)
+{
+    countup<u16 i> 0..999
+    {
+        screen[i] = 32;
+        colour_ram[i] = c;
+    };
+};
+
+// code is a screen code: 1 to 26 are the letters, 48 to 57 the digits.
+void put_char(u8 x, u8 y, u8 code, colour c)
+{
+    u16 at = cast<u16>(y) * 40 + cast<u16>(x);
+    screen[at] = code;
+    colour_ram[at] = c;
+};
+
+// Copies a sprite's image (21 rows of 3 bytes) to block * 64. Blocks 13, 14 and 15 are free, below the program. Others, up
+// to 255, have to be clear of the program, which starts in block 32, and of 64 to 127, where the VIC sees its characters.
+void sprite_load(u8 block, array<u8,63> &image)
+{
+    volatile array<u8,63> &to := cast<rawptr>(cast<u16>(block) * 64);
+    countup<u8 i> 0..62 { to[i] = image[i]; };
+};
+
+// Turns sprite n on, showing the image in a block.
+void sprite_show(u8 n, u8 block, colour c)
+{
+    sprite_blocks[n] = block;
+    vic.sprite_colours[n] = c;
+    vic.sprite_enable |= sprite_bits[n];
+};
+
+void sprite_hide(u8 n) { vic.sprite_enable &= ~sprite_bits[n]; };
+
+// The top left of the text screen is x 24, y 50.
+void sprite_move(u8 n, u16 x, u8 y)
+{
+    vic.sprite_positions[n].x = cast<u8>(x);
+    vic.sprite_positions[n].y = y;
+    if (x > 255) { vic.sprite_x_high |= sprite_bits[n]; } else { vic.sprite_x_high &= ~sprite_bits[n]; };
+};
+
+// Double width and height.
+void sprite_expand(u8 n, bool wide, bool tall)
+{
+    if (wide) { vic.sprite_expand_x |= sprite_bits[n]; } else { vic.sprite_expand_x &= ~sprite_bits[n]; };
+    if (tall) { vic.sprite_expand_y |= sprite_bits[n]; } else { vic.sprite_expand_y &= ~sprite_bits[n]; };
+};
+
+// --------------------------------------------------------- CIAs: joysticks, keyboard, timers
+
+struct cia_registers                             // 0xDC00 and 0xDD00
+{
+    volatile u8 port_a;                          // cia1: keyboard columns and joystick 2. cia2: the VIC's bank, serial bus
+    volatile u8 port_b;                          // cia1: keyboard rows and joystick 1. cia2: user port
+    volatile u8 direction_a;                     // 1 bits are outputs
+    volatile u8 direction_b;
+    volatile u8 timer_a_low;                     // cia1's timer A drives the KERNAL's 60 Hz interrupt
+    volatile u8 timer_a_high;
+    volatile u8 timer_b_low;
+    volatile u8 timer_b_high;
+    volatile u8 tenths;                          // the time of day, in BCD: reading hours holds it until tenths is read
+    volatile u8 seconds;
+    volatile u8 minutes;
+    volatile u8 hours;
+    volatile u8 serial;
+    volatile u8 interrupts;
+    volatile u8 control_a;
+    volatile u8 control_b;
+};
+
+cia_registers &cia1 := cast<rawptr>(0xDC00);
+cia_registers &cia2 := cast<rawptr>(0xDD00);
+
+enum joy : u8 { up = 1, down = 2, left = 4, right = 8, fire = 16 };
+
+// What joystick 1 or 2 is doing: joy flags. Port 1 shares its wires with the keyboard, so keys can show up there.
+joy joystick(u8 port)
+{
+    u8 wires = cia1.port_a;
+    if (port == 1) { wires = cia1.port_b; };
+    return cast<joy>(~wires & 31);               // a wire is 0 when its switch is closed
+};
+
+// ------------------------------------------------------------------------------- SID: sound
+
+struct sid_voice
+{
+    volatile u16 frequency;
+    volatile u16 pulse_width;                    // 0 to 4095, for waveform.pulse
+    volatile u8 control;                         // a waveform, plus 1 (the gate) while the note is held
+    volatile u8 attack_decay;
+    volatile u8 sustain_release;
+};
+
+struct sid_registers                             // 0xD400
+{
+    array<sid_voice,3> voices;
+    volatile u8 filter_low;
+    volatile u8 filter_high;
+    volatile u8 filter_control;
+    volatile u8 volume;                          // bits 0-3 the volume, 4-6 the filter's mode
+    volatile u8 paddle_x;
+    volatile u8 paddle_y;
+    volatile u8 random;                          // voice 2's output: random numbers while it plays noise
+    volatile u8 envelope;
+};
+
+sid_registers &sid := cast<rawptr>(0xD400);
+
+enum waveform : u8 { triangle = 16, sawtooth = 32, pulse = 64, noise = 128 };
+
+array<u8,3> sid_waveforms;                       // what each voice is playing, as its control register can't be read
+
+// Silences every voice and sets the volume, 0 to 15.
+void sid_start(u8 volume)
+{
+    countup<u8 v> 0..2 { sid.voices[v].control = 0; };
+    sid.filter_control = 0;
+    sid.volume = volume & 15;
+};
+
+// Each is 0 to 15: attack, decay and release are times (0 the shortest), and sustain is a volume.
+void sid_envelope(u8 voice, u8 attack, u8 decay, u8 sustain, u8 release)
+{
+    sid.voices[voice].attack_decay = attack << 4 | decay;
+    sid.voices[voice].sustain_release = sustain << 4 | release;
+};
+
+// Starts a note, which holds at its sustain volume until sid_release. Give the voice an envelope first.
+void sid_play(u8 voice, u16 frequency, waveform w)
+{
+    sid_waveforms[voice] = cast<u8>(w);
+    sid.voices[voice].control = cast<u8>(w);     // the gate has to go off and on to start a note
+    sid.voices[voice].frequency = frequency;
+    sid.voices[voice].pulse_width = 2048;
+    sid.voices[voice].control = cast<u8>(w) | 1;
+};
+
+void sid_release(u8 voice) { sid.voices[voice].control = sid_waveforms[voice]; };
+
+array<u16,12> sid_octave = { 17820, 18880, 20003, 21192, 22452, 23787, 25202, 26700, 28288, 29970, 31752, 33640 };
+
+// A note's frequency for sid_play, on a PAL C64: 0 is the C of octave 0, each 1 is a semitone, 48 is middle C and 57 the A of
+// 440 Hz. The highest is 83.
+u16 sid_note(u8 note)
+{
+    u8 down = 6;                                 // octaves below the table's
+    while (note >= 12 && down > 0) { note -= 12; down -= 1; };
+    return sid_octave[note] >> down;
+};
+
+// -------------------------------------------------------------------------- any other address
+
+u8 peek(u16 address)
+{
+    volatile u8 &at := cast<rawptr>(address);
+    return at;
+};
+
+void poke(u16 address, u8 value)
+{
+    volatile u8 &at := cast<rawptr>(address);
+    at = value;
+};

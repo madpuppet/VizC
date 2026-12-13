@@ -1,0 +1,2 @@
+// expect: R is volatile, so it can't be copied as a whole
+struct R { volatile u8 a; }; void f(R &r) { R c = r; };

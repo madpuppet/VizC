@@ -178,6 +178,7 @@ private:
     std::ostringstream body_;
     int tmpCounter_ = 0;
     std::string compoundAddr_; // while emitting x op= v: the address of x
+    bool compoundVolatile_ = false; // and whether x is volatile
     std::unordered_map<const Type*, size_t> reflectIds_; // type -> its reflection id
     int labelCounter_ = 0;
     std::string curBlock_; // label of the basic block being emitted (for phi)

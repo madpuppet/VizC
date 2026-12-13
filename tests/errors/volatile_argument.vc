@@ -1,0 +1,2 @@
+// expect: refers to something volatile
+struct R { volatile u8 a; }; void g(u8 &x) { x = 1; }; void f(R &r) { g(r.a); };

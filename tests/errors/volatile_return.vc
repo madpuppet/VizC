@@ -1,0 +1,2 @@
+// expect: volatile isn't allowed on a return type
+volatile i32 f() { return 1; };

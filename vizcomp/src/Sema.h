@@ -7,6 +7,7 @@ namespace viz {
 
 bool isRefCall(const Expr& e);  // a call of a function that returns a reference (T& f())
 bool isRefField(const Expr& e); // node.next: a struct's reference field
+bool isVolatile(const Expr& e); // storage declared volatile: each read and write of it must happen, in order
 
 // Resolves names and types and checks the rules. There are no implicit conversions: only literals adapt.
 // All top-level names (structs, globals, functions, methods) are collected first,
@@ -54,7 +55,8 @@ private:
     void checkExprKind(ExprPtr& e);
     ValueCat category(const Expr& e) const;
     bool coerce(ExprPtr& e, const Type* to, const std::string& context);
-    bool bindReference(ExprPtr& e, const Type* to, const std::string& context);
+    bool bindReference(ExprPtr& e, const Type* to, const std::string& context, bool toVolatile = false);
+    bool volatileCopy(const Expr& e, const std::string& context); // reports copying a whole volatile struct or array
     void checkOutlives(const Expr& e, const std::string& context);
     bool bindPointer(ExprPtr& e, const std::string& context, bool raw = false, const Type* target = nullptr);
     // Shape s := circle; (and a Shape argument, element or return value): a struct whose declaration lists the

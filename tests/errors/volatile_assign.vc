@@ -1,0 +1,2 @@
+// expect: array<u8,4> is volatile, so it can't be copied as a whole
+void f() { volatile array<u8,4> a; a = { 1, 2, 3, 4 }; };

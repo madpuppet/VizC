@@ -1,0 +1,2 @@
+// expect: volatile isn't allowed on an array element type
+void f() { array<volatile u8,4> a; };

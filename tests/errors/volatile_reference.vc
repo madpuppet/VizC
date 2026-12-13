@@ -1,0 +1,2 @@
+// expect: reference 'r' refers to something volatile, so it must be a volatile u8&
+void f() { volatile u8 a = 1; u8 &r := a; };

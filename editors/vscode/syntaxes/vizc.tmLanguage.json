@@ -128,6 +128,7 @@
             {"include": "#type"}
           ]
         },
+        {"name": "storage.modifier.volatile.vizc", "match": "\\bvolatile\\b"},
         {"name": "storage.modifier.extern.vizc", "match": "\\bextern\\b"},
         {
           "comment": "vec3 operator+(vec3 &a, vec3 &b) {  'operator' is only a keyword here",

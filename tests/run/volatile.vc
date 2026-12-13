@@ -1,0 +1,52 @@
+// volatile variables, references, fields and parameters: each read and write happens. What they hold is the same.
+
+enum Mode : u8 { off, on = 3 };
+
+struct Registers
+{
+    volatile u8 status;
+    volatile u16 count;
+    volatile Mode mode;
+    volatile array<u8,4> data;
+    u8 plain;
+};
+
+volatile i32 gTicks = 5;
+volatile i32 &gAlias := gTicks;
+
+void bump(volatile i32 &n) { n += 1; };
+
+struct Port { volatile Registers &regs; };
+
+i32 main()
+{
+    bump(gTicks);
+    gAlias *= 2;
+    print("{}\n", gTicks);                       // 12
+
+    array<u8,32> memory;
+    rawptr p := memory;
+    Registers &r := p;
+    r.status = 0x81;
+    r.status |= 2;
+    r.count = 500;
+    r.count += cast<u16>(r.status);
+    r.mode = Mode.on;
+    countup<u8 i> 0..3 { r.data[i] = i * 3; };
+    r.data[2] += r.data[3];
+    print("{:x} {} {} {} {}\n", r.status, r.count, r.mode, r.data[2], memory[0]);   // 83 631 on 15 131
+
+    volatile u8 &first := memory[0];             // a volatile reference to an ordinary variable is fine
+    first = 7;
+    u8 copy = r.status;                          // reading one gives an ordinary value
+    Port port;
+    port.regs := r;
+    port.regs.plain = 9;                         // everything reached through a volatile reference is volatile
+    print("{} {}\n", copy, r.plain);             // 7 9
+
+    volatile bool done = false;
+    volatile f32 x = 1.5;
+    while (!done) { x += 1.0; done = x > 4.0; };
+    print("{}\n", cast<f32>(x));                 // 4.5
+    return 0;
+};

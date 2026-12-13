@@ -179,6 +179,7 @@ static bool gDebugInfo = false; // -g, and --debug: debug information for debugg
 static bool gOptimized = true;
 // --profile: every function gets an id, shared across the build's files, marks heat_map[id] when called and adds its
 // time to profile_map[id], and the program serves the live inspector on \\.\pipe\vizc-<pid>-<program>.
+static std::string gTarget = kTriple;
 static bool gProfile = false;
 static std::unordered_map<std::string, int> gHeatIds;
 static std::vector<fs::path> gImportDirs; // -I<dir>: where import "x.vc" looks after the importing file's folder
@@ -307,7 +308,11 @@ static bool compileToIr(const std::string& input, std::string& ir) {
     }
     IrGen gen(diag, gDebug, gDebugInfo, gOptimized);
     if (gProfile) gen.setProfile(&gHeatIds);
-    ir = t.time(IrGen_, [&] { return gen.generate(module, fs::path(input).filename().string(), kTriple); });
+    ir = t.time(IrGen_, [&] { return gen.generate(module, fs::path(input).filename().string(), gTarget); });
+    if (diag.errorCount()) { // --target c64: something IrGen can't do there
+        std::fprintf(stderr, "%d error(s)\n", diag.errorCount());
+        return false;
+    }
     return true;
 }
 
@@ -537,6 +542,15 @@ int main(int argc, char** argv) {
         }
         else if (a == "--debug") gDebug = true;
         else if (a == "--profile") gProfile = true;
+        else if (a == "--target") {
+            std::string t = value("--target");
+            if (t != "c64") {
+                std::fprintf(stderr, "vizcomp: unknown target '%s' (there's c64, and Windows without --target)\n", t.c_str());
+                return 2;
+            }
+            gC64 = true;
+            gTarget = "mos";
+        }
         else if (a == "--release") gDebug = false;
         else if (a == "-g") gDebugInfo = true;
         else if (a == "-O0" || a == "-O1" || a == "-O2" || a == "-O3" || a == "-Os" || a == "-Oz") optLevel = a;
@@ -558,11 +572,15 @@ int main(int argc, char** argv) {
         usage();
         return 2;
     }
-    if (optLevel.empty()) optLevel = gDebug ? "-O0" : "-O2";
+    if (gC64 && (gDebug || gDebugInfo || gProfile || run || endsWith(output, ".lib"))) {
+        std::fprintf(stderr, "vizcomp: --target c64 has no --debug, -g, --profile, --run or .lib output\n");
+        return 2;
+    }
+    if (optLevel.empty()) optLevel = gDebug ? "-O0" : gC64 ? "-Os" : "-O2";
     gDebugInfo |= gDebug;
     gOptimized = optLevel != "-O0";
 
-    if (output.empty()) output = fs::path(vcFiles[0]).replace_extension(".exe").string();
+    if (output.empty()) output = fs::path(vcFiles[0]).replace_extension(gC64 ? ".prg" : ".exe").string();
 
     // What the output depends on besides the files read: the options, with full paths (as well as the paths given, which
     // messages in the program can show), so the same command in another folder isn't taken for the same build.
@@ -589,6 +607,7 @@ int main(int argc, char** argv) {
         gDeps.option(gDebug ? "--debug" : "--release");
         if (gDebugInfo) gDeps.option("-g");
         if (gProfile) gDeps.option("--profile");
+        if (gC64) gDeps.option("--target c64");
         if (list) gDeps.option("--list");
         if (map) gDeps.option("--map");
         if (const char* env = std::getenv("VIZC_CLANG")) gDeps.option(std::string("clang ") + env);
@@ -697,6 +716,30 @@ int main(int argc, char** argv) {
     for (size_t i = 0; i < irs.size(); ++i) {
         fillHeatCount(irs[i]);
         if (!timings.time(WriteIr, [&] { return writeFile(llFiles[i].string(), irs[i]); })) return 2;
+    }
+
+    if (gC64) { // llvm-mos (VIZC_MOS: its folder) compiles, optimises and links it all as one program
+        const char* mos = std::getenv("VIZC_MOS");
+        const fs::path rt = fs::path(runtime).parent_path() / "vizrt_c64.c";
+        if (!mos || runtime.empty() || !fs::exists(rt)) {
+            std::fprintf(stderr, "vizcomp: --target c64 needs VIZC_MOS set to the llvm-mos folder, and runtime\\vizrt_c64.c\n");
+            return 2;
+        }
+        gDeps.cSource(rt);
+        std::vector<std::string> cmd = {(fs::path(mos) / "bin" / "clang").string(), "--config", "mos-c64.cfg", optLevel,
+                                        "-Wno-override-module"};
+        for (auto& ll : llFiles) cmd.push_back(ll.string());
+        cmd.push_back(rt.string());
+        cmd.insert(cmd.end(), linkInputs.begin(), linkInputs.end());
+        if (map) cmd.push_back("-Wl,-Map," + fs::path(output).replace_extension(".map").string());
+        cmd.push_back("-lexit-return"); // main returning goes back to BASIC, not into an endless loop
+        cmd.insert(cmd.end(), {"-o", output});
+        if (timings.time(Link, [&] { return runCommand(cmd, verbose); }) != 0) {
+            std::fprintf(stderr, "vizcomp: llvm-mos failed\n");
+            return 1;
+        }
+        writeDependencies(outputs);
+        return 0;
     }
 
     const bool needsRuntime = !vcFiles.empty();

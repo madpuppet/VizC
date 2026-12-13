@@ -1,0 +1,5 @@
+i32 main()
+{
+    countup<i> 1..5 { print("{} squared is {}\n", i, i * i); };
+    return 0;
+};

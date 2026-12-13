@@ -19,6 +19,7 @@ struct TypeRef {
     SourceLoc loc;
     const Type* type = nullptr;
     bool isRef = false; // written "Type &name": a reference to an existing object
+    bool isVolatile = false; // volatile T: every read and write happens, in order (hardware registers)
     // array<T,N> (arrayCount = N) or array<T> (arrayCount = 0): the element type, resolved by Sema.
     std::shared_ptr<TypeRef> elem;
     uint64_t arrayCount = 0;
@@ -45,6 +46,7 @@ struct VarSymbol {
     const Type* type = nullptr;
     Storage storage = Storage::Local;
     bool isRef = false; // a reference: its storage holds the address of the object it refers to
+    bool isVolatile = false; // the variable, or what the reference refers to, is volatile
     std::string irName; // "@name" for globals, "%name" / "%name.N" for locals
     unsigned captureIndex = 0; // Capture: field index in the lambda's capture block
     std::string envType;       // Capture: LLVM type of that block, e.g. "%main.lambda.1.env"

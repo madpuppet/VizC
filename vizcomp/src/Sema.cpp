@@ -102,12 +102,15 @@ void Sema::run(Module& m) {
                 seeType(makeGlobalsStruct());
                 m.usesReflection = m.usesStrings = m.usesArrays = true;
             }
+    if (gC64 && m.usesReflection && !diag_.errorCount())
+        diag_.error({}, "this program uses reflection (dump, reflect_types, globals, ...), which isn't available with --target c64");
     if (m.usesReflection) assignReflectIds(m);
 }
 
 // allowStruct also covers function types: both are passed by reference, never by value.
 // allowStructValue allows a struct or union by value (a parameter), but not other aggregates.
 bool Sema::resolveType(TypeRef& t, const char* context, bool allowVoid, bool allowStruct, bool allowStructValue) {
+    const bool named = !t.type; // written in the program (a built-in function's types are set already)
     if (!t.type && t.elem && t.isAtomic) { // atomic<T>: an integer, bool or rawptr
         if (!resolveType(*t.elem, "an atomic's type", false, false)) return false;
         const Type* et = t.elem->type;
@@ -204,6 +207,21 @@ bool Sema::resolveType(TypeRef& t, const char* context, bool allowVoid, bool all
             return false;
         }
     }
+    const bool stringVar = t.type->isString() && !t.isRef && std::string(context) == "a variable type"; // string is preset
+    if (gC64 && (named || stringVar)) { // what needs a heap, threads, files or reflection
+        const Type* c = t.type;
+        const char* why = c->isString() && !t.isRef ? "it needs a heap (a string& parameter that's given literals is fine)"
+                          : c->isDynArray() || c->isHashTable() ? "it needs a heap; use a static array<T,N>"
+                          : c->isFunction()                     ? "it needs a heap"
+                          : c->isPointer() || c->isInterface()  ? "it needs reflection; use a reference or a rawptr"
+                          : c->isSync()                         ? "there are no threads"
+                          : c->isHandle()                       ? "there are no files"
+                                                                : nullptr;
+        if (why) {
+            diag_.error(t.loc, c->name + " isn't available with --target c64: " + why);
+            return false;
+        }
+    }
     if (t.type->isString()) module_->usesStrings = true;
     if (t.type->isSync()) module_->usesSync = true;
     if (t.type->kind == TypeKind::Thread) module_->usesStrings = true; // start takes a name
@@ -217,6 +235,20 @@ bool Sema::resolveType(TypeRef& t, const char* context, bool allowVoid, bool all
         if (!t.isRef) {
             diag_.error(t.loc, t.type->name + " is read-only reflection data and can only be used by reference, as in " +
                                    t.type->name + " &t := x.reflect;");
+            return false;
+        }
+    }
+    if (t.isVolatile) {
+        const std::string where = context;
+        if (where != "a variable type" && where != "a field type" && where != "a parameter type") {
+            diag_.error(t.loc, "volatile isn't allowed on " + where + "; it goes on variables, fields and parameters");
+            return false;
+        }
+        const Type* v = t.type;
+        while (v->isArray()) v = v->elem;
+        if (!(v->isNumeric() || v->isBool() || v->isEnum() || v->isRawPtr() || v->isStruct()) || needsDrop(v) || noCopy(v)) {
+            diag_.error(t.loc, t.type->name + " can't be volatile: that's for numbers, bools, enums, rawptrs, and static "
+                                              "arrays and structs of them" + (v->isSync() ? " (an atomic is never optimised away)" : ""));
             return false;
         }
     }
@@ -670,6 +702,7 @@ const Type* Sema::makeGlobalsStruct() {
         FieldDecl f;
         f.name = g->name;
         f.type = typeRefOf(g->sym.type, g->loc, true);
+        f.type.isVolatile = g->sym.isVolatile;
         sd->fields.push_back(std::move(f));
         m.globalsVars.push_back(g.get());
         seeType(g->sym.type);
@@ -995,8 +1028,10 @@ bool Sema::checkFormat(ExprPtr& e) {
             bool asText = s.type == 0 || s.type == 's';
             if (asText && (s.sign || s.alt || s.zero)) { fail(where + ": an enum shown by name can't have a sign, '#' or '0'"); break; }
             if (!asText && s.precision >= 0) { fail(where + ": integers have no precision"); break; }
-            seeType(at);
-            module_->usesReflection = module_->usesArrays = true;
+            if (!gC64) { // the C64 prints its value
+                seeType(at);
+                module_->usesReflection = module_->usesArrays = true;
+            }
         } else {
             fail(where + ": values of type " + at->name + " can't be formatted");
             break;
@@ -1412,6 +1447,7 @@ void Sema::collect(Module& m) {
         g->sym.name = g->name;
         g->sym.type = g->type.type;
         g->sym.isRef = g->type.isRef;
+        g->sym.isVolatile = g->type.isVolatile;
         g->sym.storage = VarSymbol::Storage::Global;
         g->sym.irName = "@" + g->name;
         if (structs_.count(g->name) || interfaces_.count(g->name) || funcTypes_.count(g->name))
@@ -1583,13 +1619,13 @@ bool Sema::callOperator(ExprPtr& e, const std::string& op, std::vector<ExprPtr*>
 // can satisfy several interfaces; two listed interfaces can't want different signatures under one name.
 void Sema::checkInterfaces(Module& m) {
     auto sigText = [](const FuncDecl& fn) {
-        auto spell = [](const TypeRef& t) { return (t.type ? t.type->name : t.name) + (t.isRef ? " &" : ""); };
+        auto spell = [](const TypeRef& t) { return (t.isVolatile ? "volatile " : "") + (t.type ? t.type->name : t.name) + (t.isRef ? " &" : ""); };
         std::string s = spell(fn.ret) + " " + fn.name + "(";
         for (size_t i = 0; i < fn.params.size(); ++i)
             s += (i ? ", " : "") + spell(fn.params[i].type) + (fn.params[i].type.isRef ? "" : " ") + fn.params[i].name;
         return s + ")";
     };
-    auto sameType = [](const TypeRef& a, const TypeRef& b) { return a.type == b.type && a.isRef == b.isRef; };
+    auto sameType = [](const TypeRef& a, const TypeRef& b) { return a.type == b.type && a.isRef == b.isRef && a.isVolatile == b.isVolatile; };
     for (auto& s : m.structs) {
         for (auto& ref : s->implements) {
             auto it = interfaces_.find(ref.name);
@@ -1745,20 +1781,27 @@ void Sema::checkGlobal(GlobalVarDecl& g) {
         return;
     }
     if (g.type.isRef) {
-        // A global reference must refer to another global, whose address is fixed.
+        // A global reference must refer to something whose address is fixed: another global, or a constant address.
         if (!g.init) return; // starts empty
         if (!g.initIsBind) {
             diag_.error(g.init->loc, "bind reference '" + g.name + "' with ':=', not '='");
             return;
         }
+        if (g.init->kind == ExprKind::Cast) { // u8 &border := cast<rawptr>(0xD020);
+            checkExpr(g.init);
+            ConstValue cv;
+            if (g.init->type && g.init->type->isRawPtr() && !g.init->type->typedefBase && evalConstant(*g.init, cv, &diag_)) return;
+        }
         auto* v = g.init->kind == ExprKind::VarRef ? static_cast<VarRefExpr*>(g.init.get()) : nullptr;
         auto it = v ? globals_.find(v->name) : globals_.end();
         if (it == globals_.end()) {
-            diag_.error(g.init->loc, "global reference '" + g.name + "' must refer to a global variable");
+            diag_.error(g.init->loc, "global reference '" + g.name + "' must refer to a global variable (or a constant address, cast<rawptr>(0x...))");
             return;
         }
         v->sym = it->second;
         v->type = it->second->type;
+        if (v->sym->isVolatile && !g.type.isVolatile)
+            diag_.error(g.init->loc, "'" + v->name + "' is volatile, so the reference must be too: volatile " + g.type.name + " &" + g.name);
         if (g.type.type && v->type != g.type.type)
             diag_.error(g.init->loc, "reference of type " + g.type.type->name + "& can't refer to '" + v->name +
                                          "' of type " + v->type->name);
@@ -1806,6 +1849,7 @@ void Sema::checkFunction(FuncDecl& fn, std::vector<Capture>* captures) {
         p.sym.name = p.name;
         p.sym.type = p.type.type;
         p.sym.isRef = p.type.isRef;
+        p.sym.isVolatile = p.type.isVolatile;
         p.sym.storage = VarSymbol::Storage::Param;
         p.sym.irName = uniqueLocalName(p.name);
         scopes_.back()[p.name] = &p.sym;
@@ -1866,7 +1910,7 @@ void Sema::checkStmt(Stmt& s) {
                 diag_.error(d.init->loc, "bind reference '" + d.name + "' with ':=', not '='");
             else {
                 checkExpr(d.init);
-                if (typeOk && bindReference(d.init, d.type.type, "reference '" + d.name + "'"))
+                if (typeOk && bindReference(d.init, d.type.type, "reference '" + d.name + "'", d.type.isVolatile))
                     checkOutlives(*d.init, "reference '" + d.name + "'");
             }
         } else if (d.init && d.initIsBind && typeOk && (d.type.type->isPointer() || d.type.type->isRawPtr())) {
@@ -1892,6 +1936,7 @@ void Sema::checkStmt(Stmt& s) {
         }
         d.sym.name = d.name;
         d.sym.isRef = d.type.isRef;
+        d.sym.isVolatile = d.type.isVolatile;
         d.sym.type = typeOk ? d.type.type : Type::i32();
         d.sym.storage = VarSymbol::Storage::Local;
         d.sym.irName = uniqueLocalName(d.name);
@@ -1905,6 +1950,7 @@ void Sema::checkStmt(Stmt& s) {
             diag_.error(a.loc, "reflection data is read-only and can't be assigned to");
             break;
         }
+        if (!a.isBind && volatileCopy(*a.target, "the left side of '='")) break;
         if (a.value->kind == ExprKind::Lambda && !a.isBind) {
             if (!a.target->type) break;
             if (!isLValue(*a.target)) {
@@ -1952,7 +1998,7 @@ void Sema::checkStmt(Stmt& s) {
                 break;
             }
             std::string what = "field '" + static_cast<MemberExpr&>(*a.target).member + "'";
-            if (bindReference(a.value, a.target->type, what)) checkOutlives(*a.value, what);
+            if (bindReference(a.value, a.target->type, what, isVolatile(*a.target))) checkOutlives(*a.value, what);
             break;
         }
         if (a.isBind) {
@@ -1962,7 +2008,7 @@ void Sema::checkStmt(Stmt& s) {
                 diag_.error(a.loc, "':=' re-points a reference, and the left side is not a reference variable; use '='");
                 break;
             }
-            if (bindReference(a.value, a.target->type, "reference '" + v->name + "'"))
+            if (bindReference(a.value, a.target->type, "reference '" + v->name + "'", v->sym->isVolatile))
                 checkOutlives(*a.value, "reference '" + v->name + "'");
             break;
         }
@@ -2113,6 +2159,8 @@ void Sema::checkStmt(Stmt& s) {
             diag_.error(it.array->loc, "iterate needs an array variable, field or element; store this array in a variable first");
         else if (at) {
             elem = at->elem;
+            if (isVolatile(*it.array))
+                diag_.error(it.array->loc, "iterate can't go through a volatile array; use countup and index it");
             if (noCopy(elem) && !it.itemIsRef && !it.callback)
                 diag_.error(it.itemLoc, elem->name + " can't be copied; iterate by reference: iterate<" + it.indexName +
                                             ", " + it.itemName + "&>");
@@ -2464,6 +2512,45 @@ bool isRefCall(const Expr& e) {
 }
 
 // node.next: a reference field of a struct (not reflection data's, which is read-only).
+bool isVolatile(const Expr& e) {
+    switch (e.kind) {
+    case ExprKind::VarRef: {
+        auto* sym = static_cast<const VarRefExpr&>(e).sym;
+        return sym && sym->isVolatile;
+    }
+    case ExprKind::Member: {
+        auto& m = static_cast<const MemberExpr&>(e);
+        if (m.arrayProp >= 0 || m.pointerType || !m.object || !m.object->type || !m.object->type->isStruct()) return false;
+        const auto& fields = m.object->type->structDecl->fields;
+        if (m.fieldIndex >= fields.size()) return false;
+        const TypeRef& f = fields[m.fieldIndex].type;
+        return f.isVolatile || (!f.isRef && isVolatile(*m.object));
+    }
+    case ExprKind::Index: {
+        auto& ix = static_cast<const IndexExpr&>(e);
+        return ix.object && ix.object->type && ix.object->type->isArray() && isVolatile(*ix.object);
+    }
+    default: return false;
+    }
+}
+
+// A struct or static array with a volatile field somewhere inside it.
+static bool hasVolatile(const Type* t) {
+    while (t->isArray()) t = t->elem;
+    if (!t->isStruct()) return false;
+    for (auto& f : t->structDecl->fields)
+        if (f.type.isVolatile || (!f.type.isRef && f.type.type && hasVolatile(f.type.type))) return true;
+    return false;
+}
+
+bool Sema::volatileCopy(const Expr& e, const std::string& context) {
+    if (!e.type || e.cat == ValueCat::Value || !(e.type->isStruct() || e.type->isArray())) return false;
+    if (!isVolatile(e) && !hasVolatile(e.type)) return false;
+    diag_.error(e.loc, e.type->name + " is volatile, so it can't be copied as a whole (in " + context +
+                           "): read or write its fields or elements one at a time");
+    return true;
+}
+
 bool isRefField(const Expr& e) {
     if (e.kind != ExprKind::Member) return false;
     auto& m = static_cast<const MemberExpr&>(e);
@@ -2604,6 +2691,7 @@ bool Sema::requireValue(Expr& e, const char* what) {
 // Integer literals adapt to the target type if they fit; narrowing needs an explicit cast.
 bool Sema::coerce(ExprPtr& e, const Type* to, const std::string& context) {
     if (!e->type || !to) return false;
+    if (volatileCopy(*e, context)) return false;
     if (e->kind == ExprKind::New) {
         diag_.error(e->loc, "new makes an object that only a reference or pointer can hold (bind it with :=), so it can't "
                             "be the value of " + context);
@@ -2720,8 +2808,12 @@ bool Sema::coerce(ExprPtr& e, const Type* to, const std::string& context) {
 
 // A reference binds to an existing object of exactly its type: a variable, a field, 'this',
 // or another reference (which binds to the same object). No conversions happen.
-bool Sema::bindReference(ExprPtr& e, const Type* to, const std::string& context) {
+bool Sema::bindReference(ExprPtr& e, const Type* to, const std::string& context, bool toVolatile) {
     if (!e->type) return false;
+    if (!toVolatile && isVolatile(*e)) {
+        diag_.error(e->loc, context + " refers to something volatile, so it must be a volatile " + (to ? to->name : "T") + "&");
+        return false;
+    }
     if (e->kind == ExprKind::NullPtr) { // r := nullptr; (or a T& argument): an empty reference, as r.valid tells
         e->cat = ValueCat::Ref;
         return true;
@@ -2916,7 +3008,7 @@ void Sema::checkArgs(std::vector<ExprPtr>& args, FuncDecl& fn, SourceLoc loc) {
             !args[i]->type->isStruct() && needsDrop(args[i]->type) && isResultPart(*args[i]))
             continue;
         bindingForRuntime_ = fn.isRuntime;
-        if (fn.params[i].type.isRef) bindReference(args[i], fn.params[i].type.type, what);
+        if (fn.params[i].type.isRef) bindReference(args[i], fn.params[i].type.type, what, fn.params[i].type.isVolatile);
         else coerce(args[i], fn.params[i].type.type, what);
         bindingForRuntime_ = false;
     }
@@ -2952,6 +3044,10 @@ void Sema::checkExprKind(ExprPtr& e) {
 
     case ExprKind::New: { // new T, new T { ... }: an object of any type a local can have, on the heap
         auto& n = static_cast<NewExpr&>(*e);
+        if (gC64) {
+            diag_.error(n.loc, "new isn't available with --target c64: there's no heap");
+            break;
+        }
         if (n.target.isRef) {
             diag_.error(n.loc, "new makes an object, not a reference: write new " + n.target.name);
             break;
@@ -3061,6 +3157,10 @@ void Sema::checkExprKind(ExprPtr& e) {
             break;
         }
         if (m.member == "reflect") { // x.reflect: the reflect_type of x's type; x is not evaluated
+            if (gC64) {
+                diag_.error(m.loc, "reflection isn't available with --target c64");
+                break;
+            }
             const Type* t = m.object->type;
             seeType(t);
             e = std::make_unique<ReflectExpr>(m.loc, t, reflectType_);
@@ -3318,9 +3418,9 @@ void Sema::checkExprKind(ExprPtr& e) {
                 if (!coerce(c.operand, Type::u64(), "cast<rawptr>")) break;
                 other = Type::u64();
             }
-            if (!other->isRawPtr() && other != Type::i64() && other != Type::u64()) {
+            if (!other->isRawPtr() && other != Type::i64() && other != Type::u64() && !(gC64 && other == Type::u16())) {
                 diag_.error(c.loc, "cannot cast between rawptr and " + other->name +
-                                       "; a rawptr converts to and from i64 and u64");
+                                       "; a rawptr converts to and from i64 and u64" + (gC64 ? ", and u16" : ""));
                 break;
             }
             c.type = c.target.type;
@@ -3830,7 +3930,7 @@ bool Sema::checkInitList(ExprPtr& e, const Type* to, const std::string& target) 
             std::string what = "field '" + f.name + "' of " + target;
             if (f.type.isRef) { // { 1, other }: a reference field refers to the item (nullptr leaves it empty)
                 checkExpr(l.items[i]);
-                ok = bindReference(l.items[i], f.type.type, what) && ok;
+                ok = bindReference(l.items[i], f.type.type, what, f.type.isVolatile) && ok;
                 continue;
             }
             if (l.items[i]->kind == ExprKind::InitList) {
@@ -4011,7 +4111,7 @@ void Sema::checkLambda(LambdaExpr& l, const Type* fnType) {
     } else {
         fn.ret = sig.ret;
     }
-    auto spell = [](const TypeRef& t) { return (t.type ? t.type->name : t.name) + (t.isRef ? "&" : ""); };
+    auto spell = [](const TypeRef& t) { return (t.isVolatile ? "volatile " : "") + (t.type ? t.type->name : t.name) + (t.isRef ? "&" : ""); };
     for (size_t i = 0; i < fn.params.size(); ++i) {
         auto& p = fn.params[i];
         resolveType(p.type, "a parameter type", false, p.type.isRef, true);
@@ -4021,7 +4121,8 @@ void Sema::checkLambda(LambdaExpr& l, const Type* fnType) {
         for (size_t j = 0; j < i; ++j)
             if (fn.params[j].name == p.name) diag_.error(p.loc, "duplicate parameter '" + p.name + "'");
         if (i < sig.params.size() && p.type.type && sig.params[i].type.type &&
-            (p.type.type != sig.params[i].type.type || p.type.isRef != sig.params[i].type.isRef))
+            (p.type.type != sig.params[i].type.type || p.type.isRef != sig.params[i].type.isRef ||
+             p.type.isVolatile != sig.params[i].type.isVolatile))
             diag_.error(p.loc, "lambda parameter '" + p.name + "' is " + spell(p.type) + " but '" + sig.name +
                                    "' expects " + spell(sig.params[i].type));
     }

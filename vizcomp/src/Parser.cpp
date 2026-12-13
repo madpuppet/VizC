@@ -7,7 +7,7 @@ namespace viz {
 
 static bool isBuiltinTypeTok(Tok k) {
     return k == Tok::KwNumeric || k == Tok::KwVoid || k == Tok::KwString || k == Tok::KwBool || k == Tok::KwArray ||
-           k == Tok::KwHashtable || k == Tok::KwPointer || k == Tok::KwAtomic;
+           k == Tok::KwHashtable || k == Tok::KwPointer || k == Tok::KwAtomic || k == Tok::KwVolatile;
 }
 
 const Token& Parser::peek(size_t ahead) const {
@@ -83,6 +83,13 @@ bool Parser::atTypeStart() const {
 }
 
 TypeRef Parser::parseType() {
+    if (check(Tok::KwVolatile)) { // volatile T: Sema allows it on variables, fields and parameters
+        SourceLoc loc = advance().loc;
+        TypeRef v = parseType();
+        v.isVolatile = true;
+        v.loc = loc;
+        return v;
+    }
     TypeRef t;
     const Token& tok = peek();
     t.loc = tok.loc;
@@ -186,6 +193,7 @@ void Parser::parseTopLevel(Module& m) {
         td->loc = name.loc;
         expect(Tok::Colon, "after the typedef's name, as in typedef SDL_Window : rawptr;");
         td->base = parseType();
+        if (td->base.isVolatile) fail(td->base.loc, "a typedef can't be volatile; put volatile on the variables and fields");
         expect(Tok::Semi, "after the typedef");
         m.typedefs.push_back(std::move(td));
         return;
@@ -926,6 +934,7 @@ ExprPtr Parser::parsePrimary() {
     case Tok::KwNew: { // new T, or new T { ... }
         advance();
         TypeRef target = parseType();
+        if (target.isVolatile) fail(target.loc, "new can't make a volatile object; put volatile on its fields or on the reference");
         ExprPtr init;
         if (check(Tok::LBrace)) init = parsePrimary();
         return std::make_unique<NewExpr>(t.loc, std::move(target), std::move(init));
@@ -954,6 +963,7 @@ ExprPtr Parser::parsePrimary() {
         advance();
         expect(Tok::Less, "after 'cast', as in cast<u32>(value)");
         TypeRef target = parseType();
+        if (target.isVolatile) fail(target.loc, "a cast gives a value, which can't be volatile");
         expect(Tok::Greater, "to close the type in cast<...>");
         expect(Tok::LParen, "after cast<...>, as in cast<u32>(value)");
         ExprPtr operand = parseExpr();
