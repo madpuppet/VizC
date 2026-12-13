@@ -10,6 +10,8 @@
 //   - its functions' heat (--heatmap), and time per frame in microseconds, longest frame so far and calls per frame
 //     (--profile), slowest first. Clear spikes starts the longest frames again.
 // Pause holds the program in its next vizc_frame() call, Step lets one frame run, Next switches program.
+// The wheel scrolls the list under the mouse, as does dragging its scrollbar. Clicking a heading of a list of functions
+// sorts it by that column: time, spike, count or name.
 // Keys: space pauses or resumes, s steps, h shows or hides the heat map, n switches program, Escape quits.
 //
 //   inspector [pid]          attach to that program (default: the first one found), and follow the next if it ends
@@ -125,7 +127,7 @@ void padLeft(string &s, i32 width, string &out)
 
 // ------------------------------------------------------------------ clicks
 
-enum HitKind { node, pause, step, next, watch, view, spikes };
+enum HitKind { node, pause, step, next, watch, view, spikes, sort };
 
 // Somewhere the last frame drew that a click does something.
 struct Hit
@@ -166,6 +168,116 @@ f32 panel(Ui &ui, string &heading, string &note, f32 x, f32 y, f32 w, f32 h)
     return y + 30.0;
 };
 
+// ------------------------------------------------------------------ scrolling
+
+enum Pane { threads, heap, values, watches, functions, methods };
+
+// A list's scrolling, and where it was last drawn.
+struct Scroller
+{
+    i32 first;                           // the row at the top
+    i32 rows;
+    i32 fit;                             // how many rows there's room for
+    bool shown;                          // in the frame being drawn, or the last one
+    f32 x;                               // the panel, for the wheel
+    f32 y;
+    f32 w;
+    f32 h;
+    f32 barX;
+    f32 barY;
+    f32 barH;
+};
+
+struct Scrolling
+{
+    array<Scroller, 6> panes;            // by Pane
+    i32 dragging = -1;                   // the one whose scrollbar is held
+    f32 grabbed;                         // how far down the thumb it's held
+};
+
+f32 barWidth() { return 10.0; };
+
+void keepInside(Scroller &p)
+{
+    if (p.first > p.rows - p.fit) { p.first = p.rows - p.fit; };
+    if (p.first < 0) { p.first = 0; };
+};
+
+f32 thumbHeight(Scroller &p)
+{
+    f32 size = p.barH * cast<f32>(p.fit) / cast<f32>(p.rows);
+    if (size < 16.0) { size = 16.0; };
+    return size;
+};
+
+f32 thumbTop(Scroller &p)
+{
+    return p.barY + (p.barH - thumbHeight(p)) * cast<f32>(p.first) / cast<f32>(p.rows - p.fit);
+};
+
+// Sets out a panel's list of rows, from `top` to the panel's bottom, and draws its scrollbar if they don't all fit.
+Scroller &scrollList(Ui &ui, Scrolling &scroll, Pane pane, i32 rows, f32 top, f32 x, f32 y, f32 w, f32 h)
+{
+    Scroller &p := scroll.panes[cast<i32>(pane)];
+    p.shown = true;
+    p.x = x;
+    p.y = y;
+    p.w = w;
+    p.h = h;
+    p.rows = rows;
+    p.fit = cast<i32>((y + h - 4.0 - top) / ui.rowH);
+    if (p.fit < 1) { p.fit = 1; };
+    p.barX = x + w - barWidth() - 2.0;
+    p.barY = top;
+    p.barH = y + h - 4.0 - top;
+    keepInside(p);
+    if (rows > p.fit && p.barH > 20.0)
+    {
+        bool over = inside(ui.mouseX, ui.mouseY, p.barX, p.barY, barWidth(), p.barH);
+        SDL_Color c = rgb(74, 80, 124);
+        if (over || scroll.dragging == cast<i32>(pane)) { c = rgb(120, 130, 190); };
+        fill(ui, p.barX, p.barY, barWidth(), p.barH, rgb(28, 30, 48));
+        fill(ui, p.barX + 1.0, thumbTop(p), barWidth() - 2.0, thumbHeight(p), c);
+    };
+    return p;
+};
+
+// Takes hold of the scrollbar there. Away from the thumb, the thumb jumps to the mouse. False if there isn't one.
+bool grabScrollbar(Scrolling &scroll, f32 px, f32 py)
+{
+    iterate<i, p&> scroll.panes
+    {
+        if (!p.shown || p.rows <= p.fit || !inside(px, py, p.barX, p.barY, barWidth(), p.barH)) { continue; };
+        scroll.dragging = i;
+        scroll.grabbed = py - thumbTop(p);
+        if (scroll.grabbed < 0.0 || scroll.grabbed > thumbHeight(p)) { scroll.grabbed = thumbHeight(p) / 2.0; };
+        dragScrollbar(scroll, py);
+        return true;
+    };
+    return false;
+};
+
+void dragScrollbar(Scrolling &scroll, f32 py)
+{
+    if (scroll.dragging < 0) { return; };
+    Scroller &p := scroll.panes[scroll.dragging];
+    f32 room = p.barH - thumbHeight(p);
+    if (p.rows <= p.fit || room <= 0.0) { return; };
+    f32 along = (py - scroll.grabbed - p.barY) / room;
+    if (along < 0.0) { along = 0.0; };
+    p.first = cast<i32>(along * cast<f32>(p.rows - p.fit) + 0.5);
+    keepInside(p);
+};
+
+// Scrolls the list under the mouse. Anywhere over the heat map, that's the methods.
+void wheelScroll(Scrolling &scroll, f32 px, f32 py, i32 by)
+{
+    iterate<i, p&> scroll.panes
+    {
+        if (p.shown && (i == cast<i32>(Pane.methods) || inside(px, py, p.x, p.y, p.w, p.h))) { p.first += by; keepInside(p); };
+    };
+};
+
 // ------------------------------------------------------------------ what the inspector knows
 
 // A quad of the heat map: a struct and its methods, or the functions that aren't in one.
@@ -178,6 +290,9 @@ struct HeatGroup
     f32 w;
     f32 h;
 };
+
+// What the lists of functions are sorted by.
+enum SortBy { time, spike, calls, name };
 
 // The connection and the latest replies' scalars.
 struct State
@@ -196,14 +311,12 @@ struct State
     i64 fpsFrame;
     u64 fpsTime;
     i32 targetIndex;                     // which found program to try next
-    i32 valueScroll;                     // rows scrolled off the top of the value tree
-    i32 valueRows;
-    i32 funcScroll;
+    Scrolling scroll;
+    SortBy sort;
     bool heatView;                       // the heat map has the window
     array<HeatGroup> groups;             // the ones with the most methods first
     i32 group;                           // what's highlighted there, and stays so until something else is (-1: none)
     i32 method;                          // in Data.funcs (-1: the whole struct)
-    i32 methodScroll;
     i32 profileSamples;                  // refreshes added into Data.tickSums since the times were shown
     u64 profileTime;
 };
@@ -236,7 +349,7 @@ void groupFuncs(State &s, Data &d)
     s.groups.clear();
     s.group = -1;
     s.method = -1;
-    s.methodScroll = 0;
+    s.scroll.panes[cast<i32>(Pane.methods)].first = 0;
     hashtable<i32> found;
     iterate<i, f&> d.funcs
     {
@@ -279,8 +392,8 @@ bool attach(State &s, Data &d)
     s.program = t.program;
     s.pid = t.pid;
     s.fpsFrame = -1;
-    s.valueScroll = 0;
-    s.funcScroll = 0;
+    s.scroll.panes[cast<i32>(Pane.values)].first = 0;
+    s.scroll.panes[cast<i32>(Pane.functions)].first = 0;
     s.client.request("funcs", d.lines);
     inspect_parse_funcs(d.lines, d.funcs);
     groupFuncs(s, d);
@@ -411,15 +524,18 @@ void drawHeader(Ui &ui, State &s, Data &d, f32 width)
     };
 };
 
-void drawThreads(Ui &ui, Data &d, f32 x, f32 y, f32 w, f32 h)
+void drawThreads(Ui &ui, State &s, Data &d, f32 x, f32 y, f32 w, f32 h)
 {
     string note = string.format("{}", d.threads.size());
     f32 top = panel(ui, "Threads", note, x, y, w, h);
     i32 nameChars = 14;
+    Scroller &list := scrollList(ui, s.scroll, Pane.threads, d.threads.size(), top, x, y, w, h);
+    w -= barWidth();
     iterate<i, t&> d.threads
     {
-        f32 ry = top + cast<f32>(i) * ui.rowH;
-        if (ry + ui.rowH <= y + h)
+        i32 row = i - list.first;
+        f32 ry = top + cast<f32>(row) * ui.rowH;
+        if (row >= 0 && row < list.fit)
         {
             SDL_Color c = rgb(130, 230, 160);                           // running
             if (t.state.hash() == "finished".hash()) { c = rgb(100, 104, 130); }
@@ -443,10 +559,13 @@ void drawHeap(Ui &ui, State &s, Data &d, f32 x, f32 y, f32 w, f32 h)
     {
         if (g.count > most) { most = g.count; };
     };
+    Scroller &list := scrollList(ui, s.scroll, Pane.heap, d.heap.size(), top, x, y, w, h);
+    w -= barWidth();
     iterate<i, g&> d.heap
     {
-        f32 ry = top + cast<f32>(i) * ui.rowH;
-        if (ry + ui.rowH <= y + h)
+        i32 row = i - list.first;
+        f32 ry = top + cast<f32>(row) * ui.rowH;
+        if (row >= 0 && row < list.fit)
         {
             f32 barW = 70.0 * cast<f32>(g.count) / cast<f32>(most);
             fill(ui, x + 10.0, ry + 3.0, 70.0, ui.rowH - 6.0, rgb(30, 32, 52));
@@ -468,9 +587,20 @@ void drawHeap(Ui &ui, State &s, Data &d, f32 x, f32 y, f32 w, f32 h)
 void drawValues(Ui &ui, State &s, Data &d, f32 x, f32 y, f32 w, f32 h)
 {
     f32 top = panel(ui, "Values", "click + to open, right-click to watch", x, y, w, h);
-    i32 maxChars = cast<i32>((w - 40.0) / ui.charW);
     i32 rows = 0;                        // visible rows so far (before scrolling)
     i32 hideBelow = -1;                  // inside a closed node of this depth: skip deeper nodes
+    iterate<i, n&> d.nodes
+    {
+        if (hideBelow >= 0 && n.depth > hideBelow) { continue; };
+        hideBelow = -1;
+        if (n.container && !isOpen(d, n)) { hideBelow = n.depth; };
+        rows += 1;
+    };
+    Scroller &list := scrollList(ui, s.scroll, Pane.values, rows, top, x, y, w, h);
+    w -= barWidth();
+    i32 maxChars = cast<i32>((w - 40.0) / ui.charW);
+    rows = 0;
+    hideBelow = -1;
     iterate<i, n&> d.nodes
     {
         bool hidden = false;
@@ -482,10 +612,10 @@ void drawValues(Ui &ui, State &s, Data &d, f32 x, f32 y, f32 w, f32 h)
         {
             bool open = isOpen(d, n);
             if (n.container && !open) { hideBelow = n.depth; };
-            i32 row = rows - s.valueScroll;
+            i32 row = rows - list.first;
             rows += 1;
             f32 ry = top + cast<f32>(row) * ui.rowH;
-            if (row >= 0 && ry + ui.rowH <= y + h - 4.0)
+            if (row >= 0 && row < list.fit)
             {
                 if (inside(ui.mouseX, ui.mouseY, x + 2.0, ry, w - 4.0, ui.rowH)) { fill(ui, x + 2.0, ry, w - 4.0, ui.rowH, rgb(34, 37, 60)); };
                 d.hits.append({ HitKind.node, i, x + 2.0, ry, w - 4.0, ui.rowH });
@@ -524,12 +654,13 @@ void drawValues(Ui &ui, State &s, Data &d, f32 x, f32 y, f32 w, f32 h)
             };
         };
     };
-    s.valueRows = rows;
 };
 
-void drawWatches(Ui &ui, Data &d, f32 x, f32 y, f32 w, f32 h)
+void drawWatches(Ui &ui, State &s, Data &d, f32 x, f32 y, f32 w, f32 h)
 {
     f32 top = panel(ui, "Watches", "click to unpin", x, y, w, h);
+    Scroller &list := scrollList(ui, s.scroll, Pane.watches, d.watches.size(), top, x, y, w, h);
+    w -= barWidth();
     i32 maxChars = cast<i32>((w - 20.0) / ui.charW);
     if (d.watches.size() == 0)
     {
@@ -538,8 +669,9 @@ void drawWatches(Ui &ui, Data &d, f32 x, f32 y, f32 w, f32 h)
     };
     iterate<i, path&> d.watches
     {
-        f32 ry = top + cast<f32>(i) * ui.rowH;
-        if (ry + ui.rowH <= y + h)
+        i32 row = i - list.first;
+        f32 ry = top + cast<f32>(row) * ui.rowH;
+        if (row >= 0 && row < list.fit)
         {
             if (inside(ui.mouseX, ui.mouseY, x + 2.0, ry, w - 4.0, ui.rowH)) { fill(ui, x + 2.0, ry, w - 4.0, ui.rowH, rgb(34, 37, 60)); };
             d.hits.append({ HitKind.watch, i, x + 2.0, ry, w - 4.0, ui.rowH });
@@ -556,10 +688,11 @@ void drawWatches(Ui &ui, Data &d, f32 x, f32 y, f32 w, f32 h)
     };
 };
 
-// One row of the functions panel.
+// One row of a list of functions.
 struct FuncRow
 {
-    i32 id;
+    i32 id;                              // in Data.funcs
+    string name;                         // as the list shows it, filled in by listRow
     u8 heat;
     f64 micros;
     i64 spike;                           // in ticks
@@ -569,7 +702,8 @@ struct FuncRow
 FuncRow funcRow(Data &d, i32 index)
 {
     i32 id = d.funcs[index].id;
-    FuncRow r = { index, 0, 0.0, 0, 0.0 };
+    FuncRow r;
+    r.id = index;
     if (id >= 0 && id < d.heat.size()) { r.heat = d.heat[id]; };
     if (id >= 0 && id < d.micros.size()) { r.micros = d.micros[id]; };
     if (id >= 0 && id < d.spikes.size()) { r.spike = d.spikes[id]; };
@@ -577,13 +711,73 @@ FuncRow funcRow(Data &d, i32 index)
     return r;
 };
 
-// The slowest first, then the hottest.
-void sortRows(array<FuncRow> &rows)
+FuncRow listRow(Data &d, i32 index, bool withStruct)
 {
-    rows.sort([] (FuncRow a, FuncRow b) { return a.micros > b.micros || (a.micros == b.micros && a.heat > b.heat); });
+    FuncRow r = funcRow(d, index);
+    if (withStruct) { r.name = d.funcs[index].name; } else { methodName(d, index, r.name); };
+    return r;
 };
 
-void drawRow(Ui &ui, State &s, FuncRow &r, string &name, f32 x, f32 y, f32 w)
+u8 lowered(u8 c)
+{
+    if (c >= 'A' && c <= 'Z') { return c + 32; };
+    return c;
+};
+
+// Below 0 if a comes before b in the alphabet, whatever the case, and above 0 if it comes after.
+i32 compareNames(string &a, string &b)
+{
+    iterate<i, c> a
+    {
+        if (i >= b.size()) { return 1; };
+        i32 apart = cast<i32>(lowered(c)) - cast<i32>(lowered(b[i]));
+        if (apart != 0) { return apart; };
+    };
+    return a.size() - b.size();
+};
+
+// The biggest first, or by name. Equal ones go by time, then the hottest, then by name.
+void sortRows(array<FuncRow> &rows, SortBy by)
+{
+    rows.sort([by] (FuncRow &a, FuncRow &b)
+    {
+        if (by == SortBy.spike && a.spike != b.spike) { return a.spike > b.spike; };
+        if (by == SortBy.calls && a.calls != b.calls) { return a.calls > b.calls; };
+        if (by != SortBy.name)
+        {
+            if (a.micros != b.micros) { return a.micros > b.micros; };
+            if (a.heat != b.heat) { return a.heat > b.heat; };
+        };
+        i32 apart = compareNames(a.name, b.name);
+        if (apart != 0) { return apart < 0; };
+        return a.id < b.id;
+    });
+};
+
+// The columns' headings, over drawRow's. Clicking one sorts by it.
+void drawHeadings(Ui &ui, State &s, Data &d, f32 x, f32 y)
+{
+    array<string, 4> names = { "time us", "spike us", "count", "name" };
+    array<i32, 4> ends = { 8, 18, 26, 32 };                      // in characters, from the first column
+    text(ui, "heat", x + 10.0, y, rgb(105, 112, 150), 0);
+    iterate<i, name&> names
+    {
+        f32 wide = cast<f32>(name.size()) * ui.charW;
+        f32 at = x + 56.0 + cast<f32>(ends[i]) * ui.charW - wide;
+        bool over = inside(ui.mouseX, ui.mouseY, at - 4.0, y, wide + 8.0, ui.rowH);
+        SDL_Color c = rgb(130, 138, 180);
+        if (over) { c = rgb(225, 228, 245); };
+        if (i == cast<i32>(s.sort))
+        {
+            c = rgb(255, 225, 120);
+            fill(ui, at, y + ui.rowH - 3.0, wide, 2.0, c);
+        };
+        text(ui, name, at, y, c, 0);
+        d.hits.append({ HitKind.sort, i, at - 4.0, y, wide + 8.0, ui.rowH });
+    };
+};
+
+void drawRow(Ui &ui, State &s, FuncRow &r, f32 x, f32 y, f32 w)
 {
     f32 barW = 40.0;
     fill(ui, x + 10.0, y + 2.0, barW, ui.rowH - 4.0, rgb(28, 30, 48));
@@ -601,27 +795,29 @@ void drawRow(Ui &ui, State &s, FuncRow &r, string &name, f32 x, f32 y, f32 w)
     padLeft(us, 8, padded);
     f32 tx = x + 16.0 + barW;
     tx += text(ui, padded, tx, y, rgb(130, 230, 160), 0);
-    padLeft(spike, 8, padded);
+    padLeft(spike, 10, padded);
     tx += text(ui, padded, tx, y, rgb(255, 190, 100), 0);
-    padLeft(calls, 7, padded);
+    padLeft(calls, 8, padded);
     tx += text(ui, padded, tx, y, rgb(140, 190, 255), 0);
     tx += 2.0 * ui.charW;
-    text(ui, name, tx, y, rgb(200, 205, 230), cast<i32>((x + w - tx - 8.0) / ui.charW));
+    text(ui, r.name, tx, y, rgb(200, 205, 230), cast<i32>((x + w - tx - 8.0) / ui.charW));
 };
 
 void drawFunctions(Ui &ui, State &s, Data &d, f32 x, f32 y, f32 w, f32 h)
 {
     string note = "build with --heatmap and --profile";
-    if (s.heatCount > 0 || s.profileCount > 0) { note = string.format("{} functions; heat, us/frame, longest, calls/frame", d.funcs.size()); };
+    if (s.heatCount > 0 || s.profileCount > 0) { note = string.format("{}, per frame; click a heading to sort", d.funcs.size()); };
     f32 top = panel(ui, "Functions", note, x, y, w, h);
     array<FuncRow> rows;
-    iterate<i, f&> d.funcs { rows.append(funcRow(d, i)); };
-    sortRows(rows);
+    iterate<i, f&> d.funcs { rows.append(listRow(d, i, true)); };
+    sortRows(rows, s.sort);
+    drawHeadings(ui, s, d, x, top);
+    top += ui.rowH + 2.0;
+    Scroller &list := scrollList(ui, s.scroll, Pane.functions, rows.size(), top, x, y, w, h);
     iterate<i, r&> rows
     {
-        i32 row = i - s.funcScroll;
-        f32 ry = top + cast<f32>(row) * ui.rowH;
-        if (row >= 0 && ry + ui.rowH <= y + h - 4.0) { drawRow(ui, s, r, d.funcs[r.id].name, x, ry, w); };
+        i32 row = i - list.first;
+        if (row >= 0 && row < list.fit) { drawRow(ui, s, r, x, top + cast<f32>(row) * ui.rowH, w - barWidth()); };
     };
 };
 
@@ -778,10 +974,10 @@ void drawDetails(Ui &ui, State &s, Data &d, bool moved, f32 x, f32 y, f32 w, f32
     i32 ran = 0;
     iterate<i, f> g.funcs
     {
-        rows.append(funcRow(d, f));
+        rows.append(listRow(d, f, false));
         if (rows[i].heat == 255) { ran += 1; };
     };
-    sortRows(rows);
+    sortRows(rows, s.sort);
     string kind = "methods";
     if (g.name.hash() == "(functions)".hash()) { kind = "outside structs"; };
     f32 top = panel(ui, g.name, string.format("{} {}, {} ran this frame", g.funcs.size(), kind, ran), x, y, w, h);
@@ -796,35 +992,34 @@ void drawDetails(Ui &ui, State &s, Data &d, bool moved, f32 x, f32 y, f32 w, f32
     };
     text(ui, chosen, x + 10.0, top, colour, chars);
     top += ui.rowH * 1.5;
-    text(ui, "heat   us/frame longest  calls  method", x + 10.0, top, rgb(105, 112, 150), chars);
-    top += ui.rowH;
-    i32 fit = cast<i32>((y + h - 4.0 - top) / ui.rowH);
+    drawHeadings(ui, s, d, x, top);
+    top += ui.rowH + 2.0;
     if (moved && s.method >= 0)                                  // so it can be seen
     {
+        Scroller &p := s.scroll.panes[cast<i32>(Pane.methods)];
+        i32 fit = cast<i32>((y + h - 4.0 - top) / ui.rowH);
         iterate<i, r&> rows
         {
             if (r.id == s.method)
             {
-                if (i < s.methodScroll) { s.methodScroll = i; };
-                if (i >= s.methodScroll + fit) { s.methodScroll = i - fit + 1; };
+                if (i < p.first) { p.first = i; };
+                if (i >= p.first + fit) { p.first = i - fit + 1; };
             };
         };
     };
-    if (s.methodScroll > rows.size() - fit) { s.methodScroll = rows.size() - fit; };
-    if (s.methodScroll < 0) { s.methodScroll = 0; };
+    Scroller &list := scrollList(ui, s.scroll, Pane.methods, rows.size(), top, x, y, w, h);
+    w -= barWidth();
     iterate<i, r&> rows
     {
-        i32 row = i - s.methodScroll;
-        if (row < 0 || row >= fit) { continue; };
+        i32 row = i - list.first;
+        if (row < 0 || row >= list.fit) { continue; };
         f32 ry = top + cast<f32>(row) * ui.rowH;
         if (r.id == s.method)
         {
             fill(ui, x + 2.0, ry, w - 4.0, ui.rowH, rgb(62, 58, 40));
             outline(ui, x + 2.0, ry, w - 4.0, ui.rowH, rgb(255, 225, 120));
         };
-        string name;
-        methodName(d, r.id, name);
-        drawRow(ui, s, r, name, x, ry, w);
+        drawRow(ui, s, r, x, ry, w);
     };
 };
 
@@ -849,10 +1044,10 @@ void drawHeatView(Ui &ui, State &s, Data &d, f32 x, f32 y, f32 w, f32 h)
             i32 under = drawGroup(ui, s, d, i);
             if (inside(ui.mouseX, ui.mouseY, g.x, g.y, g.w, g.h)) { overGroup = i; overMethod = under; };
         };
-        if (overGroup >= 0)
+        if (overGroup >= 0 && s.scroll.dragging < 0)
         {
             moved = overGroup != s.group || overMethod != s.method;
-            if (moved && (overGroup != s.group || overMethod < 0)) { s.methodScroll = 0; };
+            if (moved && (overGroup != s.group || overMethod < 0)) { s.scroll.panes[cast<i32>(Pane.methods)].first = 0; };
             s.group = overGroup;
             s.method = overMethod;
         };
@@ -872,6 +1067,7 @@ void drawWaiting(Ui &ui, Data &d, f32 x, f32 y)
 // A click at (px, py) with button 1 (left) or 3 (right): what the last frame drew there.
 void click(State &s, Data &d, f32 px, f32 py, u8 which)
 {
+    if (which == 1 && grabScrollbar(s.scroll, px, py)) { return; };
     HitKind kind = HitKind.node;
     i32 index = -1;
     iterate<i, h&> d.hits
@@ -885,6 +1081,12 @@ void click(State &s, Data &d, f32 px, f32 py, u8 which)
     }
     elif (kind == HitKind.step) { s.client.request("step", d.lines); }
     elif (kind == HitKind.spikes) { s.client.request("clear_spikes", d.lines); }
+    elif (kind == HitKind.sort)
+    {
+        s.sort = cast<SortBy>(index);
+        s.scroll.panes[cast<i32>(Pane.functions)].first = 0;
+        s.scroll.panes[cast<i32>(Pane.methods)].first = 0;
+    }
     elif (kind == HitKind.view) { s.heatView = !s.heatView; }
     elif (kind == HitKind.next)
     {
@@ -1051,7 +1253,9 @@ i32 main(array<string> args)
             {
                 ui.mouseX = event.motion.x;
                 ui.mouseY = event.motion.y;
+                dragScrollbar(s.scroll, ui.mouseY);
             }
+            elif (event.type == cast<u32>(SDL_EventType.mouse_button_up)) { s.scroll.dragging = -1; }
             elif (event.type == cast<u32>(SDL_EventType.mouse_button_down))
             {
                 click(s, d, event.button.x, event.button.y, event.button.button);
@@ -1061,15 +1265,9 @@ i32 main(array<string> args)
             {
                 i32 by = -3;
                 if (event.wheel.y < 0.0) { by = 3; };
-                if (s.heatView) { s.methodScroll += by; }
-                elif (ui.mouseX >= midX && ui.mouseX < midX + midW) { s.valueScroll += by; }
-                elif (ui.mouseX >= midX + midW) { s.funcScroll += by; };
+                wheelScroll(s.scroll, ui.mouseX, ui.mouseY, by);
             };
         };
-        if (s.valueScroll > s.valueRows - 5) { s.valueScroll = s.valueRows - 5; };
-        if (s.valueScroll < 0) { s.valueScroll = 0; };
-        if (s.funcScroll > funcs.size() - 5) { s.funcScroll = funcs.size() - 5; };
-        if (s.funcScroll < 0) { s.funcScroll = 0; };
 
         // Attach when there's nothing attached (once a second), refresh ten times a second.
         if (!s.client.connected() && now - lastAttach >= 1000)
@@ -1091,6 +1289,7 @@ i32 main(array<string> args)
 
         trimTexts(ui);
         hits.clear();
+        iterate<i, p&> s.scroll.panes { p.shown = false; };
         SDL_SetRenderDrawColor(renderer, 10, 11, 20, 255);
         SDL_RenderClear(renderer);
         drawHeader(ui, s, d, w);
@@ -1099,11 +1298,11 @@ i32 main(array<string> args)
         if (s.client.connected() && s.heatView) { drawHeatView(ui, s, d, 12.0, top, w - 24.0, avail); }
         elif (s.client.connected())
         {
-            drawThreads(ui, d, 12.0, top, leftW, avail * 0.5 - 5.0);
+            drawThreads(ui, s, d, 12.0, top, leftW, avail * 0.5 - 5.0);
             drawHeap(ui, s, d, 12.0, top + avail * 0.5 + 5.0, leftW, avail * 0.5 - 5.0);
             drawValues(ui, s, d, midX, top, midW, avail);
             f32 rightX = midX + midW + 10.0;
-            drawWatches(ui, d, rightX, top, rightW, avail * 0.3 - 5.0);
+            drawWatches(ui, s, d, rightX, top, rightW, avail * 0.3 - 5.0);
             drawFunctions(ui, s, d, rightX, top + avail * 0.3 + 5.0, rightW, avail * 0.7 - 5.0);
         }
         else { drawWaiting(ui, d, 40.0, 90.0); };

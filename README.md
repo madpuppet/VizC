@@ -206,12 +206,13 @@ built with `--inspect` and shows, while it runs:
 * **Heap**: the live `new` objects counted by type, with their bytes.
 * **Heat map**: with `--heatmap`, the **Heat map** button (or h) gives the whole window to a quad for each struct, with
   a quad for each of its methods inside, from green (not run in the last 255 frames) to red (ran this frame). Functions
-  outside structs share the quad called `(functions)`. Pointing at a struct lists its methods on the right, slowest
-  first, and pointing at a method also picks it out of the list. The list stays when the mouse leaves the quads, and the
+  outside structs share the quad called `(functions)`. Pointing at a struct lists its methods on the right, and pointing at a method also picks it out of the list. The list stays when the mouse leaves the quads, and the
   wheel scrolls it. **Overview** (or h) goes back.
 * **Functions**: with `--heatmap`, each function's heat bar (as `heat_map`); with `--profile`, its time per frame in
   microseconds and its calls per frame (from `call_map`), averaged over half a second, slowest first, and its longest
   frame so far in microseconds (from `spike_map`). **Clear spikes** starts the longest frames again, for every function.
+  Clicking a heading, here or in the heat map's list, sorts by time, spike (the longest frame), count or name.
+* A list with more rows than fit has a **scrollbar** on its right, to drag, and the wheel scrolls the list under the mouse.
 * **Pause**, **Step** and **Resume**: a pause holds the thread that calls `vizc_frame()` in its next call, so a
   frame-based program stops between frames, where its values are steady; Step lets one frame run. Other threads
   keep running. Closing the inspector resumes the program. (Keys: space, s; h shows the heat map, n switches program, Escape quits.)
