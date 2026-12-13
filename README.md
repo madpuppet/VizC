@@ -30,6 +30,7 @@ vizcomp hello.vc -o hello.ll              # only write LLVM IR
 vizcomp a.vc b.vc -o build\mylib.lib      # build a static library instead of an exe
 vizcomp game.vc --dependancy --run        # runs game.exe, building it first only if something has changed
 vizcomp game.vc --inspect --heatmap --profile   # a program the live inspector can attach to
+vizcomp game.vcp run_release              # build a target of a project file, and what it depends on
 ```
 
 vizcomp compiles each `.vc` file to LLVM IR (in a temporary folder, or next to the exe with `--list`), then runs clang to compile those
@@ -40,6 +41,7 @@ with the VIZC runtime (`runtime\vizrt.c`) and link them against `kernel32.lib` o
 | `-o <file>` | `.exe` to build (default: first source name), `.lib` for a static library (see [Static libraries](#static-libraries)), or `.ll` for IR only. |
 | `--list` | Keep the LLVM IR: writes `<source>.ll` next to the exe for each `.vc` file. |
 | `--run [-- args...]` | If the program compiled and linked, run it (by its full path, so DLLs beside it are found) in the current folder and console, with any arguments after `--`. vizcomp prints its timings first, then exits with the program's exit code. A failed build runs nothing. Not with `-o file.ll`. |
+| `--run-in <folder>` | The folder `--run` starts the program in, instead of the current one. |
 | `--map` | Write the linker's map file, `<exe>.map`: every section in the exe with its size, and every function and data symbol with its address. The object column shows where each came from: `<source>.obj` for VIZC code, `vizc_runtime.obj` for the runtime, `kernel32` for imports. |
 | `--debug` | Debug build: checks every use of a reference and reports an empty one by name and line (exit code 3). Optimises with `-O0` unless an `-O` option is given. |
 | `--release` | Release build, the default: no checks, `-O2`. |
@@ -49,6 +51,7 @@ with the VIZC runtime (`runtime\vizrt.c`) and link them against `kernel32.lib` o
 | `-g` | Debug information: a PDB next to the exe, for source-level debugging (see [Debugging](#debugging)). On by default in `--debug` builds; `-g0` turns it off. |
 | `-O0`…`-O3`, `-Os`, `-Oz` | Optimisation level clang uses to compile your code and the runtime (default `-O2`). `-Os` and `-Oz` optimise for size. |
 | `-l<lib>`, `-L<dir>` | Extra libraries to link; `.lib` and `.obj` files work too. |
+| `-D<name>[=<value>]` | A macro for the C files on the command line. |
 | `-I<dir>` | Another folder where `import "file.vc";` looks, after the importing file's own folder. |
 | `--clang <path>` | clang to use. Default: `VIZC_CLANG`, then `PATH`, then Visual Studio's clang (found with vswhere). |
 | `--runtime <file>` | `vizrt.c` to use. Default: `VIZC_RUNTIME`, else `runtime\vizrt.c` next to or above `vizcomp.exe`. |
@@ -87,7 +90,82 @@ it says what changed and builds as usual. These count as a change:
 * the output: an exe, PDB, map or `.ll` file that's missing or isn't the one the build wrote
 
 Any difference in a file's time counts, not just a newer one, so an older file copied over a source is noticed. Without
-`--dependancy` vizcomp always builds. The examples' `build.ps1` scripts use it; `-Force` makes them build anyway.
+`--dependancy` vizcomp always builds. [Project files](#project-files) always use it, unless `--force` is given.
+
+### Project files
+
+A `.vcp` file names the things a project can build, its *targets*, so that one short command builds any of them:
+
+```
+vizcomp examples\examples.vcp run_stackfall              # builds it if something has changed, and runs it
+vizcomp examples\examples.vcp                            # the default target
+vizcomp examples\examples.vcp run_stackfall --inspect    # options are added to the target's own
+vizcomp examples\examples.vcp run_emberdeep -- --demo    # arguments after -- go to the program, instead of the target's args
+vizcomp examples\examples.vcp --targets                  # lists the targets
+vizcomp examples\examples.vcp all --force                # builds even what's up to date
+```
+
+```c
+// game.vcp
+default = run_release;                                   // when the command line names no target; otherwise the file's first
+
+SDL3 ?= "C:\SDL3\lib\x64";                               // ?= gives way to an environment variable with that name
+
+target engine                                            // a static library, because its output is a .lib
+{
+    sources = "engine\engine.vc", "engine\native\*.c";
+    libs = "$(SDL3)\SDL3.lib", "$(VULKAN_SDK)\Lib\vulkan-1.lib";   // passed on to the programs that use it
+    copy = "$(SDL3)\SDL3.dll";
+    output = "build\engine.lib";
+};
+
+target release
+{
+    depends = engine;                                    // built first, and linked because it's a library
+    sources = "game\main.vc";
+    output = "build\game.exe";
+};
+
+target debug       : release { flags = --debug; output = "build\game_debug.exe"; };    // release, with changes
+target run_release : release { flags = --run; };
+target run_inspect : release { flags = --inspect, --profile, --run; args = level1; };
+```
+
+| Field | |
+| --- | --- |
+| `sources` | The `.vc`, `.c` and `.obj` files to build. `*` and `?` match any text or character in a file or folder name. |
+| `output` | What to make: an `.exe`, a `.lib` for a static library, or a `.ll`. The default is the first source's name with `.exe`. |
+| `depends` | Targets to build first. Libraries among them are linked, directly or through other libraries, with their own `libs` and `copy`. A target with `--run` isn't run when it's only a dependency. |
+| `libs` | Libraries to link: a path, or just a name (`user32`) for one that the linker finds. A library target passes them on to the programs that use it. |
+| `imports` | More folders where `import "file.vc";` looks (`-I`). |
+| `flags` | Any other vizcomp options: `--debug`, `--inspect`, `--profile`, `-O3`, `-DNAME=1`, `--run`, ... |
+| `copy` | Files to put beside the program, such as DLLs. They're only copied when they differ. |
+| `args`, `run_in` | With `--run`: the program's arguments, and the folder it starts in (default: the current folder). |
+| `command`, `inputs` | For anything that vizcomp doesn't compile: see below. |
+
+* Values are separated by commas or spaces. Text in `"quotes"` can have spaces, and has no escapes, so Windows paths are
+  written as they are. Every list ends with `;`. Comments are VIZC's.
+* Paths are relative to the `.vcp` file's folder, wherever vizcomp is run from.
+* `target name : base, base` starts with what its bases have. Lists are added to theirs, and `output`, `run_in` and `command`
+  replace theirs. A target can be there only as a base, with no sources.
+* `$(NAME)` is a variable set in the file (`NAME = value, ...;`), or an environment variable. `$(VIZC)` is the folder of the VizC
+  that vizcomp belongs to, for `$(VIZC)\lib`. A variable that isn't set is only an error for a target that uses it.
+* A target with `depends` and no sources builds a group of others.
+* Each target is built by a vizcomp command with `--dependancy`, so only what has changed is built. `-v` shows those commands.
+  The exit code is the first one that isn't 0, or the program's with `--run`.
+
+A target with a `command` runs it for each of its `sources`, or once if it has none, when its output is missing or the source, the
+command or one of the files in `inputs` has changed. It runs in the `.vcp` file's folder:
+
+```c
+target shaders
+{
+    sources = "shaders\*.vert", "shaders\*.frag";
+    inputs = "shaders\include\*";
+    command = "$(VULKAN_SDK)\Bin\glslc.exe" "$(source)" -o "$(output)";
+    output = "build\shaders\$(name).spv";               // $(name) is sky.vert, and $(stem) is sky
+};
+```
 
 ### No C runtime
 
@@ -111,7 +189,8 @@ Any difference in a file's time counts, not just a newer one, so an older file c
 `-o <name>.lib` builds a static library instead of an exe: vizcomp compiles each `.vc` file and the runtime to
 object files as it would for an exe, then archives them with `llvm-lib` (found next to clang, which is where Visual
 Studio installs it, else on `PATH`) instead of linking. The members are `<source>.obj` and `vizc_runtime.obj`.
-Other `.obj` files on the command line go into the library too, and `.c` files are compiled into it.
+Other `.obj` files on the command line go into the library too, and `.c` files are compiled into it. With only `.c` and `.obj` files,
+the library doesn't have the runtime.
 
 ```
 vizcomp mathlib.vc -o build\mathlib.lib
@@ -231,8 +310,8 @@ built with `--inspect` and shows, while it runs:
   heat map.)
 
 ```
-powershell -ExecutionPolicy Bypass -File examples\sdl3\build.ps1 -Inspect -Run 600   # bouncing_quad for 10 minutes
-powershell -ExecutionPolicy Bypass -File examples\inspector\build.ps1 -Run           # in another console
+vizcomp examples\examples.vcp run_bouncing_quad --inspect -- 600   # bouncing_quad for 10 minutes
+vizcomp examples\examples.vcp run_inspector                        # in another console
 build\examples\inspector.exe 1234          # attach to process 1234 (default: the first one found)
 build\examples\inspector.exe --heatmap     # start with the heat map
 build\examples\inspector.exe --dump        # one snapshot of every view, as text, and exit
@@ -322,27 +401,27 @@ changes) and a label riding on the quad, in Windows' Segoe UI font. The title is
 `TTF_DrawRendererText`).
 
 ```
-powershell -ExecutionPolicy Bypass -File examples\sdl3\build.ps1 -Run
+vizcomp examples\examples.vcp run_bouncing_quad
 ```
 
-The script builds `build\examples\bouncing_quad.exe` with `-lSDL3 -lSDL3_ttf -L<dir>` and copies `SDL3.dll` and
+The [project file](#project-files) builds `build\examples\bouncing_quad.exe` with SDL3's libraries and copies `SDL3.dll` and
 `SDL3_ttf.dll` beside it. It looks for `SDL3.lib`, `SDL3.dll`, `SDL3_ttf.lib` and `SDL3_ttf.dll` (x64, from the
 `SDL3-devel-3.x-VC` and `SDL3_ttf-devel-3.x-VC` releases) in
 `third_party\SDL3\lib\x64`, which git ignores, or in the folder named by `SDL3_DIR`.
-`-Inspect` adds `--inspect`, so the [live inspector](#live-inspector) can attach to it; bouncing_quad passes its quad,
-speed, counters and scene to `inspect(x)`. Arguments after the switches go to the program with `-Run`.
+Add `--inspect` for the [live inspector](#live-inspector) to attach to it; bouncing_quad passes its quad,
+speed, counters and scene to `inspect(x)`.
 
 ### Stackfall (a falling-block game)
 
 `examples\stackfall\stackfall.vc` is a complete falling-block puzzle game in VIZC + SDL3: shapes of four cells drop
 into a 10 x 20 well, full rows flash and clear, and the level (and speed) rises every 10 rows. It has a ghost showing
 where the block lands, a next preview, a kept block (C), a lock delay, pause (P), restart (R) and Escape to quit.
-The game state is one `Game` struct, registered with `inspect(game)`, so with `-Inspect` the live inspector shows the
+The game state is one `Game` struct, registered with `inspect(game)`, so with `--inspect` the live inspector shows the
 well, score and falling block changing as you play, alongside the heat map and profile of every game function.
 
 ```
-powershell -ExecutionPolicy Bypass -File examples\stackfall\build.ps1 -Inspect -Run
-powershell -ExecutionPolicy Bypass -File examples\inspector\build.ps1 -Run           # in another console
+vizcomp examples\examples.vcp run_stackfall --inspect
+vizcomp examples\examples.vcp run_inspector           # in another console
 ```
 
 Keys: Left/Right or A/D move, Down or S drops faster, Up, X or W turns clockwise, Z turns back, Space drops at once.
@@ -357,9 +436,9 @@ vigour work when picked up. Killing earns experience and levels. The map is lit 
 it's explored; clicking a place walks there. The whole game state is one `Game` struct passed to `inspect(game)`.
 
 ```
-powershell -ExecutionPolicy Bypass -File examples\emberdeep\build.ps1 -Inspect -Run
-powershell -ExecutionPolicy Bypass -File examples\emberdeep\build.ps1 -Run --selftest   # 3000 levels, then a bot plays it through
-powershell -ExecutionPolicy Bypass -File examples\emberdeep\build.ps1 -Inspect -Run --demo   # watch that bot play
+vizcomp examples\examples.vcp run_emberdeep --inspect
+vizcomp examples\examples.vcp test_emberdeep                        # 3000 levels, then a bot plays it through
+vizcomp examples\examples.vcp run_emberdeep --inspect -- --demo     # watch that bot play
 ```
 
 Keys: arrows, WASD or the numpad move and attack, Q/E/Z/C move diagonally, Space waits, Enter takes the stairs,
@@ -1457,6 +1536,7 @@ must appear in cdb's output; these are skipped if cdb (Windows SDK Debugging Too
 | `src/IrGen.*` | Syntax tree → LLVM IR text |
 | `src/Types.*` | Built-in and struct types |
 | `src/Dependencies.*` | The `.dep` file written beside each output, and `--dependancy`'s check of it |
+| `src/Project.*` | `.vcp` project files: reading them, and building their targets |
 | `src/main.cpp` | Command line, and running clang to build the exe |
 | `runtime/vizrt.c` | The VIZC runtime: output, exit, and the helpers LLVM code needs |
 | `runtime/vizrt_fs_win32.c` | The filesystem functions for Windows, included by `vizrt.c` |
@@ -1470,5 +1550,5 @@ must appear in cdb's output; these are skipped if cdb (Windows SDK Debugging Too
 | `lib/vulkan.vc`, `lib/vulkan_ext.c` | The Vulkan bindings, to `import`, and the extension functions to compile with them (both generated) |
 | `tools/vkgen/vkgen.py` | Generates the Vulkan bindings from the Vulkan SDK's `vk.xml` (needs Python 3) |
 | `editors/vscode/` | The VS Code extension: syntax highlighting for `.vc` files, and its `install.ps1` |
-| `examples/inspector/` | The live inspector, a VIZC + SDL3 program, and its `build.ps1` |
-| `examples/` | Example programs, such as `print_vc_files.vc` (prints every .vc file in the current folder) |
+| `examples/inspector/` | The live inspector, a VIZC + SDL3 program |
+| `examples/` | Example programs, such as `print_vc_files.vc` (prints every .vc file in the current folder), and `examples.vcp`, which builds them |

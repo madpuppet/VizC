@@ -1,6 +1,6 @@
 // A small SDL3 wrapper: just enough to open a window, draw filled rectangles and read events.
 // Signatures follow the SDL 3.4 headers. Link with -lSDL3 -L<folder holding SDL3.lib>, and put SDL3.dll
-// next to the exe (see build.ps1 here).
+// next to the exe (see ..\examples.vcp).
 //
 // SDL3 functions that can fail return a C bool (1 byte, as VIZC's bool); call sdl_report to print why.
 // Pointers to SDL objects are typedefs of rawptr (SDL_Window, SDL_Renderer, ...), so passing one where another is

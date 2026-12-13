@@ -1,13 +1,13 @@
 // Opens a borderless 800x600 SDL3 window, bounces a coloured quad off its edges for a few seconds, then
 // closes. Text drawn with SDL3_ttf shows a title (rendered once to a texture, with an SDL_Color passed by
-// value), live frame/fps/bounce counts, and a label riding on the quad (TTF_Text, drawn each frame). Escape or a quit event ends it early. Build and run with build.ps1 in this folder.
-// A panel on the right is the program's own heat map: build.ps1 compiles with --heatmap, so every function and
+// value), live frame/fps/bounce counts, and a label riding on the quad (TTF_Text, drawn each frame). Escape or a quit event ends it early. Build and run with `vizcomp examples\examples.vcp run_bouncing_quad`.
+// A panel on the right is the program's own heat map: examples.vcp compiles with --heatmap, so every function and
 // method sets its heat_map byte to 255 when it runs, and the loop calls vizc_frame() once per frame to cool them.
 // The panel finds every function through reflection (globals.reflect.methods, and each struct's methods) and
 // draws a bar per function: full when it ran this frame, empty when it hasn't run in the last 255 frames.
-// build.ps1 also compiles with --profile, so every call adds its time to profile_map (published by vizc_frame());
+// examples.vcp also compiles with --profile, so every call adds its time to profile_map (published by vizc_frame());
 // beside each bar is the function's average time per frame, in microseconds, refreshed four times a second.
-// build.ps1 -Inspect adds --inspect: then examples\inspector can attach while it runs and show its threads, the values
+// Add --inspect to that command: then examples\inspector can attach while it runs and show its threads, the values
 // it passes to inspect(x) below, and its heat map and profile. `bouncing_quad 600` runs for 600 seconds.
 import "sdl3.vc";
 import "sdl3_ttf.vc";

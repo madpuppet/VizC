@@ -1,0 +1,50 @@
+// The examples. From the repository's folder:
+//   vizcomp examples\examples.vcp run_stackfall                      build it if something has changed, and run it
+//   vizcomp examples\examples.vcp run_stackfall --inspect            the same, for the live inspector (run_inspector)
+//   vizcomp examples\examples.vcp run_emberdeep -- --demo            arguments after -- go to the program
+//   vizcomp examples\examples.vcp                                    build them all
+//   vizcomp examples\examples.vcp --targets                          what else there is
+// The syntax is in the README, under "Project files".
+
+default = all;
+
+// The folder with SDL3.lib, SDL3.dll, SDL3_ttf.lib and SDL3_ttf.dll. The environment variable SDL3_DIR wins, if it's set.
+SDL3_DIR ?= "..\third_party\SDL3\lib\x64";
+
+OUT = "..\build\examples";
+
+target all { depends = bouncing_quad, stackfall, emberdeep, inspector, gpu_info, print_vc_files; };
+
+// What the SDL3 programs have in common.
+target sdl3
+{
+    libs = "$(SDL3_DIR)\SDL3.lib", "$(SDL3_DIR)\SDL3_ttf.lib";
+    copy = "$(SDL3_DIR)\SDL3.dll", "$(SDL3_DIR)\SDL3_ttf.dll";
+};
+
+// They can draw their own heat map and profile, and show them in the inspector.
+target visual : sdl3 { flags = --heatmap, --profile; };
+
+target bouncing_quad : visual { sources = "sdl3\bouncing_quad.vc";     output = "$(OUT)\bouncing_quad.exe"; };
+target stackfall     : visual { sources = "stackfall\stackfall.vc";    output = "$(OUT)\stackfall.exe"; };
+target emberdeep     : visual { sources = "emberdeep\emberdeep.vc";    output = "$(OUT)\emberdeep.exe"; };
+target inspector     : sdl3   { sources = "inspector\inspector.vc";    output = "$(OUT)\inspector.exe"; };
+target print_vc_files         { sources = "print_vc_files.vc";         output = "$(OUT)\print_vc_files.exe"; };
+
+// Needs the Vulkan SDK, whose installer sets VULKAN_SDK.
+target gpu_info
+{
+    sources = "vulkan\gpu_info.vc", "$(VIZC)\lib\vulkan_ext.c";
+    libs = "$(VULKAN_SDK)\Lib\vulkan-1.lib";
+    output = "$(OUT)\gpu_info.exe";
+};
+
+target run_bouncing_quad  : bouncing_quad  { flags = --run; };
+target run_stackfall      : stackfall      { flags = --run; };
+target run_emberdeep      : emberdeep      { flags = --run; };
+target run_inspector      : inspector      { flags = --run; };
+target run_gpu_info       : gpu_info       { flags = --run; };
+target run_print_vc_files : print_vc_files { flags = --run; };
+
+// Checks 3000 levels, then a bot plays the game through.
+target test_emberdeep     : run_emberdeep  { args = --selftest; };

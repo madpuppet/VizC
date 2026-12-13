@@ -1,6 +1,6 @@
 // A small SDL3_ttf wrapper (SDL_ttf 3.2): fonts, text rendered once to a surface (then a texture), and text
 // drawn with a renderer text engine, which suits text that changes.
-// Link with -lSDL3_ttf as well as -lSDL3, and put SDL3_ttf.dll next to the exe (build.ps1 does both).
+// Link with -lSDL3_ttf as well as -lSDL3, and put SDL3_ttf.dll next to the exe (..\examples.vcp does both).
 import "sdl3.vc";
 
 typedef TTF_Font : rawptr;            // TTF_Font*

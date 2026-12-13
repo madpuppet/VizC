@@ -308,7 +308,7 @@ file_erase("out.txt");
   `examples/print_vc_files.vc` is a complete program that lists a folder and reads files.
 - `examples/sdl3/sdl3.vc` wraps part of SDL3 (externs, flag enums, `SDL_Event` as a union, typedef handles such as `SDL_Window`) and
   `examples/sdl3/sdl3_ttf.vc` wraps SDL3_ttf's text engine for drawing text, and
-  `examples/sdl3/bouncing_quad.vc` uses both; build with `examples\sdl3\build.ps1 -Run` (needs the SDL3 and SDL3_ttf .lib/.dll
+  `examples/sdl3/bouncing_quad.vc` uses both; build with `vizcomp examples\examples.vcp run_bouncing_quad` (needs the SDL3 and SDL3_ttf .lib/.dll
   in `third_party\SDL3\lib\x64` or `SDL3_DIR`). C structs go to externs as `T&` parameters, C strings as `s.cstr()`.
 
 ### Named pipes
@@ -427,9 +427,15 @@ vizcomp a.vc b.vc -o build\app.exe
 vizcomp app.vc -o app.ll          # IR only: a quick compile check that works anywhere
 vizcomp app.vc --list --map       # keep the .ll and write the linker map
 vizcomp app.vc --dependancy       # build only if a source, import, option or tool changed (every build writes app.exe.dep)
+vizcomp game.vcp run_release      # build a target of a project file, and the targets it depends on
 vizcomp app.vc --debug --run      # build, then run it if it built (exit code is the program's); -- args... after
 ```
 
+- A project file (`.vcp`) has targets: `target run_game : game { flags = --debug, --run; };`. Fields: `sources`, `output` (`.exe`,
+  `.lib`, `.ll`), `depends`, `libs`, `imports`, `flags`, `copy` (DLLs), `args`, `run_in`, and `command`/`inputs` for other tools. `: base`
+  starts with another target's fields, `default = name;` is the target built when none is named, `NAME ?= value;` sets a variable, and
+  `$(NAME)` is one or an environment variable. Paths are relative to the file. `--targets` lists them. See "Project files" in
+  `README.md`, and `examples/examples.vcp`.
 - Errors look like `file(line,col): error: ...`.
 - At run time, a bad index, a bad loop step, an empty reference (debug builds only) or a call to an
   empty function value prints `vizc: ...` and exits with code 3.

@@ -7,8 +7,8 @@
 //   Down (or S)               drop faster   Space        drop at once       C   keep the block for later
 //   P                         pause         R            start again        Escape   quit
 //
-// Build and run with build.ps1 here (it compiles with --heatmap and --profile; -Inspect adds --inspect so the live
-// inspector in examples\inspector can watch the game's state, which it registers with inspect(game) below).
+// Build and run with `vizcomp examples\examples.vcp run_stackfall` (with --heatmap and --profile; add --inspect and the live
+// inspector, run_inspector, can watch the game's state, which it registers with inspect(game) below).
 import "../sdl3/sdl3.vc";
 import "../sdl3/sdl3_ttf.vc";
 

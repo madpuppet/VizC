@@ -81,6 +81,7 @@
     <ClCompile Include="src\Lexer.cpp" />
     <ClCompile Include="src\main.cpp" />
     <ClCompile Include="src\Parser.cpp" />
+    <ClCompile Include="src\Project.cpp" />
     <ClCompile Include="src\Sema.cpp" />
     <ClCompile Include="src\Types.cpp" />
   </ItemGroup>
@@ -91,9 +92,14 @@
     <ClInclude Include="src\IrGen.h" />
     <ClInclude Include="src\Lexer.h" />
     <ClInclude Include="src\Parser.h" />
+    <ClInclude Include="src\Project.h" />
     <ClInclude Include="src\Sema.h" />
     <ClInclude Include="src\Token.h" />
     <ClInclude Include="src\Types.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="src\vizcomp.rc" />
+    <Image Include="src\vizcomp.ico" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

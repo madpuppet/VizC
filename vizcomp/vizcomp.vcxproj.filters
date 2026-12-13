@@ -14,6 +14,7 @@
     <ClCompile Include="src\IrGen.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="src\Lexer.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="src\Parser.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="src\Project.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="src\Sema.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="src\Dependencies.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="src\Types.cpp"><Filter>Source Files</Filter></ClCompile>
@@ -24,8 +25,13 @@
     <ClInclude Include="src\IrGen.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="src\Lexer.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="src\Parser.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="src\Project.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="src\Sema.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="src\Token.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="src\Types.h"><Filter>Header Files</Filter></ClInclude>
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="src\vizcomp.rc"><Filter>Source Files</Filter></ResourceCompile>
+    <Image Include="src\vizcomp.ico"><Filter>Source Files</Filter></Image>
   </ItemGroup>
 </Project>

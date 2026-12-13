@@ -6,6 +6,7 @@
 //   vizcomp a.vc -o a.ll                     only produce LLVM IR
 //   vizcomp a.vc [b.vc ...] -o mylib.lib     build a static library (the .vc files and the runtime)
 //   vizcomp a.vc ... --dependancy            ...only if something it's built from has changed
+//   vizcomp game.vcp [target ...]            build targets of a project file (see Project.h)
 //
 // VIZC programs never link the C runtime. Each .vc file becomes a .ll file (in a temporary
 // folder unless --list is given), then clang compiles them with the VIZC runtime (runtime/vizrt.c) and links against
@@ -14,7 +15,9 @@
 #include "IrGen.h"
 #include "Lexer.h"
 #include "Parser.h"
+#include "Project.h"
 #include "Sema.h"
+#include <algorithm>
 #include <cctype>
 #include <chrono>
 #include <cstdio>
@@ -41,11 +44,12 @@ static const char* kTriple = "x86_64-pc-windows-msvc";
 static void usage() {
     std::fprintf(stderr,
         "usage: vizcomp <file.vc ...> [-o <output>] [options]\n"
+        "       vizcomp <project.vcp> [target ...] [options] [-- args...]\n"
         "\n"
         "  -o app.exe          build a program (the default is <first source>.exe)\n"
         "  -o file.ll          only write LLVM IR, for a single .vc file\n"
         "  -o name.lib         build a static library: every .vc file and the VIZC runtime, compiled\n"
-        "                      and archived (with llvm-lib) instead of linked\n"
+        "                      and archived (with llvm-lib) instead of linked; C files alone work too\n"
         "\n"
         "Options:\n"
         "  --list              keep the LLVM IR: writes <source>.ll next to the exe for each .vc file\n"
@@ -68,16 +72,25 @@ static void usage() {
         "  -Os -Oz             optimise for size (-Oz is smaller still)\n"
         "  -l<lib>, -L<dir>    extra libraries to link, e.g. -luser32 (.lib and .obj files work too)\n"
         "  -I<dir>             another folder where import \"file.vc\" looks, after the importing file's own\n"
+        "  -D<name>[=<value>]  a macro for the C files on the command line\n"
         "  --clang <path>      clang to use (default: VIZC_CLANG, PATH, then Visual Studio's)\n"
         "  --runtime <file>    vizrt.c to use (default: VIZC_RUNTIME, else runtime\\vizrt.c\n"
         "                      next to vizcomp.exe or in a folder above it)\n"
         "  --run [-- args...]  run the program if it built, with any arguments after --; vizcomp exits\n"
         "                      with the program's exit code\n"
+        "  --run-in <folder>   the folder --run starts the program in (default: the current one)\n"
         "  --dependancy        (or --dependency) build only if something has changed since the last build: every\n"
         "                      build writes <output>.dep, listing the options and the files it used (.vc files and\n"
         "                      their imports, libraries, the runtime, clang and vizcomp itself)\n"
         "  -v                  print the clang command line\n"
-        "  --tokens            print the token stream of the first source and stop\n");
+        "  --tokens            print the token stream of the first source and stop\n"
+        "\n"
+        "Project files (.vcp) name targets, each with its sources, libraries, options and the targets it depends on:\n"
+        "  vizcomp game.vcp run_release       build what the target needs, and it, where something has changed\n"
+        "  vizcomp game.vcp                   the same for the file's default target\n"
+        "  vizcomp game.vcp game --inspect    options are added to the target's own\n"
+        "  --targets           list the file's targets\n"
+        "  --force             build even what's up to date\n");
 }
 
 static bool endsWith(const std::string& s, const std::string& suffix) {
@@ -377,9 +390,9 @@ static std::string quote(const std::string& s) {
     return q + "\"";
 }
 
-// --run: starts the program just built (by its full path, so DLLs beside it are found) in the current folder,
-// sharing vizcomp's console, and returns its exit code once it ends.
-static int runProgram(const std::string& exe, const std::vector<std::string>& args, bool verbose) {
+// --run: starts the program just built (by its full path, so DLLs beside it are found) in a folder (empty: the current
+// one), sharing vizcomp's console, and returns its exit code once it ends. An exe without a folder is found on PATH.
+static int runProgram(const std::string& exe, const std::vector<std::string>& args, bool verbose, const std::string& folder = "") {
     // Quoted for CommandLineToArgvW (which the program's startup follows): backslashes double only before a quote.
     auto arg = [](const std::string& s) {
         if (!s.empty() && s.find_first_of(" \t\"") == std::string::npos) return s;
@@ -405,7 +418,8 @@ static int runProgram(const std::string& exe, const std::vector<std::string>& ar
     PROCESS_INFORMATION pi = {};
     std::vector<char> line(cmd.begin(), cmd.end());
     line.push_back(0);
-    if (!CreateProcessA(exe.c_str(), line.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi)) {
+    const char* path = exe.find_first_of("/\\") == std::string::npos ? nullptr : exe.c_str();
+    if (!CreateProcessA(path, line.data(), nullptr, nullptr, TRUE, 0, nullptr, folder.empty() ? nullptr : folder.c_str(), &si, &pi)) {
         std::fprintf(stderr, "vizcomp: can't run %s (error %lu)\n", exe.c_str(), GetLastError());
         return 2;
     }
@@ -416,7 +430,11 @@ static int runProgram(const std::string& exe, const std::vector<std::string>& ar
     CloseHandle(pi.hProcess);
     return static_cast<int>(code);
 #else
-    int status = std::system(cmd.c_str()); // a Windows exe, so this needs something like Wine to work
+    std::error_code ec;
+    fs::path was = fs::current_path(ec);
+    if (!folder.empty()) fs::current_path(folder, ec);
+    int status = std::system(cmd.c_str()); // --run starts a Windows exe, so this needs something like Wine to work
+    fs::current_path(was, ec);
     return status > 255 ? status >> 8 : status;
 #endif
 }
@@ -473,8 +491,23 @@ static void recordLinkInputs(const std::vector<std::string>& linkInputs) {
 int main(int argc, char** argv) {
     Timings timings; // prints the phase timings when main returns
     gTimings = &timings;
-    std::vector<std::string> vcFiles, linkInputs;
-    std::string output, clangPath, runtimePath, optLevel;
+    // A project file: each of its targets is built by another vizcomp, which prints its own timings.
+    for (int i = 1; i < argc && std::string(argv[i]) != "--"; ++i) {
+        if (!endsWith(argv[i], ".vcp")) continue;
+        timings.reported = true;
+        const std::string runtime = findRuntime("");
+        ProjectHost host;
+        host.vizcomp = selfPath();
+        if (!runtime.empty()) host.vizcRoot = fs::absolute(runtime).lexically_normal().parent_path().parent_path().string();
+        const bool verbose = std::find(argv + 1, argv + argc, std::string("-v")) != argv + argc;
+        host.run = [verbose](const std::string& exe, const std::vector<std::string>& args, const std::string& folder) {
+            return runProgram(exe, args, verbose, folder);
+        };
+        return buildProject({argv + 1, argv + argc}, host);
+    }
+
+    std::vector<std::string> vcFiles, linkInputs, defines;
+    std::string output, clangPath, runtimePath, optLevel, runFolder;
     struct ReportOpt {
         Timings& t; std::string& level;
         ~ReportOpt() { t.optLevel = level; }
@@ -485,6 +518,8 @@ int main(int argc, char** argv) {
 
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
+        if (a.rfind("--", 0) == 0) // --Inspect is --inspect
+            for (char& c : a) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         auto value = [&](const char* opt) -> std::string {
             if (i + 1 >= argc) {
                 std::fprintf(stderr, "vizcomp: %s needs a value\n", opt);
@@ -500,6 +535,7 @@ int main(int argc, char** argv) {
         else if (a == "--map") map = true;
         else if (a == "-v") verbose = true;
         else if (a == "--run") run = true;
+        else if (a == "--run-in") runFolder = value("--run-in");
         else if (a == "--dependancy" || a == "--dependency") onlyIfChanged = true;
         else if (a == "--") { // everything after -- is for the program --run starts
             for (++i; i < argc; ++i) runArgs.push_back(argv[i]);
@@ -515,6 +551,7 @@ int main(int argc, char** argv) {
         else if (a.rfind("-l", 0) == 0 || a.rfind("-L", 0) == 0) linkInputs.push_back(a);
         else if (a == "-I") gImportDirs.push_back(value("-I"));
         else if (a.rfind("-I", 0) == 0) gImportDirs.push_back(a.substr(2));
+        else if (a.rfind("-D", 0) == 0 && a.size() > 2) defines.push_back(a);
         else if (a == "-h" || a == "--help") {
             usage();
             return 0;
@@ -525,7 +562,7 @@ int main(int argc, char** argv) {
         } else if (endsWith(a, ".vc")) vcFiles.push_back(a);
         else linkInputs.push_back(a);
     }
-    if (vcFiles.empty()) {
+    if (vcFiles.empty() && (dumpTokens || linkInputs.empty() || !endsWith(output, ".lib"))) { // a library can be C files alone
         usage();
         return 2;
     }
@@ -564,6 +601,7 @@ int main(int argc, char** argv) {
             else if (in.rfind("-L", 0) == 0) pathOption("-L", in.substr(2));
             else pathOption("link ", in);
         }
+        for (auto& d : defines) gDeps.option(d);
         gDeps.option(optLevel);
         gDeps.option(gDebug ? "--debug" : "--release");
         gDeps.option(gDebugInfo == 1 ? "-g" : "-g0");
@@ -635,7 +673,7 @@ int main(int argc, char** argv) {
     }
 
     // ---- exe: compile every .vc to a .ll beside the exe, then link with clang.
-    if (upToDate()) return run ? runProgram(fs::absolute(output).string(), runArgs, verbose) : 0;
+    if (upToDate()) return run ? runProgram(fs::absolute(output).string(), runArgs, verbose, runFolder) : 0;
     gDeps.input(selfPath());
     recordLinkInputs(linkInputs);
     fs::path outDir = fs::path(output).parent_path();
@@ -681,7 +719,8 @@ int main(int argc, char** argv) {
         if (!timings.time(WriteIr, [&] { return writeFile(llFiles[i].string(), irs[i]); })) return 2;
     }
 
-    if (runtime.empty() || !fs::exists(runtime)) {
+    const bool needsRuntime = !vcFiles.empty();
+    if (needsRuntime && (runtime.empty() || !fs::exists(runtime))) {
         std::fprintf(stderr, "vizcomp: cannot find the VIZC runtime (runtime\\vizrt.c); use --runtime <path> or set VIZC_RUNTIME\n");
         return 2;
     }
@@ -694,7 +733,7 @@ int main(int argc, char** argv) {
     }
 
     gDeps.input(clang);
-    gDeps.cSource(runtime);
+    if (needsRuntime) gDeps.cSource(runtime);
     const fs::path natvis = fs::path(runtime).parent_path() / "vizc.natvis";
     if (gDebugInfo == 1 && !buildLib) gDeps.input(natvis);
 
@@ -715,7 +754,7 @@ int main(int argc, char** argv) {
     };
     for (auto& ll : llFiles)
         if (!compile(ll, ll.stem().string() + ".obj", false)) ok = false;
-    if (!compile(runtime, "vizc_runtime.obj", true)) ok = false;
+    if (needsRuntime && !compile(runtime, "vizc_runtime.obj", true)) ok = false;
     if (!ok) {
         std::fprintf(stderr, "vizcomp: clang failed to compile\n");
         return 1;
@@ -731,6 +770,7 @@ int main(int argc, char** argv) {
             fs::path obj = tempDir / fs::path(in).filename().replace_extension(".obj");
             std::vector<std::string> cmd = {clang, optLevel, "-target", kTriple, "-ffreestanding",
                                             "-ffunction-sections", "-fdata-sections"};
+            cmd.insert(cmd.end(), defines.begin(), defines.end());
             if (gDebugInfo == 1) cmd.insert(cmd.end(), {"-g", "-gcodeview"});
             cmd.insert(cmd.end(), {"-c", in, "-o", obj.string()});
             objects.push_back(obj.string());
@@ -786,6 +826,7 @@ int main(int argc, char** argv) {
 #endif
     if (map) cmd.insert(cmd.end(), {"-Xlinker", "/MAP:" + fs::path(output).replace_extension(".map").string()});
     cmd.insert(cmd.end(), objects.begin(), objects.end());
+    cmd.insert(cmd.end(), defines.begin(), defines.end());
     cmd.insert(cmd.end(), linkInputs.begin(), linkInputs.end());
     cmd.insert(cmd.end(), {"-lkernel32", "-o", output});
 
@@ -799,5 +840,5 @@ int main(int argc, char** argv) {
     if (!run) return 0;
     timings.optLevel = optLevel; // (otherwise set as main returns)
     timings.report();            // before the program's own output
-    return runProgram(fs::absolute(output).string(), runArgs, verbose);
+    return runProgram(fs::absolute(output).string(), runArgs, verbose, runFolder);
 }

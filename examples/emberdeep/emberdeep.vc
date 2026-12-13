@@ -12,8 +12,8 @@
 //   H                         drink a healing potion                        Click     walk to a place (or attack)
 //   R                         a new game, once this one is over             Escape    quit
 //
-// Build and run with build.ps1 here (it compiles with --heatmap and --profile; -Inspect adds --inspect so the live
-// inspector in examples\inspector can watch the game, which it registers with inspect(game) below).
+// Build and run with `vizcomp examples\examples.vcp run_emberdeep` (with --heatmap and --profile; add --inspect and the live
+// inspector, run_inspector, can watch the game, which it registers with inspect(game) below).
 // `emberdeep.exe --selftest` checks 300 dungeons for reachable stairs, then lets a bot that can't die play a whole game
 // from the surface to the Dawnblade and back, and prints how it went (no window). `--demo` opens the window and lets
 // that bot play while you watch (or watch it in the inspector).

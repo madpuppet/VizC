@@ -22,7 +22,7 @@
 //   inspector --heatmap [pid]  start with the heat map
 //   inspector --dump [pid]   print one snapshot of every view to the console and exit (no window)
 //
-// Build with build.ps1 in this folder (it needs SDL3 and SDL3_ttf, like examples\sdl3).
+// Build and run with `vizcomp examples\examples.vcp run_inspector` (it needs SDL3 and SDL3_ttf, like examples\sdl3).
 import "../sdl3/sdl3.vc";
 import "../sdl3/sdl3_ttf.vc";
 import "../../lib/inspect_client.vc";
