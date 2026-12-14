@@ -277,11 +277,12 @@ void key_off(i32 note)
 
 // ------------------------------------------------------------------------------- the oscilloscope
 
-// 72 lines from line 88, 160 points 2 pixels apart, showing 10 milliseconds. Each channel is drawn in its own bitplane
+// 72 lines from line 88, 80 points 4 pixels apart, showing 10 milliseconds. Each channel is drawn in its own bitplane
 // from the sample Paula is playing, at its period and volume.
 i32 scope_top = 88;
 i32 scope_height = 72;
 i32 scope_middle = 36;
+array<i32,32> scope_offsets;                     // for a waveform: where each of its bytes is drawn
 
 // ------------------------------------------------------------------------------- the channels
 
@@ -291,7 +292,7 @@ struct Channel
     ink colour;
     u32 sample;                                  // what Paula is playing: in chip memory
     i32 length;                                  // in bytes
-    bool loops;                                  // a waveform, played over and over; or a drum, played once
+    bool loops;                                  // a 32 byte waveform, played over and over; or a drum, played once
     i32 frames;                                  // since a drum started
     i32 period;
     i32 volume;                                  // 0 to 64
@@ -345,34 +346,50 @@ struct Channel
     {
         u32 base = screen.plane(n) + cast<u32>(scope_top * 40);
         blit_clear(base, 40, scope_height);
-        i32 step = 56755 / period;               // 256ths of a sample each point: 221.7 / period samples in 62.5 us
-        i32 at = 0;
-        if (!loops) { at = frames * 70938 / period << 8; };   // where the drum has got to: 70938 / period samples a frame
+        i32 step = 113510 / period;              // 256ths of a sample each point: 443.4 / period samples in 125 us
         i16 loudness = cast<i16>(volume);
+        i32 at = 0;
+        bool waveform = loops;
+        if (waveform)
+        {
+            // A waveform is 32 bytes: where each of them goes, worked out once.
+            i32 i = 0;
+            while (i < 32)
+            {
+                i8 &b := cast<rawptr>(sample + cast<u32>(i));
+                scope_offsets[i] = (scope_middle - cast<i32>(cast<i16>(b) * loudness >> 8)) * 40;
+                i += 1;
+            };
+        }
+        else { at = frames * 70938 / period << 8; };   // where the drum has got to: 70938 / period samples a frame
+        u32 drum = sample;
+        i32 drum_length = length;
         i32 last = -1;
         u32 column = base;                       // the byte with the point in
-        u8 mask = 0xC0;                          // and its 2 pixels
-        i32 wrap = length - 1;
+        u8 mask = 0xF0;                          // and its 4 pixels
         wait_blit();
         i32 x = 0;
-        while (x < 160)
+        while (x < 80)
         {
-            i32 i = at >> 8;
-            i16 s = 0;
-            if (loops) { i = i & wrap; };
-            if (i < length) { i8 &b := cast<rawptr>(sample + cast<u32>(i)); s = cast<i16>(b); };
-            i32 y = scope_middle - cast<i32>(s * loudness >> 8);
+            i32 y = scope_middle * 40;           // as an offset: 40 bytes a line
+            if (waveform) { y = scope_offsets[at >> 8 & 31]; }
+            else
+            {
+                i32 i = at >> 8;
+                if (i < drum_length)
+                {
+                    i8 &b := cast<rawptr>(drum + cast<u32>(i));
+                    y = (scope_middle - cast<i32>(cast<i16>(b) * loudness >> 8)) * 40;
+                };
+            };
             if (last < 0) { last = y; };
-            i32 top = y;
-            i32 bottom = last;
-            if (top > bottom) { top = last; bottom = y; };
-            u32 p = column + cast<u32>(top << 5) + cast<u32>(top << 3);   // 40 bytes a line
-            u32 end = column + cast<u32>(bottom << 5) + cast<u32>(bottom << 3);
+            u32 p = column + cast<u32>(y);
+            u32 end = column + cast<u32>(last);
+            if (p > end) { u32 t = p; p = end; end = t; };
             while (p <= end) { volatile u8 &b := cast<rawptr>(p); b = b | mask; p += 40; };
             last = y;
             at += step;
-            mask = mask >> 2;
-            if (mask == 0) { mask = 0xC0; column += 1; };
+            if (mask == 0xF0) { mask = 0x0F; } else { mask = 0xF0; column += 1; };
             x += 1;
         };
     };
@@ -592,10 +609,8 @@ i32 main()
         wait_frame();
         frame += 1;
 
-        // The oscilloscope first, while the beam is above it: two channels a frame.
-        i32 first = (frame & 1) * 2;
-        channels[first].draw_scope(first);
-        channels[first + 1].draw_scope(first + 1);
+        // The oscilloscope first, while the beam is above it: a channel a frame, so each is redrawn 12.5 times a second.
+        channels[frame & 3].draw_scope(frame & 3);
 
         Channel &drum_channel := channels[3];
         if (drum_channel.frames == 0)
