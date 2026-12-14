@@ -1074,7 +1074,7 @@ void title_screen()
     text(10, 15, "GREEN POT   MEND LADDERS", colour.light_green);
     put_tile(6, 16, tile.pot_blast, colour.yellow);
     text(10, 17, "YELLOW POT  SMASH WALLS", colour.yellow);
-    centre(21, "BEWARE OF GOBLINS AND DRAGONS!", colour.orange);
+    centre(20, "BEWARE OF GOBLINS AND DRAGONS!", colour.orange);
     centre(24, "JOYSTICK IN PORT 2", colour.grey);
     screen_on();
 
