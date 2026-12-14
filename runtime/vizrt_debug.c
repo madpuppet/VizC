@@ -8,6 +8,7 @@
  * own frames and the entry point are left out. Without a PDB there are no names, and the stack says so.
  */
 
+#ifndef VIZC_AMIGA
 __declspec(dllimport) int __stdcall IsDebuggerPresent(void);
 __declspec(dllimport) HANDLE __stdcall LoadLibraryA(const char* name);
 __declspec(dllimport) void* __stdcall GetProcAddress(HANDLE module, const char* name);
@@ -61,12 +62,14 @@ static i32 rt_sym_ready(void) {
     return 1;
 }
 
+#endif
 static usize rt_strlen(const char* s) {
     usize n = 0;
     while (s[n]) ++n;
     return n;
 }
 
+#ifndef VIZC_AMIGA
 static i32 rt_ends_with_vc(const char* s) {
     usize n = rt_strlen(s);
     return n >= 3 && s[n - 3] == '.' && (s[n - 2] | 32) == 'v' && (s[n - 1] | 32) == 'c';
@@ -138,6 +141,13 @@ void vizc_stacktrace(vizc_str* dst) {
     }
 }
 
+#else
+#define IsDebuggerPresent() 0
+#define __builtin_debugtrap() ((void)0)
+i32 vizc_debugger_present(void) { return 0; }
+static i32 rt_symbol_name(vizc_str* dst, u64 a) { return 0; }
+void vizc_stacktrace(vizc_str* dst) {} /* no symbols to name the callers with */
+#endif
 /* assert(cond, msg) failed: prints the message, the place and the stack, then stops in a debugger if one is
    attached; otherwise the program exits with code 3. */
 void vizc_assert_fail(const char* where, const vizc_str* msg) {
@@ -192,6 +202,20 @@ static void dump_hex(rt_dump* d, u64 v) {
 }
 
 /* A type's alignment, which reflect_type doesn't record: what LLVM gives it. */
+#ifdef VIZC_AMIGA
+static u32 rt_align_of(const vizc_reflect_type* t) { /* 1, or 2 for anything with more than bytes in it */
+    if (t->type == RK_STRUCT || t->type == RK_UNION) {
+        const vizc_reflect_member* m = (const vizc_reflect_member*)t->members.data;
+        for (i32 i = 0; i < t->members.size; ++i)
+            if (m[i].isRef || rt_align_of(m[i].type) > 1) return 2;
+        return 1;
+    }
+    if (t->type == RK_ARRAY && t->itemType) return rt_align_of(t->itemType);
+    return t->size == 1 ? 1 : 2;
+}
+#define RT_REF_ALIGN 2
+#else
+#define RT_REF_ALIGN 8
 static u32 rt_align_of(const vizc_reflect_type* t) {
     switch (t->type) {
     case RK_STRUCT:
@@ -212,6 +236,7 @@ static u32 rt_align_of(const vizc_reflect_type* t) {
     default: return 8;
     }
 }
+#endif
 
 /* Shown on one line: numbers, strings, enums and the like (not structs, arrays, hashtables or pointers). */
 static i32 dump_is_inline(const vizc_reflect_type* t) {
@@ -338,7 +363,7 @@ static void dump_value(rt_dump* d, const u8* p, const vizc_reflect_type* t, i32 
     }
     case RK_STRING: dump_string(d, (const vizc_str*)p); return;
     case RK_RAWPTR: {
-        u64 a = *(const u64*)p;
+        u64 a = (usize)*(void* const*)p;
         if (a) dump_hex(d, a);
         else dump_text(d, "null");
         return;
@@ -350,6 +375,7 @@ static void dump_value(rt_dump* d, const u8* p, const vizc_reflect_type* t, i32 
         return;
     case RK_VOID: dump_text(d, "void"); return;
     case RK_ATOMIC: dump_value(d, p, t->itemType, depth); return;
+#ifndef VIZC_AMIGA
     case RK_MUTEX: {
         const vizc_mutex* m = (const vizc_mutex*)p;
         i32 owner = __atomic_load_n(&m->owner, __ATOMIC_RELAXED);
@@ -388,6 +414,7 @@ static void dump_value(rt_dump* d, const u8* p, const vizc_reflect_type* t, i32 
         dump_text(d, __atomic_load_n(&r->done, __ATOMIC_ACQUIRE) ? ", finished)" : ", running)");
         return;
     }
+#endif
     case RK_FUNCTION: {
         const vizc_fn* f = (const vizc_fn*)p;
         dump_text(d, "function ");
@@ -443,8 +470,8 @@ static void dump_value(rt_dump* d, const u8* p, const vizc_reflect_type* t, i32 
             return;
         }
         /* Slots as vizcomp lays them out (IrGen::htLayout): the hash, a used flag at byte 8, the item. */
-        u32 size = t->itemIsRef ? 8 : (u32)t->itemType->size;
-        u32 align = t->itemIsRef ? 8 : rt_align_of(t->itemType);
+        u32 size = t->itemIsRef ? (u32)sizeof(void*) : (u32)t->itemType->size;
+        u32 align = t->itemIsRef ? RT_REF_ALIGN : rt_align_of(t->itemType);
         u32 itemOffset = (9 + align - 1) / align * align;
         u32 slotAlign = align > 8 ? align : 8;
         u32 slotSize = (itemOffset + size + slotAlign - 1) / slotAlign * slotAlign;

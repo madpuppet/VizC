@@ -1,0 +1,97 @@
+// Bouncing balls on an Amiga: the copper's sky, the blitter's balls, a sprite for the mouse and a bounce from Paula.
+//   vizcomp examples\amiga\balls.vc --target amiga -o build\balls
+// Run it from a Shell, on any PAL Amiga. The left mouse button ends it.
+import "amiga.vc";
+
+struct Ball { i32 x; i32 y; i32 dx; i32 dy; };
+
+// A 32 pixel ball in three shades, lit from the top left.
+void make_ball(bitmap &image, bitmap &mask)
+{
+    countup<y> 0..31
+    {
+        countup<x> 0..31
+        {
+            i32 dx = x * 2 - 31;
+            i32 dy = y * 2 - 31;
+            if (dx * dx + dy * dy > 31 * 31) { continue; };
+            i32 lx = dx + 12;
+            i32 ly = dy + 12;
+            i32 light = lx * lx + ly * ly;
+            i32 shade = 1;
+            if (light < 100) { shade = 3; } elif (light < 700) { shade = 2; };
+            image.plot(x, y, shade);
+            mask.plot(x, y, 1);
+        };
+    };
+};
+
+i32 main()
+{
+    print("The left mouse button ends it.\n");
+    array<bitmap,2> screens;
+    bitmap image;
+    bitmap mask;
+    copper list;
+    array<u16> arrow = {
+        0xC000, 0x4000, 0xF000, 0x7000, 0xFC00, 0x7C00, 0xFF00, 0x7F00, 0x7FC0, 0x3FC0, 0x7FC0, 0x3F80,
+        0x3F00, 0x1F00, 0x3F80, 0x1F80, 0x19C0, 0x09C0, 0x10E0, 0x00E0, 0x0070, 0x0070, 0x0020, 0x0020 };
+    rawptr pointer_sprite = sprite_make(arrow);
+    rawptr wave = chip_alloc(32);
+    if (!screens[0].make(352, 256, 2) || !screens[1].make(352, 256, 2) || !image.make(32, 32, 2) || !mask.make(32, 32, 1) ||
+        !list.begin(400) || !pointer_sprite.valid || !wave.valid)
+    {
+        print("Not enough chip memory\n");
+        return 20;
+    };
+    make_ball(image, mask);
+    countup<i> 0..31 { volatile i8 &s := cast<rawptr>(cast<u32>(wave) + cast<u32>(i)); s = cast<i8>((i & 15) * 8 - 60); };
+
+    list.show_bitmap(screens[0]);
+    list.sprite(0, pointer_sprite);
+    list.colour(1, 0x0800);
+    list.colour(2, 0x0E30);
+    list.colour(3, 0x0FDA);
+    list.colour(17, 0x0000);
+    list.colour(18, 0x0FFF);
+    list.colour(19, 0x0FC0);
+    list.colour(0, 0x0103);
+    countup<i> 1..15 { list.wait(i * 14); list.colour(0, cast<u16>(i << 8 | i >> 1 << 4 | 3 + i / 2)); };
+    list.wait(224);
+    list.colour(0, 0x0020);                      // the ground
+    list.wait(256);
+    list.colour(0, 0x0000);
+    list.end();
+
+    array<Ball,6> balls;
+    iterate<i, b&> balls { b = { 20 + i * 45, i * 20, 1 + i % 3, 0 }; };
+    mouse_tracker mouse = { 160, 100 };
+    i32 front = 0;
+    i32 noise = 0;
+
+    system_take();
+    list.run();
+    while (!mouse_left())
+    {
+        bitmap &screen := screens[1 - front];
+        screen.clear();
+        iterate<i, b&> balls
+        {
+            b.x += b.dx;
+            if (b.x < 0 || b.x > 288) { b.dx = -b.dx; b.x += b.dx; };
+            b.dy += 1;                           // gravity, in quarters of a pixel
+            b.y += b.dy >> 2;
+            if (b.y > 208) { b.y = 208; b.dy = -38; noise = 5; sound_play(0, wave, 32, 500 + i * 80, 40); };
+            blit_object(image, mask, screen, b.x, b.y);
+        };
+        mouse.update();
+        sprite_move(pointer_sprite, mouse.x, mouse.y, 12);
+        if (noise > 0) { noise -= 1; sound_volume(0, noise * 8); if (noise == 0) { sound_stop(0); }; };
+        wait_blit();
+        list.swap_bitmap(screen);
+        front = 1 - front;
+        wait_frame();
+    };
+    system_give();
+    return 0;
+};

@@ -244,7 +244,7 @@ pointer p := s;            // the object, typed as Circle
   `delete s;`. It can't bind a temporary, and doesn't keep its object alive.
 - Interface to interface goes through the struct: `Circle &c := s; Named n := c;`.
 
-## Volatile and the C64
+## Volatile, the C64 and the Amiga
 
 - `volatile T` on a variable, global, field, parameter or reference makes every read and write happen, in order (hardware
   registers, not threads). A reference to something volatile must be `volatile T &`. Use elements and fields one at a time.
@@ -253,6 +253,12 @@ pointer p := s;            // the object, typed as Circle
   `new`, pointers, interfaces, threads, files or reflection. `print` takes plain `{}`s. Prefer `u8` and `u16`, loop indexes too.
 - `import "c64.vc";` has `vic`, `sid`, `cia1`, `cia2`, `screen`, `colour_ram`, `sprite_load/show/move/hide`, `joystick(2)`,
   `sid_start/envelope/play/release/note`, `wait_frame`, `put_char`, `peek`, `poke`. See `examples/c64/sprites.vc`.
+- `vizcomp game.vc --target amiga -o game` builds an AmigaDOS program for a 68000 (needs GCC in VizC's `tools\m68k-amiga-elf`). Everything works
+  but threads, mutexes, semaphores, pipes, `--profile`, stack traces, and C functions that take or return structs by value. Big endian, 4-byte
+  pointers, alignment at most 2. Floats and 64-bit integers are slow: prefer `i32`. `rawptr` casts to and from `u32` too.
+- `import "amiga.vc";` has `system_take/give`, `custom` (the registers), `chip_alloc`, `bitmap`, `copper`, `blit_clear/copy/object`,
+  `sprite_make/move`, `joystick(2)`, `mouse_left`, `mouse_tracker`, `sound_play/stop/volume`, `wait_frame`, `wait_line`. What the chips read
+  has to be in chip memory. No files, timers or output between `system_take` and `system_give`. See `examples/amiga/balls.vc`.
 
 ## Raw C pointers
 

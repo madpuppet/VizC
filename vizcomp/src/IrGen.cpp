@@ -411,6 +411,16 @@ void IrGen::emitEntryPoint(bool takesArgs) {
                 "  %r = trunc i32 %code to i16\n  ret i16 %r\n}\n";
         return;
     }
+    if (gAmiga) { // the runtime's main calls this, after setting up the heap and output
+        if (takesArgs) out_ << "declare void @vizc_args_init(ptr)\ndeclare void @vizc_args_free(ptr)\n";
+        out_ << "define dso_local i32 @vizc_start() {\nentry:\n";
+        if (takesArgs) out_ << "  %args = alloca %vizc.arr\n  call void @vizc_args_init(ptr %args)\n  %code = call i32 @main(ptr %args)\n"
+                               "  call void @vizc_args_free(ptr %args)\n";
+        else out_ << "  %code = call i32 @main()\n";
+        if (usesNew_ && debug_) out_ << "  call void @vizc_new_report()\n";
+        out_ << "  ret i32 %code\n}\n";
+        return;
+    }
     out_ << "declare dllimport void @ExitProcess(i32) noreturn nounwind\n";
     if (takesArgs) out_ << "declare void @vizc_args_init(ptr)\ndeclare void @vizc_args_free(ptr)\n";
     if (profile_) out_ << "declare void @vizc_heat_init(i32)\n";
@@ -2035,7 +2045,7 @@ std::string IrGen::emitValueCall(const Expr& e, const std::string* dst) {
 // allocated. A capacity of 0 says that the bytes aren't on the heap.
 std::string IrGen::literalString(const StringLitExpr& s) {
     std::string slot = tempSlot(Type::string()), data = tmp();
-    body_ << "  store i64 " << s.value.size() << ", ptr " << slot << ", align 8\n"; // the size, then the capacity
+    body_ << "  store i64 " << (gAmiga ? (uint64_t)s.value.size() << 32 : s.value.size()) << ", ptr " << slot << ", align 8\n"; // the size, then the capacity
     body_ << "  " << data << " = getelementptr inbounds i8, ptr " << slot << ", i64 8\n";
     body_ << "  store ptr " << (s.value.empty() ? "null" : s.irName) << ", ptr " << data << ", align 8\n";
     return slot;
@@ -2367,7 +2377,7 @@ void IrGen::emitLambdaInto(const LambdaExpr& l, const std::string& dst) {
         body_ << "  " << env << " = call ptr @vizc_fn_alloc(i64 " << l.dataSize << ")\n";
         body_ << "  store ptr " << env << ", ptr " << dst << ", align 8\n";
         std::string sizePtr = bytePtr(dst, 8);
-        body_ << "  store i64 " << l.dataSize << ", ptr " << sizePtr << ", align 8\n";
+        body_ << "  store i64 " << (gAmiga ? l.dataSize << 8 : l.dataSize) << ", ptr " << sizePtr << ", align 8\n";
     }
     for (auto& c : l.captures) {
         if (!c.value) continue;
@@ -2378,7 +2388,7 @@ void IrGen::emitLambdaInto(const LambdaExpr& l, const std::string& dst) {
     }
     std::string managePtr = bytePtr(dst, 16);
     body_ << "  store ptr " << (ownsCaptures(l) ? l.fn->irName + ".manage" : "null") << ", ptr " << managePtr << ", align 8\n";
-    std::string actionPtr = bytePtr(dst, 24);
+    std::string actionPtr = bytePtr(dst, gAmiga ? 20 : 24);
     body_ << "  store ptr " << l.fn->irName << ", ptr " << actionPtr << ", align 8\n";
 }
 
@@ -2395,7 +2405,7 @@ std::string IrGen::emitFnCall(const MethodCallExpr& c, const std::string* dst) {
     body_ << "  " << isInline << " = icmp eq i8 " << marker << ", -1\n";
     body_ << "  " << heap << " = load ptr, ptr " << fnv << ", align 8\n";
     body_ << "  " << env << " = select i1 " << isInline << ", ptr " << fnv << ", ptr " << heap << "\n";
-    std::string actionPtr = bytePtr(fnv, 24);
+    std::string actionPtr = bytePtr(fnv, gAmiga ? 20 : 24);
     std::string action = tmp();
     body_ << "  " << action << " = load ptr, ptr " << actionPtr << ", align 8\n";
     std::vector<std::string> ops = {"ptr noundef " + env};
@@ -2538,7 +2548,7 @@ void IrGen::emitSortThunks() {
              "  %inline = icmp eq i8 %marker, -1\n"
              "  %heap = load ptr, ptr %f, align 8\n"
              "  %env = select i1 %inline, ptr %f, ptr %heap\n"
-             "  %action.p = getelementptr inbounds i8, ptr %f, i64 24\n"
+             "  %action.p = getelementptr inbounds i8, ptr %f, i64 " << (gAmiga ? 20 : 24) << "\n"
              "  %action = load ptr, ptr %action.p, align 8\n";
         std::string ops = "ptr noundef %env";
         const char* src[2] = {"%a", "%b"};
@@ -3094,8 +3104,8 @@ void IrGen::emitHelpers() {
 
 // A slot is the i64 hash, a used byte at 8, then the item (a pointer for hashtable<T&>) at itemOffset.
 void IrGen::htLayout(const Type* t, unsigned& slotSize, unsigned& itemOffset) const {
-    unsigned size = t->elemIsRef ? 8 : typeSize(t->elem);
-    unsigned align = t->elemIsRef ? 8 : typeAlign(t->elem);
+    unsigned size = t->elemIsRef ? (gAmiga ? 4 : 8) : typeSize(t->elem);
+    unsigned align = t->elemIsRef ? (gAmiga ? 2 : 8) : typeAlign(t->elem);
     itemOffset = (9 + align - 1) / align * align;
     unsigned slotAlign = align > 8 ? align : 8;
     slotSize = (itemOffset + size + slotAlign - 1) / slotAlign * slotAlign;

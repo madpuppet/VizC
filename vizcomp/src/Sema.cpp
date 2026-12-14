@@ -217,11 +217,11 @@ bool Sema::resolveType(TypeRef& t, const char* context, bool allowVoid, bool all
                           : c->isSync()                         ? "there are no threads"
                           : c->isHandle()                       ? "there are no files"
                                                                 : nullptr;
-        if (why) {
-            diag_.error(t.loc, c->name + " isn't available with --target c64: " + why);
-            return false;
-        }
+        // It keeps its type, so that what uses it isn't an error too.
+        if (why) diag_.error(t.loc, c->name + " isn't available with --target c64: " + why);
     }
+    if (gAmiga && named && (t.type->kind == TypeKind::Thread || t.type->kind == TypeKind::Mutex || t.type->kind == TypeKind::Semaphore))
+        diag_.error(t.loc, t.type->name + " isn't available with --target amiga: there are no threads");
     if (t.type->isString()) module_->usesStrings = true;
     if (t.type->isSync()) module_->usesSync = true;
     if (t.type->kind == TypeKind::Thread) module_->usesStrings = true; // start takes a name
@@ -3418,7 +3418,8 @@ void Sema::checkExprKind(ExprPtr& e) {
                 if (!coerce(c.operand, Type::u64(), "cast<rawptr>")) break;
                 other = Type::u64();
             }
-            if (!other->isRawPtr() && other != Type::i64() && other != Type::u64() && !(gC64 && other == Type::u16())) {
+            if (!other->isRawPtr() && other != Type::i64() && other != Type::u64() && !(gC64 && other == Type::u16()) &&
+                !(gAmiga && other == Type::u32())) {
                 diag_.error(c.loc, "cannot cast between rawptr and " + other->name +
                                        "; a rawptr converts to and from i64 and u64" + (gC64 ? ", and u16" : ""));
                 break;
@@ -3508,6 +3509,8 @@ void Sema::checkExprKind(ExprPtr& e) {
             break;
         }
         c.fn = it->second;
+        if (gAmiga && c.fn->isRuntime && c.callee.rfind("pipe_", 0) == 0)
+            diag_.error(c.loc, c.callee + " isn't available with --target amiga: there are no pipes");
         checkArgs(c.args, *c.fn, c.loc);
         c.type = c.fn->ret.type ? c.fn->ret.type : Type::i32();
         break;
@@ -4100,7 +4103,8 @@ void Sema::checkLambda(LambdaExpr& l, const Type* fnType) {
         c.value = std::move(v);
     }
     l.dataSize = offset;
-    l.onHeap = offset > 15; // bytes 0..14 hold small captures, byte 15 marks them as inline
+    for (auto& c : l.captures) l.onHeap |= gAmiga && c.sym.type && needsDrop(c.sym.type); // a string is only 12 bytes there
+    l.onHeap |= offset > 15; // bytes 0..14 hold small captures, byte 15 marks them as inline
 
     // The lambda must match its function type exactly.
     if (l.hasRet) {

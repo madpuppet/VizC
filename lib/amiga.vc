@@ -1,0 +1,467 @@
+// The Amiga's hardware, for --target amiga: import "amiga.vc";
+//
+//   system_take(), system_give()   take the hardware from AmigaOS, and give it back (the end of the program does too)
+//   custom, cia_a_port             the custom chips' registers, as a struct at their address: custom.colours[0] = 0x0F00;
+//   chip_alloc(bytes)              memory the custom chips can reach, which all their pictures, sprites, sounds and lists need
+//   bitmap                         a picture: make, plot, clear
+//   copper                         a list of what to change at which line, and the display: begin, show_bitmap, colour, wait, end
+//   blit_...                       copies with the blitter: blit_object draws a picture with a mask
+//   sprite_...                     the 8 hardware sprites
+//   joystick(2), mouse_...         what's being pushed, as flags: cast<bool>(joystick(2) & joy.fire)
+//   sound_...                      Paula's four channels
+//
+// Registers are either read or written, not both, so custom.dmacon |= x doesn't work; the ones ending in r are for reading.
+// Their names are the Hardware Reference Manual's. Colours are 0x0RGB. While the program has the hardware, files, sleep_ms
+// and timers don't work, and what's printed is kept until system_give (the first 2 KB of it).
+
+// -------------------------------------------------------------------- in runtime/amiga
+
+extern void system_take();                       // all DMA and interrupts are off after it
+extern void system_give();
+extern rawptr chip_alloc(u32 bytes);             // zeroed; null if there isn't enough. The end of the program frees it
+extern void chip_free(rawptr memory);
+
+// -------------------------------------------------------------------------- registers
+
+struct audio_registers
+{
+    volatile u32 location;
+    volatile u16 length;                         // in 2-byte words
+    volatile u16 period;                         // clock ticks for each sample: 3546895 / samples a second on a PAL Amiga
+    volatile u16 volume;                         // 0 to 64
+    volatile u16 data;
+    u32 unused;
+};
+
+struct sprite_registers { volatile u16 position; volatile u16 control; volatile u16 data_a; volatile u16 data_b; };
+
+struct custom_registers                          // 0xDFF000
+{
+    volatile u16 bltddat;
+    volatile u16 dmaconr;                        // bit 14: the blitter is busy
+    volatile u32 vposr;                          // vposr and vhposr: the beam's line in bits 8 to 16
+    volatile u16 dskdatr;
+    volatile u16 joy0dat;                        // the mouse's counters
+    volatile u16 joy1dat;
+    volatile u16 clxdat;                         // what has collided with what; reading it clears it
+    volatile u16 adkconr;
+    volatile u16 pot0dat;
+    volatile u16 pot1dat;
+    volatile u16 potgor;                         // bit 10: the right mouse button isn't down
+    volatile u16 serdatr;
+    volatile u16 dskbytr;
+    volatile u16 intenar;
+    volatile u16 intreqr;
+    volatile u32 dskpt;                          // written, from here on
+    volatile u16 dsklen;
+    volatile u16 dskdat;
+    volatile u16 refptr;
+    volatile u16 vposw;
+    volatile u16 vhposw;
+    volatile u16 copcon;
+    volatile u16 serdat;
+    volatile u16 serper;
+    volatile u16 potgo;
+    volatile u16 joytest;
+    volatile array<u16,4> strobes;
+    volatile u16 bltcon0;
+    volatile u16 bltcon1;
+    volatile u16 bltafwm;
+    volatile u16 bltalwm;
+    volatile u32 bltcpt;
+    volatile u32 bltbpt;
+    volatile u32 bltapt;
+    volatile u32 bltdpt;
+    volatile u16 bltsize;                        // writing it starts the blitter
+    volatile u16 bltcon0l;
+    volatile u16 bltsizv;
+    volatile u16 bltsizh;
+    volatile i16 bltcmod;
+    volatile i16 bltbmod;
+    volatile i16 bltamod;
+    volatile i16 bltdmod;
+    array<u16,4> unused_68;
+    volatile u16 bltcdat;
+    volatile u16 bltbdat;
+    volatile u16 bltadat;
+    array<u16,3> unused_76;
+    volatile u16 deniseid;
+    volatile u16 dsksync;
+    volatile u32 cop1lc;
+    volatile u32 cop2lc;
+    volatile u16 copjmp1;                        // writing them restarts the copper
+    volatile u16 copjmp2;
+    volatile u16 copins;
+    volatile u16 diwstrt;
+    volatile u16 diwstop;
+    volatile u16 ddfstrt;
+    volatile u16 ddfstop;
+    volatile u16 dmacon;                         // in dmacon, intena, intreq and adkcon, bit 15 says whether the
+    volatile u16 clxcon;                         // other bits that are set turn on (1) or off (0)
+    volatile u16 intena;
+    volatile u16 intreq;
+    volatile u16 adkcon;
+    array<audio_registers,4> audio;
+    volatile array<u32,8> bplpt;
+    volatile u16 bplcon0;
+    volatile u16 bplcon1;
+    volatile u16 bplcon2;
+    volatile u16 bplcon3;
+    volatile i16 bpl1mod;
+    volatile i16 bpl2mod;
+    volatile u16 bplcon4;
+    volatile u16 clxcon2;
+    volatile array<u16,8> bpldat;
+    volatile array<u32,8> sprpt;
+    array<sprite_registers,8> sprites;
+    volatile array<u16,32> colours;
+};
+
+custom_registers &custom := cast<rawptr>(0xDFF000);
+volatile u8 &cia_a_port := cast<rawptr>(0xBFE001);   // bits 6 and 7: fire 1 (the left mouse button) and fire 2 aren't down
+
+enum dma : u16
+{
+    audio0 = 1, audio1 = 2, audio2 = 4, audio3 = 8, disk = 16, sprites = 32, blitter = 64, copper = 128, bitplanes = 256,
+    master = 512                                 // none of the others do anything without it
+};
+void dma_on(dma bits) { custom.dmacon = cast<u16>(bits) | 0x8000; };
+void dma_off(dma bits) { custom.dmacon = cast<u16>(bits); };
+
+u16 peek16(u32 address) { volatile u16 &at := cast<rawptr>(address); return at; };
+void poke16(u32 address, u16 value) { volatile u16 &at := cast<rawptr>(address); at = value; };
+
+// ------------------------------------------------------------------------------ time
+
+// Waits for the next picture to start, 50 times a second on a PAL Amiga. Only after system_take.
+void wait_frame()
+{
+    custom.intreq = 32;
+    while ((custom.intreqr & 32) == 0) { };
+};
+
+// Waits for a line of the picture, 0 to 311 on a PAL Amiga. The screen's first is 44.
+void wait_line(u32 line)
+{
+    while (((custom.vposr >> 8) & 511) != line) { };
+};
+
+// --------------------------------------------------------------------------- pictures
+
+// A picture of 1 to 5 bitplanes: 2, 4, 8, 16 or 32 colours. Its width is a multiple of 16.
+struct bitmap
+{
+    rawptr data;
+    i32 width;
+    i32 height;
+    i32 planes;
+    i32 row;                                     // the bytes in a line of one plane
+    i32 plane_size;
+
+    bool make(i32 w, i32 h, i32 plane_count)     // false if there isn't enough chip memory
+    {
+        width = w;
+        height = h;
+        planes = plane_count;
+        row = w / 8;
+        plane_size = row * h;
+        data = chip_alloc(cast<u32>(plane_size * planes));
+        return data.valid;
+    };
+    void free() { chip_free(data); data = nullptr; };
+    u32 plane(i32 n) { return cast<u32>(data) + cast<u32>(n * plane_size); };   // its address
+    void clear() { countup<n> 0..planes - 1 { blit_clear(plane(n), row, height); }; };
+
+    // One pixel, with the 68000: fine for making pictures at the start, slow for moving things. Outside is ignored.
+    void plot(i32 x, i32 y, i32 colour)
+    {
+        if (x < 0 || y < 0 || x >= width || y >= height) { return; };
+        u32 at = cast<u32>(data) + cast<u32>(y * row + (x >> 3));
+        u8 bit = cast<u8>(128 >> cast<u8>(x & 7));
+        countup<n> 0..planes - 1
+        {
+            volatile u8 &b := cast<rawptr>(at);
+            if ((colour & 1) != 0) { b = b | bit; } else { b = b & ~bit; };
+            colour = colour >> 1;
+            at += cast<u32>(plane_size);
+        };
+    };
+};
+
+// ---------------------------------------------------------------------------- blitter
+
+void wait_blit()
+{
+    u16 early = custom.dmaconr;                  // the first A1000s need a read before the one that counts
+    while ((custom.dmaconr & 0x4000) != 0) { };
+};
+
+u16 blit_size(i32 row, i32 height) { return cast<u16>(height << 6 | row >> 1); };
+
+// Zeroes height lines of row bytes (an even number, up to 128; height is up to 1023). It carries on after returning:
+// the next blit waits for it, and wait_blit does.
+void blit_clear(u32 to, i32 row, i32 height)
+{
+    wait_blit();
+    custom.bltcon0 = 0x0100;
+    custom.bltcon1 = 0;
+    custom.bltdpt = to;
+    custom.bltdmod = 0;
+    custom.bltsize = blit_size(row, height);
+};
+
+// Copies height lines of row bytes. The skips are the bytes between the end of a line and the start of the next.
+void blit_copy(u32 from, i32 from_skip, u32 to, i32 to_skip, i32 row, i32 height)
+{
+    wait_blit();
+    custom.bltcon0 = 0x09F0;
+    custom.bltcon1 = 0;
+    custom.bltafwm = 0xFFFF;
+    custom.bltalwm = 0xFFFF;
+    custom.bltapt = from;
+    custom.bltdpt = to;
+    custom.bltamod = cast<i16>(from_skip);
+    custom.bltdmod = cast<i16>(to_skip);
+    custom.bltsize = blit_size(row, height);
+};
+
+// Draws image on to where mask, a bitmap of one plane and the same size, is set. All of it has to be inside, and 16 pixels
+// clear of the right edge. If image has fewer planes than to, the others are left alone.
+void blit_object(bitmap &image, bitmap &mask, bitmap &to, i32 x, i32 y)
+{
+    if (x < 0 || y < 0 || x + image.width + 16 > to.width || y + image.height > to.height) { return; };
+    u16 shift = cast<u16>(x & 15) << 12;
+    u32 offset = cast<u32>(y * to.row + (x >> 4) * 2);
+    i16 skip = cast<i16>(to.row - image.row - 2);
+    wait_blit();
+    custom.bltcon0 = shift | 0x0FCA;             // the image where the mask is, and what's there already elsewhere
+    custom.bltcon1 = shift;
+    custom.bltafwm = 0xFFFF;
+    custom.bltalwm = 0;                          // the shift moves the image into one more word, which it has nothing for
+    custom.bltamod = -2;
+    custom.bltbmod = -2;
+    custom.bltcmod = skip;
+    custom.bltdmod = skip;
+    countup<n> 0..image.planes - 1
+    {
+        u32 at = to.plane(n) + offset;
+        wait_blit();
+        custom.bltapt = cast<u32>(mask.data);
+        custom.bltbpt = image.plane(n);
+        custom.bltcpt = at;
+        custom.bltdpt = at;
+        custom.bltsize = blit_size(image.row + 2, image.height);
+    };
+};
+
+// ---------------------------------------------------------------- copper and the display
+
+// Registers' offsets, for copper.move.
+enum chip : u16
+{
+    bplpt = 0x0E0, bplcon0 = 0x100, bplcon1 = 0x102, bplcon2 = 0x104, bplcon3 = 0x106, bpl1mod = 0x108, bpl2mod = 0x10A,
+    bplcon4 = 0x10C, diwstrt = 0x08E, diwstop = 0x090, ddfstrt = 0x092, ddfstop = 0x094, sprpt = 0x120, colour = 0x180,
+    fmode = 0x1FC
+};
+
+// A list for the copper, which runs through it once a picture:
+//   copper list;
+//   list.begin(200);                  // room for 200 instructions, besides the ones that set up the display and sprites
+//   list.show_bitmap(picture);
+//   list.colour(0, 0x0005);
+//   list.wait(100);  list.colour(0, 0x0050);      // from line 100 of the screen down
+//   list.end();
+//   list.run();
+struct copper
+{
+    rawptr data;
+    u32 at;                                      // where the next instruction goes
+    u32 limit;
+    u32 bitplanes;                               // where the bitmap's addresses are
+    bool late;                                   // past line 255, where the copper's line counter starts again
+
+    bool begin(i32 instructions)                 // false if there isn't enough chip memory. Again: starts the list again
+    {
+        u32 bytes = cast<u32>(instructions + 48) * 4;
+        if (!data.valid)
+        {
+            data = chip_alloc(bytes + 8);        // the last 8 are an empty sprite
+            limit = cast<u32>(data) + bytes;
+        };
+        if (!data.valid) { return false; };
+        at = cast<u32>(data);
+        late = false;
+        countup<n> 0..7 { address(chip.sprpt, n, limit); };
+        return true;
+    };
+
+    void write(u16 a, u16 b)
+    {
+        if (at + 8 > limit) { print("copper: the list is full\n"); exitProcess(3); };   // always room for the end
+        poke16(at, a);
+        poke16(at + 2, b);
+        at += 4;
+    };
+    void move(chip register, u16 value) { write(cast<u16>(register), value); };
+    void address(chip register, i32 n, u32 value)   // bplpt and sprpt are 8 addresses each
+    {
+        u16 r = cast<u16>(register) + cast<u16>(n * 4);
+        write(r, cast<u16>(value >> 16));
+        write(r + 2, cast<u16>(value & 0xFFFF));
+    };
+    void colour(i32 n, u16 rgb) { write(0x180 + cast<u16>(n * 2), rgb); };
+
+    // Waits for a line of the screen, whose first is 0. They have to be in order.
+    void wait(i32 line)
+    {
+        line += 44;
+        if (line > 255 && !late) { write(0xFFDF, 0xFFFE); late = true; };   // the end of line 255
+        write(cast<u16>((line & 255) << 8 | 7), 0xFFFE);
+    };
+
+    // Shows 320 pixels of a bitmap's width, or 640 for the hires one, and up to 256 lines. It can be wider than that.
+    void show_bitmap(bitmap &b) { show(b, false); };
+    void show_bitmap_hires(bitmap &b) { show(b, true); };
+    void show(bitmap &b, bool hires)
+    {
+        i32 shown = 40;
+        if (hires) { shown = 80; };
+        u16 skip = cast<u16>(b.row - shown);
+        move(chip.fmode, 0);                     // what a later Amiga's chips could have been left doing
+        move(chip.bplcon3, 0x0C00);
+        move(chip.bplcon4, 0x0011);
+        move(chip.diwstrt, 0x2C81);
+        move(chip.diwstop, cast<u16>(((44 + b.height) & 255) << 8 | 0xC1));
+        if (hires) { move(chip.ddfstrt, 0x003C); move(chip.ddfstop, 0x00D4); } else { move(chip.ddfstrt, 0x0038); move(chip.ddfstop, 0x00D0); };
+        u16 mode = cast<u16>(b.planes << 12) | 0x0200;
+        if (hires) { mode |= 0x8000; };
+        move(chip.bplcon0, mode);
+        move(chip.bplcon1, 0);
+        move(chip.bplcon2, 0x0024);              // the sprites in front
+        move(chip.bpl1mod, skip);
+        move(chip.bpl2mod, skip);
+        bitplanes = at;
+        countup<n> 0..b.planes - 1 { address(chip.bplpt, n, b.plane(n)); };
+    };
+
+    // Shows another bitmap of the same size from the next picture, in a list that's finished: for drawing on one while the
+    // other shows.
+    void swap_bitmap(bitmap &b)
+    {
+        countup<n> 0..b.planes - 1
+        {
+            u32 plane = b.plane(n);
+            u32 to = bitplanes + cast<u32>(n * 8);
+            poke16(to + 2, cast<u16>(plane >> 16));
+            poke16(to + 6, cast<u16>(plane & 0xFFFF));
+        };
+    };
+
+    // Which sprite (from sprite_make) is sprite n, 0 to 7. At any time after begin.
+    void sprite(i32 n, rawptr s)
+    {
+        u32 to = cast<u32>(data) + cast<u32>(n * 8);
+        u32 value = cast<u32>(s);
+        poke16(to + 2, cast<u16>(value >> 16));
+        poke16(to + 6, cast<u16>(value & 0xFFFF));
+    };
+
+    void end()
+    {
+        poke16(at, 0xFFFF);
+        poke16(at + 2, 0xFFFE);
+    };
+
+    // Starts the list, and the display with it. Call system_take first.
+    void run()
+    {
+        wait_frame();
+        custom.cop1lc = cast<u32>(data);
+        custom.copjmp1 = 0;
+        dma_on(dma.master | dma.copper | dma.bitplanes | dma.sprites | dma.blitter);
+    };
+};
+
+// ---------------------------------------------------------------------------- sprites
+
+// A sprite from its image: two words for each line, the low and high bits of 16 pixels' colours. Sprites 0 and 1 have colours
+// 17 to 19, 2 and 3 have 21 to 23, 4 and 5 have 25 to 27, and 6 and 7 have 29 to 31; colour 0 is see-through.
+rawptr sprite_make(array<u16> &image)
+{
+    rawptr s = chip_alloc(cast<u32>(image.size() * 2 + 8));
+    if (s.valid) { iterate<i, w> image { poke16(cast<u32>(s) + cast<u32>(i * 2 + 4), w); }; };
+    return s;
+};
+
+// The top left of the screen is 0, 0. height is the image's.
+void sprite_move(rawptr s, i32 x, i32 y, i32 height)
+{
+    x += 128;
+    y += 44;
+    i32 bottom = y + height;
+    poke16(cast<u32>(s), cast<u16>((y & 255) << 8 | (x >> 1) & 255));
+    poke16(cast<u32>(s) + 2, cast<u16>((bottom & 255) << 8 | (y >> 8 & 1) << 2 | (bottom >> 8 & 1) << 1 | x & 1));
+};
+
+// -------------------------------------------------------------------- joysticks and mouse
+
+enum joy : u8 { up = 1, down = 2, left = 4, right = 8, fire = 16 };
+
+// What a joystick is doing: joy flags. Port 2 is the usual one, as the mouse is in port 1.
+joy joystick(i32 port)
+{
+    u16 wires = custom.joy1dat;
+    u8 button = 128;
+    if (port == 1) { wires = custom.joy0dat; button = 64; };
+    joy result = cast<joy>(0);
+    if ((wires & 2) != 0) { result |= joy.right; };
+    if ((wires & 512) != 0) { result |= joy.left; };
+    if (((wires ^ wires >> 1) & 1) != 0) { result |= joy.down; };
+    if (((wires ^ wires >> 1) & 256) != 0) { result |= joy.up; };
+    if ((cia_a_port & button) == 0) { result |= joy.fire; };
+    return result;
+};
+
+bool mouse_left() { return (cia_a_port & 64) == 0; };
+bool mouse_right() { custom.potgo = 0xFF00; return (custom.potgor & 0x0400) == 0; };
+
+struct mouse_tracker
+{
+    i32 x;
+    i32 y;
+    u16 last = 0xFFFF;                           // the counters, which go round from 255 to 0
+    bool started;
+
+    // Adds how far the mouse has moved since the last time to x and y. Once a frame is often enough.
+    void update()
+    {
+        u16 now = custom.joy0dat;
+        if (started)
+        {
+            x += cast<i32>(cast<i8>((now & 255) - (last & 255)));
+            y += cast<i32>(cast<i8>((now >> 8) - (last >> 8)));
+        };
+        last = now;
+        started = true;
+    };
+};
+
+// ------------------------------------------------------------------------------ sound
+
+// Plays a sample, in chip memory, over and over on a channel, 0 to 3, until sound_stop. bytes is even and up to 131070, the
+// volume is up to 64, and the samples are i8s, 3546895 / period of them a second on a PAL Amiga (period 124 is the fastest).
+void sound_play(i32 channel, rawptr sample, i32 bytes, i32 period, i32 volume)
+{
+    sound_stop(channel);
+    u32 line = custom.vposr >> 8 & 511;          // the channel takes up to two lines to see that it's off
+    countup<i> 1..3 { while ((custom.vposr >> 8 & 511) == line) { }; line = custom.vposr >> 8 & 511; };
+    audio_registers &a := custom.audio[channel];
+    a.location = cast<u32>(sample);
+    a.length = cast<u16>(bytes / 2);
+    a.period = cast<u16>(period);
+    a.volume = cast<u16>(volume);
+    dma_on(cast<dma>(1 << cast<u8>(channel)) | dma.master);
+};
+
+void sound_volume(i32 channel, i32 volume) { custom.audio[channel].volume = cast<u16>(volume); };
+void sound_stop(i32 channel) { custom.audio[channel].volume = 0; dma_off(cast<dma>(1 << cast<u8>(channel))); };

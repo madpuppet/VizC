@@ -78,6 +78,7 @@
     <ClCompile Include="src\Dependencies.cpp" />
     <ClCompile Include="src\Diagnostics.cpp" />
     <ClCompile Include="src\IrGen.cpp" />
+    <ClCompile Include="src\IrToC.cpp" />
     <ClCompile Include="src\Lexer.cpp" />
     <ClCompile Include="src\main.cpp" />
     <ClCompile Include="src\Parser.cpp" />

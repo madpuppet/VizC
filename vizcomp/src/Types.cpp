@@ -8,7 +8,8 @@
 namespace viz {
 
 bool gC64 = false;
-static unsigned refSize() { return gC64 ? 2 : 8; } // a reference (a pointer) in bytes
+bool gAmiga = false;
+static unsigned refSize() { return gC64 ? 2 : gAmiga ? 4 : 8; } // a reference (a pointer) in bytes
 
 const Type* Type::voidTy() {
     static const Type t{TypeKind::Void, "void", "void", 0, 1, false};
@@ -194,8 +195,13 @@ uint64_t intMax(const Type* t) {
     return t->bits == 64 ? ~0ull : (1ull << t->bits) - 1;
 }
 
+static unsigned naturalAlign(const Type* t);
 unsigned typeAlign(const Type* t) {
     if (gC64) return 1; // the 6502 reads bytes, so llvm-mos aligns nothing
+    return gAmiga ? std::min(naturalAlign(t), 2u) : naturalAlign(t); // a 68000 reads words
+}
+static unsigned refAlign() { return gC64 ? 1 : gAmiga ? 2 : 8; }
+static unsigned naturalAlign(const Type* t) {
     switch (t->kind) {
     case TypeKind::Struct: {
         unsigned a = 1;
@@ -219,7 +225,7 @@ unsigned fieldOffset(const Type* t, size_t index) {
     auto& fields = t->structDecl->fields;
     for (size_t i = 0; i < fields.size(); ++i) {
         auto& f = fields[i];
-        unsigned a = f.type.isRef ? (gC64 ? 1u : 8u) : typeAlign(f.type.type);
+        unsigned a = f.type.isRef ? refAlign() : typeAlign(f.type.type);
         off = (off + a - 1) / a * a;
         if (i == index) return off;
         off += f.type.isRef ? refSize() : typeSize(f.type.type);
@@ -233,7 +239,7 @@ unsigned typeSize(const Type* t) {
     case TypeKind::Struct: {
         unsigned off = 0;
         for (auto& f : t->structDecl->fields) {
-            unsigned a = f.type.isRef ? (gC64 ? 1u : 8u) : typeAlign(f.type.type);
+            unsigned a = f.type.isRef ? refAlign() : typeAlign(f.type.type);
             unsigned size = f.type.isRef ? refSize() : typeSize(f.type.type); // a reference is a pointer
             if (t->structDecl->isUnion) off = std::max(off, size);     // a union: its largest field
             else off = (off + a - 1) / a * a + size;
@@ -241,13 +247,13 @@ unsigned typeSize(const Type* t) {
         unsigned a = typeAlign(t);
         return (off + a - 1) / a * a;
     }
-    case TypeKind::Function: return 32;
-    case TypeKind::String: return gC64 ? 10 : 16;
-    case TypeKind::DynArray: return gC64 ? 10 : 16;
+    case TypeKind::Function: return gAmiga ? 24 : 32;
+    case TypeKind::String: return 8 + refSize();
+    case TypeKind::DynArray: return 8 + refSize();
     case TypeKind::RawPtr: return refSize();
-    case TypeKind::HashTable: return 16;
-    case TypeKind::Pointer: return 16;
-    case TypeKind::Interface: return 16;
+    case TypeKind::HashTable: return 8 + refSize();
+    case TypeKind::Pointer: return 2 * refSize();
+    case TypeKind::Interface: return 2 * refSize();
     case TypeKind::Array: return static_cast<unsigned>(t->count * typeSize(t->elem));
     case TypeKind::Bool: return 1;
     default: return t->bits / 8;

@@ -94,6 +94,24 @@ elseif ($mapText -notmatch '\bmain\b.*hello\.obj' -or $mapText -notmatch '\bvizc
 elseif (Test-Path "$out\hello.map") { Write-Host "FAIL map: hello.map was written without --map"; $fail = $true }
 else { Write-Host "ok   map (hello.map lists VIZC and runtime symbols)" }
 
+# --target amiga: programs build into AmigaDOS executables, which start with 0x3F3, if GCC for the Amiga is there. (Nothing here runs them.)
+$amigaTools = if ($env:VIZC_AMIGA) { $env:VIZC_AMIGA } else { "$PSScriptRoot\..\tools\m68k-amiga-elf" }
+$amigaThread = Invoke-Captured $VizComp @("$PSScriptRoot\run\threads_sync.vc", "-o", "$out\amiga\threads", "--target", "amiga")
+if ($amigaThread.ExitCode -ne 1 -or $amigaThread.Err -notmatch "mutex isn't available with --target amiga") { Write-Host "FAIL amiga threads: got:`n$($amigaThread.Err)"; $fail = $true }
+if (-not (Test-Path "$amigaTools\opt\bin\m68k-amiga-elf-gcc.exe")) { Write-Host "skip amiga (no GCC in tools\m68k-amiga-elf)" }
+else {
+    $amigaBad = @()
+    foreach ($source in "run\hello.vc", "run\reflect.vc", "run\filesystem.vc", "run\std_lib.vc", "run\lambdas.vc", "..\examples\amiga\bars.vc", "..\examples\amiga\balls.vc") {
+        $program = "$out\amiga\" + [System.IO.Path]::GetFileNameWithoutExtension($source)
+        $build = Invoke-Captured $VizComp @("$PSScriptRoot\$source", "-o", $program, "--target", "amiga")
+        if ($build.ExitCode -ne 0) { $amigaBad += "${source}:`n$($build.Err)"; continue }
+        $bytes = [System.IO.File]::ReadAllBytes($program)
+        if ($bytes[0] -ne 0 -or $bytes[1] -ne 0 -or $bytes[2] -ne 3 -or $bytes[3] -ne 0xF3) { $amigaBad += "${source}: not an AmigaDOS executable" }
+    }
+    if ($amigaBad) { Write-Host "FAIL amiga: $($amigaBad -join "`n")"; $fail = $true }
+    else { Write-Host "ok   amiga (programs build into AmigaDOS executables)" }
+}
+
 # Unused functions are stripped: an empty main links none of the runtime's functions and stays tiny.
 $strip = Invoke-Captured $VizComp @("$PSScriptRoot\run\empty.vc", "-o", "$out\strip\empty.exe", "--map")
 $stripMap = if (Test-Path "$out\strip\empty.map") { Get-Content "$out\strip\empty.map" -Raw } else { "" }

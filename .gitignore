@@ -14,6 +14,9 @@ third_party/
 /tools/llvm-mos/
 /tools/vice/
 
+# The Amiga toolchain, downloaded separately
+/tools/m68k-amiga-elf/
+
 # Build output beside the sources: copied DLLs, linker maps and dependency files
 *.dll
 *.map

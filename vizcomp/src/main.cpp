@@ -6,6 +6,7 @@
 //   vizcomp a.vc -o a.ll                     only produce LLVM IR
 //   vizcomp a.vc [b.vc ...] -o mylib.lib     build a static library (the .vc files and the runtime)
 //   vizcomp a.vc ... --force                 ...even if nothing it's built from has changed
+//   vizcomp a.vc ... --target amiga          a program for an Amiga instead (or c64), see the README
 //   vizcomp game.vzp [target ...]            build targets of a project file (see Project.h)
 //
 // VIZC programs never link the C runtime. Each .vc file becomes a .ll file (in a temporary
@@ -13,6 +14,7 @@
 // kernel32 only. The module that defines main also gets the exe's entry point.
 #include "Dependencies.h"
 #include "IrGen.h"
+#include "IrToC.h"
 #include "Lexer.h"
 #include "Parser.h"
 #include "Project.h"
@@ -52,6 +54,8 @@ static void usage() {
         "                      and archived (with llvm-lib) instead of linked; C files alone work too\n"
         "\n"
         "Options:\n"
+        "  --target <name>     build for an Amiga (amiga) or a Commodore 64 (c64) instead of Windows. Experimental: see\n"
+        "                      the README for the tools they need and what isn't there\n"
         "  --list              keep the LLVM IR: writes <source>.ll next to the exe for each .vc file\n"
         "  --map               write the linker's map file, <exe>.map: sections, symbols, addresses, sizes\n"
         "  --debug             debug build: checks every use of a reference and reports an empty one\n"
@@ -82,6 +86,8 @@ static void usage() {
         "\n"
         "Environment variables:\n"
         "  VIZC_CLANG          clang to use (default: the one on PATH, then Visual Studio's)\n"
+        "  VIZC_AMIGA          the Amiga tools' folder (default: tools\\m68k-amiga-elf beside the runtime folder)\n"
+        "  VIZC_MOS            llvm-mos, for the C64 (default: tools\\llvm-mos beside the runtime folder)\n"
         "  VIZC_RUNTIME        vizrt.c to use (default: runtime\\vizrt.c next to vizcomp.exe or in a folder above it)\n"
         "\n"
         "Project files (.vzp) name targets, each with its sources, libraries, options and the targets it depends on:\n"
@@ -544,12 +550,13 @@ int main(int argc, char** argv) {
         else if (a == "--profile") gProfile = true;
         else if (a == "--target") {
             std::string t = value("--target");
-            if (t != "c64") {
-                std::fprintf(stderr, "vizcomp: unknown target '%s' (there's c64, and Windows without --target)\n", t.c_str());
+            gAmiga = t == "amiga";
+            gC64 = t == "c64";
+            if (gC64) gTarget = "mos";
+            if (!gAmiga && !gC64) {
+                std::fprintf(stderr, "vizcomp: unknown target '%s' (there's amiga, c64, and Windows without --target)\n", t.c_str());
                 return 2;
             }
-            gC64 = true;
-            gTarget = "mos";
         }
         else if (a == "--release") gDebug = false;
         else if (a == "-g") gDebugInfo = true;
@@ -572,6 +579,10 @@ int main(int argc, char** argv) {
         usage();
         return 2;
     }
+    if (gAmiga && (gProfile || run || endsWith(output, ".lib"))) {
+        std::fprintf(stderr, "vizcomp: --target amiga has no --profile, --run or .lib output\n");
+        return 2;
+    }
     if (gC64 && (gDebug || gDebugInfo || gProfile || run || endsWith(output, ".lib"))) {
         std::fprintf(stderr, "vizcomp: --target c64 has no --debug, -g, --profile, --run or .lib output\n");
         return 2;
@@ -580,7 +591,7 @@ int main(int argc, char** argv) {
     gDebugInfo |= gDebug;
     gOptimized = optLevel != "-O0";
 
-    if (output.empty()) output = fs::path(vcFiles[0]).replace_extension(gC64 ? ".prg" : ".exe").string();
+    if (output.empty()) output = fs::path(vcFiles[0]).replace_extension(gC64 ? ".prg" : gAmiga ? ".hunk" : ".exe").string();
 
     // What the output depends on besides the files read: the options, with full paths (as well as the paths given, which
     // messages in the program can show), so the same command in another folder isn't taken for the same build.
@@ -608,6 +619,7 @@ int main(int argc, char** argv) {
         if (gDebugInfo) gDeps.option("-g");
         if (gProfile) gDeps.option("--profile");
         if (gC64) gDeps.option("--target c64");
+        if (gAmiga) gDeps.option("--target amiga");
         if (list) gDeps.option("--list");
         if (map) gDeps.option("--map");
         if (const char* env = std::getenv("VIZC_CLANG")) gDeps.option(std::string("clang ") + env);
@@ -716,6 +728,72 @@ int main(int argc, char** argv) {
     for (size_t i = 0; i < irs.size(); ++i) {
         fillHeatCount(irs[i]);
         if (!timings.time(WriteIr, [&] { return writeFile(llFiles[i].string(), irs[i]); })) return 2;
+    }
+
+    if (gAmiga) { // the IR becomes C, which GCC compiles and links into an ELF file, and elf2hunk makes that an AmigaOS executable
+        const fs::path rt = fs::path(runtime).parent_path() / "amiga";
+        if (runtime.empty() || !fs::exists(rt / "vizrt_amiga.c")) {
+            std::fprintf(stderr, "vizcomp: cannot find the Amiga runtime (runtime\\amiga)\n");
+            return 2;
+        }
+        const char* env = std::getenv("VIZC_AMIGA"); // the tools' folder, if it isn't VizC's tools\m68k-amiga-elf
+        const fs::path tools = env && *env ? fs::path(env) : rt.parent_path().parent_path() / "tools" / "m68k-amiga-elf";
+        const fs::path gcc = tools / "opt" / "bin" / "m68k-amiga-elf-gcc.exe";
+        if (!fs::exists(gcc)) {
+            std::fprintf(stderr, "vizcomp: --target amiga needs GCC for the Amiga, and it isn't in %s; unpack it there, or set "
+                                 "VIZC_AMIGA to its folder\n", tools.string().c_str());
+            return 2;
+        }
+        std::vector<std::string> cmd = {gcc.string(), "-m68000", optLevel, "-std=gnu17", "-w", "-ffreestanding", "-nostdlib",
+                                        "-fomit-frame-pointer", "-ffunction-sections", "-fdata-sections",
+                                        // what VIZC code may do that C code may not
+                                        "-fno-strict-aliasing", "-fwrapv", "-fno-delete-null-pointer-checks",
+                                        "-fno-tree-loop-distribute-patterns", // memset isn't to be compiled into a call to itself
+                                        "-I" + (tools / "opt" / "m68k-amiga-elf" / "sys-include").string(),
+                                        "-Wl,--emit-relocs,--gc-sections,--no-warn-rwx-segments", "-T", (rt / "link.ld").string()};
+        gDeps.input((rt / "link.ld").string());
+        if (gDebugInfo) cmd.insert(cmd.end(), {"-g", "-gdwarf-4"});
+        if (gDebug) cmd.push_back("-DVIZC_DEBUG=1");
+        cmd.insert(cmd.end(), defines.begin(), defines.end());
+        for (size_t i = 0; i < irs.size(); ++i) {
+            const std::string c = fs::path(llFiles[i]).replace_extension(".c").string();
+            try {
+                if (!writeFile(c, irToC(irs[i]))) return 2;
+            } catch (const std::exception& e) {
+                std::fprintf(stderr, "vizcomp: %s\n", e.what());
+                return 1;
+            }
+            cmd.push_back(c);
+            if (list) outputs.push_back(c);
+        }
+        for (const char* name : {"crt0.asm", "support.asm", "stack.asm"}) {
+            const fs::path source = rt / name;
+            const std::string o = (tempDir / name).string() + ".o";
+            gDeps.input(source.string());
+            if (runCommand({(tools / "vasmm68k_mot.exe").string(), "-m68000", "-Felf", "-quiet", "-x", "-nowarn=62", "-o", o,
+                            source.string()}, verbose) != 0) return 1;
+            cmd.push_back(o);
+        }
+        for (const char* name : {"vizrt_amiga.c", "math64.c", "cmath.c"}) {
+            gDeps.cSource(rt / name);
+            cmd.push_back((rt / name).string());
+        }
+        cmd.insert(cmd.end(), linkInputs.begin(), linkInputs.end());
+        if (map) {
+            const std::string mapFile = fs::path(output).replace_extension(".map").string();
+            cmd.push_back("-Wl,-Map=" + mapFile);
+            outputs.push_back(mapFile);
+        }
+        const std::string elf = gDebugInfo ? fs::path(output).replace_extension(".elf").string() : (tempDir / "program.elf").string();
+        if (gDebugInfo) outputs.push_back(elf); // what a debugger reads, as MadUAE does
+        cmd.insert(cmd.end(), {"-o", elf});
+        if (timings.time(Link, [&] { return runCommand(cmd, verbose); }) != 0 ||
+            runCommand({(tools / "elf2hunk.exe").string(), elf, output, "-s"}, verbose) != 0) {
+            std::fprintf(stderr, "vizcomp: building for the Amiga failed\n");
+            return 1;
+        }
+        writeDependencies(outputs);
+        return 0;
     }
 
     if (gC64) { // llvm-mos compiles, optimises and links it all as one program

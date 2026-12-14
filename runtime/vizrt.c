@@ -18,6 +18,9 @@ typedef int i32;
 typedef unsigned int u32;
 typedef long long i64;
 typedef unsigned long long u64;
+#ifdef VIZC_AMIGA
+typedef unsigned long usize;
+#else
 typedef unsigned long long usize;
 
 /* ------------------------------------------------------------------- kernel32 */
@@ -127,6 +130,7 @@ __attribute__((naked)) void __chkstk(void) {
         "popq  %rcx\n\t"
         "retq");
 }
+#endif
 
 /* ------------------------------------------------------ VIZC-visible functions */
 /* vizcomp declares these automatically, so VIZC code can call them without 'extern'. All output goes
@@ -508,7 +512,11 @@ i32 vizc_enum_from_str(const vizc_str* s, const vizc_reflect_type* t, void* out)
     const vizc_reflect_entry* e = (const vizc_reflect_entry*)t->entries.data;
     for (i32 i = 0; i < t->entries.size; ++i)
         if (e[i].name.size == s->size && memcmp(e[i].name.data, s->data, (usize)s->size) == 0) {
+#ifdef VIZC_AMIGA
+            memcpy(out, (const u8*)&e[i].value + 8 - t->size, (usize)t->size); /* big endian: they come last */
+#else
             memcpy(out, &e[i].value, (usize)t->size); /* little endian: the low bytes come first */
+#endif
             return 1;
         }
     return 0;
@@ -1345,7 +1353,11 @@ void vizc_fn_empty(void) {
 
 static int fn_on_heap(const vizc_fn* f) { return f->data[15] != VIZC_FN_INLINE; }
 static void* fn_heap_block(const vizc_fn* f) { return *(void* const*)f->data; }
+#ifdef VIZC_AMIGA /* big endian: the size is stored << 8, so that its low byte isn't taken for the marker */
+static u64 fn_heap_size(const vizc_fn* f) { return *(const u64*)(f->data + 8) >> 8; }
+#else
 static u64 fn_heap_size(const vizc_fn* f) { return *(const u64*)(f->data + 8); }
+#endif
 
 static void fn_set_empty(vizc_fn* f) {
     memset(f, 0, sizeof *f);
@@ -1385,7 +1397,10 @@ void vizc_fn_assign(vizc_fn* dst, const vizc_fn* src) {
 
 /* ------------------------------------------------------------------- filesystem */
 /* file_open, dir_open and the rest depend on the operating system, so each one has its own file with the
-   same functions. Only Windows so far; another system would pick its file here. */
+   same functions. */
+#ifdef VIZC_AMIGA
+#include "amiga/vizrt_fs_amiga.c"
+#else
 #include "vizrt_fs_win32.c"
 
 /* --------------------------------------------------------------- threads and sync */
@@ -1954,5 +1969,8 @@ static void args_drop(void* s) { vizc_str_release((vizc_str*)s); }
 /* After main returns: frees the arguments (and whatever main left in the array). */
 void vizc_args_free(vizc_arr* args) { vizc_arr_release(args, sizeof(vizc_str), args_drop); }
 
+#endif /* !VIZC_AMIGA: runtime/amiga/vizrt_amiga.c has the rest */
 #include "vizrt_debug.c"
+#ifndef VIZC_AMIGA
 #include "vizrt_inspect.c"
+#endif

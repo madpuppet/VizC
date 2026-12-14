@@ -228,6 +228,35 @@ interfaces, threads, files and reflection are compile errors. `rawptr`s are 16 b
 `import "c64.vc";` ([lib/c64.vc](lib/c64.vc)) has the hardware: `vic`, `sid`, `cia1` and `cia2` registers as structs, `screen` and
 `colour_ram`, and functions for sprites, joysticks and notes. [examples/c64/sprites.vc](examples/c64/sprites.vc) uses most of it.
 
+### Amiga (experimental)
+
+`vizcomp game.vc --target amiga -o game` builds a program for any Amiga with Kickstart 1.3 or later: a 68000, AmigaDOS's executable
+format, run from a Shell or an icon (without `-o` it's called `game.hunk`). vizcomp turns its LLVM IR into C, and GCC for the Amiga compiles that with the runtime. The
+tools are the folder in `MadUAE-toolchain-windows-x64.zip`, from [MadUAE's releases](https://github.com/madpuppet/MadUAE/releases)
+(they come from [vscode-amiga-debug](https://github.com/BartmanAbyss/vscode-amiga-debug)), unpacked as `tools\m68k-amiga-elf` in
+the VizC folder (git ignores it), or anywhere else that the environment variable `VIZC_AMIGA` names.
+
+The whole language works, reflection, files and `lib/std` included, except for:
+
+* threads, mutexes, semaphores, named pipes, `--profile`, `--run` and building a `.lib`. Using one is an error.
+* Stack traces, which are empty.
+* Structs passed to or returned from C functions by value: pass references. C files can go on the command line.
+
+Other differences:
+
+* It's big endian, pointers are 4 bytes and nothing is aligned to more than 2, so structs, `string`s and `array`s are smaller than on
+  Windows. Files that hold numbers need their bytes put in order. A `rawptr` converts to and from `u32` too.
+* Floats and 64-bit integers are done in software, which is slow on a 68000, and bounds checks aren't free either. Use `i32`, `i16` and `u8`.
+* A program gets a 64 KB stack of its own. `-DVIZC_STACK=200000` on the command line changes it.
+* Paths are AmigaDOS's, and `.` and `..` work in them too. AmigaDOS can't seek past the end of a file.
+* Memory, open files and the hardware go back to AmigaOS when the program ends, even by `exitProcess` or a bad index.
+
+`-g` (or `--debug`) writes `game.elf` beside the program, with debug information for `.vc` lines. `--list` keeps the C as well as the IR.
+
+`import "amiga.vc";` ([lib/amiga.vc](lib/amiga.vc)) has the hardware: `system_take` and `system_give`, the `custom` registers as a
+struct, and chip memory, bitmaps, copper lists, the blitter, sprites, joysticks, the mouse and sound.
+[examples/amiga/balls.vc](examples/amiga/balls.vc) uses most of it, and [examples/amiga/bars.vc](examples/amiga/bars.vc) is a small start.
+
 ### Debugging
 
 A `--debug` build (or any build with `-g`) has debug information: vizcomp writes `<exe>.pdb` beside the exe, so
@@ -1606,6 +1635,7 @@ must appear in cdb's output; these are skipped if cdb (Windows SDK Debugging Too
 | `src/Parser.*`, `Ast.h` | Tokens → syntax tree, with error recovery per declaration |
 | `src/Sema.*` | Name and type resolution, implicit conversions, constant folding |
 | `src/IrGen.*` | Syntax tree → LLVM IR text |
+| `src/IrToC.*` | LLVM IR text → C, for `--target amiga` |
 | `src/Types.*` | Built-in and struct types |
 | `src/Dependencies.*` | The `.dep` file written beside each output, and the check of it that skips a build |
 | `src/Project.*` | `.vzp` project files: reading them, and building their targets |
@@ -1614,6 +1644,7 @@ must appear in cdb's output; these are skipped if cdb (Windows SDK Debugging Too
 | `runtime/vizrt_fs_win32.c` | The filesystem functions for Windows, included by `vizrt.c` |
 | `runtime/vizrt_debug.c` | The debugging built-ins: `dump`, `stacktrace`, `assert`, `breakpoint`; included by `vizrt.c` |
 | `runtime/vizrt_inspect.c` | The live inspector's server (`--profile`) and `inspect(x)`; included by `vizrt.c` |
+| `runtime/amiga/` | The runtime for `--target amiga`: `vizrt.c` on AmigaOS, its files, startup code, software floating point and maths |
 | `runtime/vizc.natvis` | How debuggers show VIZC's types, embedded in the PDB of builds with debug information |
 | `src/DebugInfo.cpp` | Debug information (`-g`): LLVM debug metadata for lines, variables and types |
 | `docs/debugging/` | Plans for debugging features, done and to come |

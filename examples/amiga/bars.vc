@@ -1,0 +1,44 @@
+// Strings, a heap, reflection and the hardware on an Amiga.
+//   vizcomp examples\amiga\bars.vc --target amiga -o build\bars
+import "amiga.vc";
+
+struct Bar { i32 line; i32 speed; u16 colour; };
+
+i32 main()
+{
+    array<Bar> bars = { { 90, 2, 0x0100 }, { 130, 3, 0x0010 }, { 170, -2, 0x0001 } };
+
+    print("Hello from VizC on the Amiga!\n\n");
+    print("Bar is {} bytes:\n", bars[0].reflect.size);
+    iterate<i, m&> bars[0].reflect.members { print("  {} {} at {}\n", m.type.name, m.name, m.offset); };
+    print("\n");
+    dump(bars[1]);
+
+    array<u16,256> shade;                        // the colour of each line from 44
+    u16 interrupts = custom.intenar;
+    custom.intena = 0x7FFF;                      // the hardware is ours
+    countup<frame> 0..249
+    {
+        wait_line(300);                              // below the picture: time to work
+        countup<i> 0..255 { shade[i] = 0; };
+        iterate<i, b&> bars
+        {
+            b.line += b.speed;
+            if (b.line < 62 || b.line > 250) { b.speed = -b.speed; };
+            countup<d> 0..15
+            {
+                u16 c = b.colour * cast<u16>(15 - d);
+                shade[b.line - 44 + d] |= c;
+                if (d > 0) { shade[b.line - 44 - d] |= c; };
+            };
+        };
+        countup<line> 44..299
+        {
+            u16 colour = shade[line - 44];
+            wait_line(cast<u32>(line));
+            custom.colours[0] = colour;
+        };
+    };
+    custom.intena = interrupts | 0x8000;         // and AmigaOS's again
+    return 0;
+};
