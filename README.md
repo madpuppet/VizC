@@ -347,7 +347,7 @@ uninspect(quad);                     // stop watching it (do this before a watch
   `x` again only renames it. Up to 256 values are watched. In a build without `--profile` the list is kept but
   nothing reads it.
 * Values are read while the program runs, so one that's changing can be read half-updated; pause for a steady view.
-  Memory is checked before it's read, so a watched local that has gone out of scope shows as `<unreadable>` (or
+  Everything is copied before it's used, with a read that can't crash the program, so a watched local that has gone out of scope shows as `<unreadable>` (or
   whatever is there now) rather than crashing the program.
 * With `--profile`, each `new` object gets the 48-byte header a `--debug` build uses (without the debug checks),
   holding its `reflect_type`, so the inspector can find and show every live one.

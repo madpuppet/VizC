@@ -21,15 +21,16 @@
  *                                                       step lets one frame run; closing the pipe resumes)
  *
  * Values are read through reflection while the program runs, so a value that's changing can be read torn; pause
- * for a steady view. Memory is checked before it's read (IsBadReadPtr), so a stale watched local reads as
- * <unreadable> rather than crashing the program. The inspector thread uses no VIZC thread context and doesn't
- * count in heapAllocations().
+ * for a steady view. The program's threads change the values while they're read, so nothing is read in place:
+ * insp_read copies it first (ReadProcessMemory, which fails where a plain read would crash), and sizes and pointers
+ * are only used from that copy. What can't be read shows as <unreadable>. The inspector thread uses no VIZC thread
+ * context and doesn't count in heapAllocations().
  */
 
 /* (CreateNamedPipeW and the other pipe functions are declared in vizrt_fs_win32.c.) */
 __declspec(dllimport) u32 __stdcall GetCurrentProcessId(void);
 __declspec(dllimport) u32 __stdcall GetModuleFileNameW(void* module, u16* name, u32 size);
-__declspec(dllimport) int __stdcall IsBadReadPtr(const void* p, usize size);
+__declspec(dllimport) int __stdcall ReadProcessMemory(HANDLE process, const void* from, void* to, usize size, usize* got);
 
 /* ------------------------------------------------------------------ inspect(x) */
 
@@ -124,7 +125,59 @@ static void out_str(const vizc_str* s) { str_add(&insp_d->out, s->data, (usize)s
 static void out_tab(void) { str_add(&insp_d->out, "\t", 1); }
 static void out_nl(void) { str_add(&insp_d->out, "\n", 1); }
 
-static i32 insp_readable(const void* p, u64 n) { return p && !IsBadReadPtr(p, (usize)(n ? n : 1)); }
+/* Copies of pages of the program's memory, each kept until the request is answered: most values are small and near the
+   last one, and a ReadProcessMemory for each would make a reply several times slower (some of it holding rt_new_lock).
+   Memory is readable or not a whole page at a time, so this can't fail where reading just the value would work. */
+#define INSP_PAGE 4096
+#define INSP_PAGES 256
+typedef struct insp_pages {
+    u64 at[INSP_PAGES]; /* the address each copy is of, 0 for none */
+    u8 copy[INSP_PAGES][INSP_PAGE];
+} insp_pages;
+static insp_pages* insp_cache;
+
+static void insp_forget_pages(void) { memset(insp_cache->at, 0, sizeof insp_cache->at); }
+
+/* Copies n bytes of the program's live memory. 0 if they can't all be read (freed, or never an address). */
+static i32 insp_read(void* to, const void* from, u64 n) {
+    u64 at = (u64)from;
+    u8* out = (u8*)to;
+    while (n > 0) {
+        u64 page = at & ~(u64)(INSP_PAGE - 1);
+        u64 start = at - page;
+        u64 part = INSP_PAGE - start < n ? INSP_PAGE - start : n;
+        u32 slot = (u32)(page / INSP_PAGE % INSP_PAGES);
+        if (page == 0) return 0; /* never mapped: null, or near it */
+        if (insp_cache->at[slot] != page) {
+            usize got = 0;
+            insp_cache->at[slot] = 0;
+            if (!ReadProcessMemory(GetCurrentProcess(), (const void*)page, insp_cache->copy[slot], INSP_PAGE, &got) ||
+                got != INSP_PAGE)
+                return 0;
+            insp_cache->at[slot] = page;
+        }
+        memcpy(out, insp_cache->copy[slot] + start, (usize)part);
+        out += part;
+        at += part;
+        n -= part;
+    }
+    return 1;
+}
+
+/* Whether n bytes look readable: the first and the last are. Only to show one <unreadable> for a whole value; it
+   can change straight after, so what's in them is still read with insp_read. */
+static i32 insp_readable(const void* p, u64 n) {
+    u8 b;
+    return insp_read(&b, p, 1) && (n < 2 || insp_read(&b, (const u8*)p + n - 1, 1));
+}
+
+/* Whether t, read from the program's memory, is one of its reflect_types (they're all in one table), rather than
+   whatever was left in a pointer that was changing or freed. */
+static i32 insp_is_type(const void* t) {
+    if (!insp_types || !t) return 0;
+    u64 at = (u64)t - (u64)insp_types->data;
+    return at < (u64)insp_types->size * sizeof(vizc_reflect_type) && at % sizeof(vizc_reflect_type) == 0;
+}
 
 /* Text with tabs, newlines and other control bytes shown as spaces, so a field never breaks a line. */
 static void out_safe(const char* s, i32 n) {
@@ -135,17 +188,33 @@ static void out_safe(const char* s, i32 n) {
     }
 }
 
-/* A string value, quoted and escaped like dump(), cut to INSP_TEXT bytes. */
+/* The text of a string in live memory, whose size and data are in s (a copy), cut to INSP_TEXT bytes: how many it
+   put in text, or -1 if it can't be read. */
+static i32 insp_text(char* text, const vizc_str* s) {
+    i32 n = s->size < INSP_TEXT ? s->size : INSP_TEXT;
+    if (n <= 0) return 0;
+    return insp_read(text, s->data, (u64)n) ? n : -1;
+}
+
+/* A thread's name, which the thread can change. */
+static void out_thread_name(const vizc_thread_ctx* c) {
+    vizc_str s;
+    char text[INSP_TEXT];
+    if (insp_read(&s, &c->name, sizeof s)) out_safe(text, insp_text(text, &s));
+}
+
+/* A string value, quoted and escaped like dump(), cut to INSP_TEXT bytes. s is a copy of the string's size and data. */
 static void out_string_value(const vizc_str* s) {
     static const char hex[] = "0123456789abcdef";
-    if (s->size > 0 && !insp_readable(s->data, (u64)s->size)) {
+    char text[INSP_TEXT];
+    i32 n = insp_text(text, s);
+    if (n < 0) {
         out_text("<unreadable>");
         return;
     }
-    i32 n = s->size < INSP_TEXT ? s->size : INSP_TEXT;
     out_text("\"");
     for (i32 i = 0; i < n; ++i) {
-        u8 c = (u8)s->data[i];
+        u8 c = (u8)text[i];
         if (c == '"' || c == '\\') {
             char e[2] = {'\\', (char)c};
             out_bytes(e, 2);
@@ -214,6 +283,73 @@ static void insp_items(i32 depth, i32 maxDepth, const u8* p, i32 n, const vizc_r
     }
 }
 
+/* A thread variable's value, as dump() shows it. */
+static void out_thread_value(const vizc_thread_rec* at) {
+    vizc_thread_rec r;
+    if (!at) {
+        out_text("thread (not started)");
+        return;
+    }
+    if (!insp_read(&r, at, sizeof r)) {
+        out_text("<unreadable>");
+        return;
+    }
+    out_text("thread ");
+    out_string_value(&r.ctx.name);
+    out_text(" (index ");
+    out_int(r.ctx.index);
+    out_text(r.done ? ", finished)" : ", running)");
+}
+
+/* A value shown on one line (dump_is_inline). */
+static void out_inline_value(const u8* p, const vizc_reflect_type* t) {
+    u64 copy[8] = {0}; /* the largest is a function value, 32 bytes */
+    if (t->size < 0 || (u64)t->size > sizeof copy || (t->size > 0 && !insp_read(copy, p, (u64)t->size))) {
+        out_text("<unreadable>");
+        return;
+    }
+    if (t->type == RK_STRING) out_string_value((const vizc_str*)copy);
+    else if (t->type == RK_FUNCTION) {
+        const vizc_fn* f = (const vizc_fn*)copy;
+        out_text(!f->action || f->action == (void*)vizc_fn_empty ? "(empty)" : "(set)");
+    } else if (t->type == RK_THREAD) out_thread_value(*(const vizc_thread_rec* const*)copy);
+    else dump_value(insp_d, (const u8*)copy, t, 0); /* numbers and the like: nothing to follow */
+}
+
+#define INSP_SLOTS 2048 /* bytes of a hashtable's slots read at a time */
+
+/* The items of a hashtable, whose size, capacity and data are in h (a copy). */
+static void insp_table(i32 depth, i32 maxDepth, const vizc_ht* h, const vizc_reflect_type* t) {
+    u64 chunk[INSP_SLOTS / 8];
+    u32 size = t->itemIsRef ? 8 : (u32)t->itemType->size; /* the slot layout, as dump() reads it */
+    u32 align = t->itemIsRef ? 8 : rt_align_of(t->itemType);
+    u32 itemOffset = (9 + align - 1) / align * align;
+    u32 slotAlign = align > 8 ? align : 8;
+    u32 slotSize = (itemOffset + size + slotAlign - 1) / slotAlign * slotAlign;
+    i32 perChunk = slotSize <= INSP_SLOTS ? (i32)(INSP_SLOTS / slotSize) : 1; /* of a huge slot, only its start */
+    i32 shown = 0;
+    for (i32 i = 0; i < h->capacity && shown < INSP_ITEMS; ++i) {
+        i32 in = i % perChunk;
+        if (in == 0) {
+            i32 n = h->capacity - i < perChunk ? h->capacity - i : perChunk;
+            u64 bytes = slotSize <= INSP_SLOTS ? (u64)n * slotSize : 16;
+            if (!insp_read(chunk, h->data + (u64)i * slotSize, bytes)) return;
+        }
+        const u8* slot = (const u8*)chunk + (u64)in * slotSize;
+        if (!slot[8]) continue;
+        vizc_fmtspec hexSpec = rt_plain;
+        hexSpec.type = 'x';
+        hexSpec.alt = '#';
+        char buf[24];
+        vizc_str tmp = {0, (i32)sizeof buf, buf}; /* formatted into a stack buffer: no heap block */
+        vizc_fmt_int(&tmp, *(const u64*)slot, 0, &hexSpec);
+        const u8* item = h->data + (u64)i * slotSize + itemOffset; /* where it is, not the copy */
+        if (t->itemIsRef) item = *(const u8* const*)(slot + itemOffset);
+        insp_node(depth, maxDepth, tmp.data, tmp.size, item, t->itemType, t->itemIsRef);
+        ++shown;
+    }
+}
+
 static void insp_node(i32 depth, i32 maxDepth, const char* name, i32 nameLen, const u8* p, const vizc_reflect_type* t,
                       i32 isRef) {
     if (insp_d->out.size > INSP_OUT_STOP) {
@@ -226,7 +362,7 @@ static void insp_node(i32 depth, i32 maxDepth, const char* name, i32 nameLen, co
         out_nl();
         return;
     }
-    if (!insp_readable(p, (u64)t->size)) {
+    if (!dump_is_inline(t) && !insp_readable(p, (u64)t->size)) {
         node_head(depth, '-', name, nameLen, t, isRef);
         out_text("<unreadable>");
         out_nl();
@@ -234,13 +370,7 @@ static void insp_node(i32 depth, i32 maxDepth, const char* name, i32 nameLen, co
     }
     if (dump_is_inline(t)) {
         node_head(depth, '-', name, nameLen, t, isRef);
-        if (t->type == RK_STRING) out_string_value((const vizc_str*)p);
-        else if (t->type == RK_FUNCTION) {
-            const vizc_fn* f = (const vizc_fn*)p;
-            out_text(!f->action || f->action == (void*)vizc_fn_empty ? "(empty)" : "(set)");
-        } else if (t->type == RK_THREAD && *(void* const*)p && !insp_readable(*(void* const*)p, sizeof(vizc_thread_rec)))
-            out_text("<unreadable>");
-        else dump_value(insp_d, p, t, 0);
+        out_inline_value(p, t);
         out_nl();
         return;
     }
@@ -269,7 +399,7 @@ static void insp_node(i32 depth, i32 maxDepth, const char* name, i32 nameLen, co
         const vizc_reflect_member* m = (const vizc_reflect_member*)t->members.data;
         for (i32 i = 0; i < t->members.size; ++i) {
             const u8* f = p + m[i].offset;
-            if (m[i].isRef) f = *(const u8* const*)f;
+            if (m[i].isRef && !insp_read(&f, f, sizeof f)) f = 0;
             insp_node(depth + 1, maxDepth, m[i].name.data, m[i].name.size, f, m[i].type, m[i].isRef);
         }
         return;
@@ -281,66 +411,39 @@ static void insp_node(i32 depth, i32 maxDepth, const char* name, i32 nameLen, co
         if (deeper) insp_items(depth + 1, maxDepth, p, t->count, t->itemType);
         return;
     case RK_DYNARRAY: {
-        const vizc_arr* a = (const vizc_arr*)p;
+        vizc_arr a = {0};
+        insp_read(&a, p, sizeof a);
         out_text("[");
-        out_int(a->size);
+        out_int(a.size);
         out_text("]\n");
-        if (deeper) insp_items(depth + 1, maxDepth, (const u8*)a->data, a->size, t->itemType);
+        if (deeper) insp_items(depth + 1, maxDepth, (const u8*)a.data, a.size, t->itemType);
         return;
     }
     case RK_HASHTABLE: {
-        const vizc_ht* h = (const vizc_ht*)p;
+        vizc_ht h = {0};
+        insp_read(&h, p, sizeof h);
         out_text("{");
-        out_int(h->size);
+        out_int(h.size);
         out_text("}\n");
-        if (!deeper || h->size <= 0 || !t->itemType) return;
-        u32 size = t->itemIsRef ? 8 : (u32)t->itemType->size; /* the slot layout, as dump() reads it */
-        u32 align = t->itemIsRef ? 8 : rt_align_of(t->itemType);
-        u32 itemOffset = (9 + align - 1) / align * align;
-        u32 slotAlign = align > 8 ? align : 8;
-        u32 slotSize = (itemOffset + size + slotAlign - 1) / slotAlign * slotAlign;
-        if (!insp_readable(h->data, (u64)h->capacity * slotSize)) return;
-        i32 shown = 0;
-        for (i32 i = 0; i < h->capacity && shown < INSP_ITEMS; ++i) {
-            const u8* slot = h->data + (u64)i * slotSize;
-            if (!slot[8]) continue;
-            vizc_fmtspec hexSpec = rt_plain;
-            hexSpec.type = 'x';
-            hexSpec.alt = '#';
-            char buf[24];
-            vizc_str tmp = {0, (i32)sizeof buf, buf}; /* formatted into a stack buffer: no heap block */
-            vizc_fmt_int(&tmp, *(const u64*)slot, 0, &hexSpec);
-            const u8* item = slot + itemOffset;
-            if (t->itemIsRef) item = *(const u8* const*)item;
-            insp_node(depth + 1, maxDepth, tmp.data, tmp.size, item, t->itemType, t->itemIsRef);
-            ++shown;
-        }
+        if (deeper && h.size > 0 && t->itemType) insp_table(depth + 1, maxDepth, &h, t);
         return;
     }
-    case RK_POINTER: {
-        const vizc_pointer* ptr = (const vizc_pointer*)p;
-        if (!ptr->object) {
+    case RK_POINTER:
+    case RK_INTERFACE: { /* { object, type }, or { object, vtable }: the vtable starts with the object's type */
+        vizc_pointer to = {0};
+        const void* type = 0;
+        insp_read(&to, p, sizeof to);
+        if (t->type == RK_POINTER) type = to.type;
+        else if (to.object) insp_read(&type, to.type, sizeof type);
+        if (!to.object || !insp_is_type(type)) {
             out_text("(empty)\n");
             return;
         }
-        const vizc_reflect_type* pt = (const vizc_reflect_type*)ptr->type;
+        const vizc_reflect_type* pt = (const vizc_reflect_type*)type;
         out_text("-> ");
-        if (pt && insp_readable(pt, sizeof *pt)) out_str(&pt->name);
+        out_str(&pt->name);
         out_nl();
-        if (deeper) insp_node(depth + 1, maxDepth, "*", 1, (const u8*)ptr->object, pt, 1);
-        return;
-    }
-    case RK_INTERFACE: { /* { object, vtable }: the vtable starts with the object's struct's reflect_type */
-        const vizc_pointer* iv = (const vizc_pointer*)p;
-        if (!iv->object || !iv->type || !insp_readable(iv->type, sizeof(void*))) {
-            out_text("(empty)\n");
-            return;
-        }
-        const vizc_reflect_type* it = *(const vizc_reflect_type* const*)iv->type;
-        out_text("-> ");
-        if (it && insp_readable(it, sizeof *it)) out_str(&it->name);
-        out_nl();
-        if (deeper) insp_node(depth + 1, maxDepth, "*", 1, (const u8*)iv->object, it, 1);
+        if (deeper) insp_node(depth + 1, maxDepth, "*", 1, (const u8*)to.object, pt, 1);
         return;
     }
     default: out_nl(); return;
@@ -394,22 +497,22 @@ static void insp_threads(void) {
         else {
             out_text(wait);
             if (wait[0] == 'm' && wait[1] == 'u') { /* "mutex": who holds it */
-                const vizc_mutex* m = (const vizc_mutex*)c->waitOn;
-                i32 owner = m ? __atomic_load_n(&m->owner, __ATOMIC_RELAXED) : 0;
-                if (owner) {
+                vizc_mutex m; /* it can be gone by now, like a joined thread's record */
+                if (insp_read(&m, c->waitOn, sizeof m) && m.owner) {
                     out_text(" held by thread ");
-                    out_int(owner - 1);
+                    out_int(m.owner - 1);
                 }
             } else if (wait[0] == 'j') { /* "join": which thread */
                 const vizc_thread_rec* r = (const vizc_thread_rec*)c->waitOn;
-                if (r) {
+                i32 index;
+                if (r && insp_read(&index, &r->ctx.index, sizeof index)) {
                     out_text(" thread ");
-                    out_int(r->ctx.index);
+                    out_int(index);
                 }
             }
         }
         out_tab();
-        out_safe(c->name.data, c->name.size);
+        out_thread_name(c);
         out_nl();
     }
     ReleaseSRWLockExclusive(&rt_ctx_lock);
@@ -551,7 +654,7 @@ static void insp_locals(i32 maxDepth) {
         out_text("0\tc\t#");
         out_int(c->index);
         if (c->name.size) out_text(" ");
-        out_safe(c->name.data, c->name.size);
+        out_thread_name(c);
         out_text("\t\t");
         if (m && owner != insp_globals_type) {
             out_str(&owner->name);
@@ -565,7 +668,7 @@ static void insp_locals(i32 maxDepth) {
         const vizc_reflect_param* ps = (const vizc_reflect_param*)m->params.data;
         for (i32 j = 0; j < m->params.size && k < c->frameCount; ++j) {
             const u8* p = (const u8*)c->frame[k++];
-            if (ps[j].isRef) p = insp_readable(p, 8) ? *(const u8* const*)p : 0;
+            if (ps[j].isRef && !insp_read(&p, p, sizeof p)) p = 0;
             insp_node(1, maxDepth, ps[j].name.data, ps[j].name.size, p, ps[j].type, ps[j].isRef);
         }
     }
@@ -674,7 +777,7 @@ static void insp_halted(void) {
         }
         if (c->depth > VIZC_STACK_MAX) out_text(" ...");
         out_tab();
-        out_safe(c->name.data, c->name.size);
+        out_thread_name(c);
         out_nl();
     }
     ReleaseSRWLockExclusive(&rt_ctx_lock);
@@ -709,6 +812,7 @@ static i32 word_is(const char* line, i32 n, const char* word) {
 
 static void insp_request(const char* line, i32 n) {
     insp_d->out.size = 0;
+    insp_forget_pages();
     if (word_is(line, n, "status")) insp_status();
     else if (word_is(line, n, "threads")) insp_threads();
     else if (word_is(line, n, "funcs")) insp_funcs();
@@ -813,7 +917,8 @@ void vizc_inspect_start(const void* globals, const vizc_reflect_type* globalsTyp
     insp_globals_type = globalsType;
     insp_types = types;
     insp_d = (rt_dump*)HeapAlloc(GetProcessHeap(), 8 /* HEAP_ZERO_MEMORY */, sizeof(rt_dump));
-    if (!insp_d) return;
+    insp_cache = (insp_pages*)HeapAlloc(GetProcessHeap(), 0, sizeof(insp_pages));
+    if (!insp_d || !insp_cache) return;
     /* The reply buffer: one block, never grown or freed, and not counted by heapAllocations(). */
     insp_d->out.data = (char*)HeapAlloc(GetProcessHeap(), 0, INSP_OUT_CAP);
     if (!insp_d->out.data) return;

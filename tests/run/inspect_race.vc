@@ -1,0 +1,100 @@
+// flags: --profile
+// The inspector reads values while the program's threads change them: strings, arrays and hashtables that are emptied,
+// freed and filled again, pointers that move between types, and objects that are deleted. Whatever it catches half
+// changed, it mustn't crash the program. Must print exactly inspect_race.expected.
+import "../../lib/inspect_client.vc";
+
+extern u32 GetCurrentProcessId();
+
+struct Item { string name; i32 value; array<string> tags; };
+struct Big { array<i32, 64> numbers; string text; };
+
+struct Scene
+{
+    string status;
+    array<Item> items;
+    array<string> lines;
+    hashtable<string> names;
+    Item &current;
+    pointer any;
+};
+
+Scene gScene;
+string gShort;
+atomic<i32> gStop;
+
+// Changes everything in the scene, over and over, without ever waiting for the inspector.
+void churn()
+{
+    i32 n = 0;
+    while (gStop.load() == 0)
+    {
+        n += 1;
+        gShort = "abcdefghi";
+        gShort.free();
+        gScene.status = string.format("frame {} of a status line that's on the heap", n);
+        Item &item := new Item;
+        item.name = "a new item";
+        item.tags.append("tag");
+        gScene.current := item;
+        gScene.any := item;
+        countup<i> 0..20
+        {
+            gScene.items.append({ "an item in the array", i });
+            gScene.lines.append("a line of text");
+            gScene.names.insert(cast<i64>(i * n), "a name in the table");
+        };
+        Big &big := new Big;
+        big.text = "some more text";
+        gScene.any := big;
+        gScene.current := nullptr;
+        delete item;
+        gScene.status.free();
+        gScene.items.free();
+        gScene.lines.free();
+        gScene.names.free();
+        gScene.any := nullptr;
+        delete big;
+        vizc_frame();
+    };
+};
+
+struct Client
+{
+    i32 run()
+    {
+        array<InspectTarget> targets;
+        inspect_find_targets(targets);
+        InspectClient c;
+        iterate<i, t&> targets
+        {
+            if (t.pid == cast<i64>(GetCurrentProcessId())) { c.open(t.pipe); };
+        };
+        if (!c.connected()) { print("couldn't connect\n"); gStop.store(1); return 1; };
+        array<string> lines;
+        i32 good = 0;
+        i64 until = timer_now() + timer_ticks_per_second() * 3;
+        while (timer_now() < until)
+        {
+            if (c.request("values 8", lines) && lines.size() > 3) { good += 1; };
+            c.request("heap", lines);
+            c.request("threads", lines);
+        };
+        print("read while changing: {}\n", good > 10);
+        print("still connected: {}\n", c.connected());
+        c.close();
+        gStop.store(1);
+        return 0;
+    };
+};
+
+i32 main()
+{
+    Client client;
+    thread t;
+    t.start(client.run, "client");
+    churn();
+    i32 r = t.join();
+    print("done {}\n", r);
+    return r;
+};
