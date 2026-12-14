@@ -1,6 +1,6 @@
 # Plan 3: in-language debugging helpers
 
-**Status: built** (see the README's Debugging section). How it turned out:
+**Status: built** (see the Debugging section of developer.md). How it turned out:
 - `breakpoint()`, `assert(...)`, `dump(x)` and `stacktrace()` are built-ins in Sema (`checkDebugBuiltin`) unless the
   program has a function of that name; IrGen emits them (`emitDebugBuiltin`); the runtime part is
   `runtime/vizrt_debug.c`.
