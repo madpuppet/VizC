@@ -685,18 +685,24 @@ i32 main()
             custom.audio[c].volume = cast<u16>(ch.volume);
         };
 
-        // What the screen shows.
+        // What the screen shows. The keys are redrawn when a note changes; each channel's row is redrawn every fourth
+        // frame, along with its trace, as redrawing them all in one frame takes longer than a frame.
+        bool keys_changed = false;
         countup<c> 0..2
         {
             Channel &ch := channels[c];
-            if (ch.key_note != ch.note) { key_off(ch.key_note); };
+            if (ch.key_note != ch.note) { key_off(ch.key_note); keys_changed = true; };
         };
-        countup<c> 0..3
+        if (keys_changed)
         {
-            Channel &ch := channels[c];
-            ch.draw(c);
-            if (c < 3) { key(ch.note, ch.colour); ch.key_note = ch.note; };
+            countup<c> 0..2
+            {
+                Channel &ch := channels[c];
+                key(ch.note, ch.colour);
+                ch.key_note = ch.note;
+            };
         };
+        channels[frame & 3].draw(frame & 3);
         i32 shown = width / 2;
         if (shown != shown_width) { bar(8, shown_width, shown, ink.chords); shown_width = shown; };
 
