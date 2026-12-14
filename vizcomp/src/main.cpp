@@ -740,7 +740,7 @@ int main(int argc, char** argv) {
         const fs::path tools = env && *env ? fs::path(env) : rt.parent_path().parent_path() / "tools" / "m68k-amiga-elf";
         const fs::path gcc = tools / "opt" / "bin" / "m68k-amiga-elf-gcc.exe";
         if (!fs::exists(gcc)) {
-            std::fprintf(stderr, "vizcomp: --target amiga needs GCC for the Amiga, and it isn't in %s; unpack it there, or set "
+            std::fprintf(stderr, "vizcomp: --target amiga needs GCC for the Amiga, and it isn't in %s; tools\\setup_toolchains.ps1 installs it, or set "
                                  "VIZC_AMIGA to its folder\n", tools.string().c_str());
             return 2;
         }
@@ -805,7 +805,7 @@ int main(int argc, char** argv) {
         const char* env = std::getenv("VIZC_MOS"); // its folder, if it isn't VizC's tools\llvm-mos
         const fs::path mos = env && *env ? fs::path(env) : rt.parent_path().parent_path() / "tools" / "llvm-mos";
         if (!fs::exists(mos / "bin" / "mos-c64.cfg")) {
-            std::fprintf(stderr, "vizcomp: --target c64 needs llvm-mos, and it isn't in %s; unpack it there, or set VIZC_MOS to its "
+            std::fprintf(stderr, "vizcomp: --target c64 needs llvm-mos, and it isn't in %s; tools\\setup_toolchains.ps1 installs it, or set VIZC_MOS to its "
                                  "folder\n", mos.string().c_str());
             return 2;
         }

@@ -218,10 +218,25 @@ vizcomp app.vc build\mathlib.lib -o build\app.exe
 * `-l` and `-L` can't be used (a library isn't linked; give them when linking the exe), nor `--run` or `--map`.
   `-g` and `--debug` put CodeView debug information in the objects, and the exe's PDB picks it up when it links.
 
+### The C64 and Amiga tools
+
+```
+powershell -ExecutionPolicy Bypass -File tools\setup_toolchains.ps1 c64 amiga
+```
+
+This downloads what `--target c64` and `--target amiga` need from [VizC's releases](https://github.com/madpuppet/VizC/releases), and
+unpacks it as `tools\llvm-mos` (about 100 MB) and `tools\m68k-amiga-elf` (70 MB), which git ignores. Name just one if that's all you
+want. The Amiga's system headers aren't VizC's to pass on, so the script gets those from vscode-amiga-debug, with git. The environment
+variables `VIZC_MOS` and `VIZC_AMIGA` name the folders if they're somewhere else.
+
+`tools\package_toolchains.ps1` makes the two zips, from the original downloads if the folders aren't there. Pushing a tag such as
+`v0.1.0` builds vizcomp and publishes a release with it and them
+([release.yml](.github/workflows/release.yml)).
+
 ### Commodore 64 (experimental)
 
-`vizcomp game.vc --target c64` builds a `.prg`. It needs [llvm-mos](https://github.com/llvm-mos/llvm-mos-sdk/releases), unpacked as
-`tools\llvm-mos` in the VizC folder (git ignores it), or anywhere else that the environment variable `VIZC_MOS` names. There's no heap, so strings (other than literals), `array<T>`, hashtables, function values, `new`, pointers and
+`vizcomp game.vc --target c64` builds a `.prg`. It needs [llvm-mos](https://github.com/llvm-mos/llvm-mos-sdk), which `tools\setup_toolchains.ps1`
+installs (see [The C64 and Amiga tools](#the-c64-and-amiga-tools)). There's no heap, so strings (other than literals), `array<T>`, hashtables, function values, `new`, pointers and
 interfaces, threads, files and reflection are compile errors. `rawptr`s are 16 bits and convert to and from `u16` too.
 `print` takes plain `{}`s. Use `u8` and `u16` where they'll do, loops included (`countup<u8 i> 0..7`), as the 6502 works on 8 bits.
 
@@ -232,9 +247,8 @@ interfaces, threads, files and reflection are compile errors. `rawptr`s are 16 b
 
 `vizcomp game.vc --target amiga -o game` builds a program for any Amiga with Kickstart 1.3 or later: a 68000, AmigaDOS's executable
 format, run from a Shell or an icon (without `-o` it's called `game.hunk`). vizcomp turns its LLVM IR into C, and GCC for the Amiga compiles that with the runtime. The
-tools are the folder in `MadUAE-toolchain-windows-x64.zip`, from [MadUAE's releases](https://github.com/madpuppet/MadUAE/releases)
-(they come from [vscode-amiga-debug](https://github.com/BartmanAbyss/vscode-amiga-debug)), unpacked as `tools\m68k-amiga-elf` in
-the VizC folder (git ignores it), or anywhere else that the environment variable `VIZC_AMIGA` names.
+tools come from [vscode-amiga-debug](https://github.com/BartmanAbyss/vscode-amiga-debug), and `tools\setup_toolchains.ps1` installs
+them too.
 
 The whole language works, reflection, files, threads, named pipes and `lib/std` included, except for:
 

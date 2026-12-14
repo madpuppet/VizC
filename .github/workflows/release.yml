@@ -1,0 +1,71 @@
+# Pushing a tag such as v0.1.0 publishes a VizC release:
+#   vizc-0.1.0-windows-x64.zip         vizcomp.exe, its runtime and libraries, and the examples
+#   vizc-tools-c64-windows-x64.zip     what --target c64 needs
+#   vizc-tools-amiga-windows-x64.zip   what --target amiga needs
+# tools\setup_toolchains.ps1 downloads and unpacks the last two. A change to these scripts on main does everything
+# except publish, to check that they work.
+name: VizC release
+on:
+  push:
+    tags: ['v[0-9]*']
+    branches: [main]
+    paths: ['.github/workflows/release.yml', 'tools/*_toolchains.ps1']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build vizcomp
+        env:
+          _CL_: /MT # no Visual C++ runtime DLLs to install
+        run: |
+          $msbuild = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -find 'MSBuild\**\Bin\MSBuild.exe' | Select-Object -First 1
+          & $msbuild vizcomp.slnx -p:Configuration=Release -p:Platform=x64 -v:m -nologo
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Pack vizcomp
+        run: |
+          $name = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.Substring(1) } else { 'test' }
+          $root = 'build/stage/vizc'
+          New-Item -ItemType Directory -Force $root/tools, build/release | Out-Null
+          Copy-Item bin/x64/Release/vizcomp.exe, README.md, LICENSE, runtime, lib, examples $root -Recurse
+          Copy-Item tools/setup_toolchains.ps1 $root/tools
+          & "$env:SystemRoot\System32\tar.exe" -a -c -f "build/release/vizc-$name-windows-x64.zip" -C build/stage vizc
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Pack the C64 and Amiga tools
+        run: ./tools/package_toolchains.ps1
+      - name: Check that the zips work together
+        run: |
+          $root = 'build/stage/vizc'
+          & $root/tools/setup_toolchains.ps1 -From (Resolve-Path build/release)
+          foreach ($target in 'c64', 'amiga') {
+            foreach ($example in Get-ChildItem "$root/examples/$target/*.vc") {
+              & $root/vizcomp.exe $example --target $target -o "build/$target-$($example.BaseName)"
+              if ($LASTEXITCODE) { throw "$example doesn't build" }
+            }
+          }
+          Get-ChildItem build/c64-*, build/amiga-*, build/release | Format-Table Name, Length
+      - name: Publish
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          $notes = @"
+          **To install:** unpack ``vizc-$version-windows-x64.zip``. ``vizcomp.exe`` needs Visual Studio's "C++ Clang Compiler for Windows" to build Windows programs.
+
+          To build for the Commodore 64 or the Amiga as well, run this in the unpacked folder (leave out ``c64`` or ``amiga`` if you only want one):
+
+          ``````
+          powershell -ExecutionPolicy Bypass -File tools\setup_toolchains.ps1 c64 amiga
+          ``````
+
+          It downloads the ``vizc-tools`` zips below. The README.txt in each says where its programs come from, their licences, and where their source is.
+          "@
+          gh release create $env:GITHUB_REF_NAME (Get-ChildItem build/release/*.zip).FullName --title "VizC $version" --notes $notes
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }

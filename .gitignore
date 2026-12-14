@@ -16,6 +16,7 @@ third_party/
 
 # The Amiga toolchain, downloaded separately
 /tools/m68k-amiga-elf/
+/tools/download/
 
 # Build output beside the sources: copied DLLs, linker maps and dependency files
 *.dll
