@@ -25,6 +25,18 @@ $work = Join-Path $Output 'work'
 if (Test-Path $work) { Remove-Item $work -Recurse -Force }
 New-Item -ItemType Directory $work | Out-Null
 
+# Downloads fail now and then.
+function Invoke-Retry([scriptblock]$download) {
+    for ($try = 1; ; ++$try) {
+        try { & $download; return }
+        catch {
+            if ($try -eq 3) { throw }
+            Write-Host "$_ Trying again..."
+            Start-Sleep 5
+        }
+    }
+}
+
 # Copies the files and folders named (relative to $from) into $to.
 function Copy-Parts([string]$from, [string]$to, [string[]]$parts) {
     foreach ($part in $parts) {
@@ -47,7 +59,7 @@ if ($Targets -contains 'c64') {
     if (-not (Test-Path "$from\bin\mos-c64.cfg")) {
         Write-Host "Downloading llvm-mos $mosVersion..."
         $archive = "$work\llvm-mos-windows.7z"
-        Invoke-WebRequest "https://github.com/llvm-mos/llvm-mos-sdk/releases/download/$mosVersion/llvm-mos-windows.7z" -OutFile $archive -UseBasicParsing
+        Invoke-Retry { Invoke-WebRequest "https://github.com/llvm-mos/llvm-mos-sdk/releases/download/$mosVersion/llvm-mos-windows.7z" -OutFile $archive -UseBasicParsing }
         if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $mosSha256) { throw "llvm-mos-windows.7z isn't the file that was expected" }
         New-Item -ItemType Directory "$work\download" | Out-Null
         & $tar -x -f $archive -C "$work\download"
@@ -63,7 +75,7 @@ if ($Targets -contains 'c64') {
         Where-Object Name -Match '^(__float|__std|std|float|limits|inttypes|iso646|tgmath|varargs|unwind|builtins|endian|module\.modulemap)'
     Copy-Parts $from $to ($headers | ForEach-Object { "$clang\include\$($_.Name)" })
 
-    Invoke-WebRequest "https://raw.githubusercontent.com/llvm-mos/llvm-mos-sdk/$mosVersion/LICENSE" -OutFile "$to\LICENSE.txt" -UseBasicParsing
+    Invoke-Retry { Invoke-WebRequest "https://raw.githubusercontent.com/llvm-mos/llvm-mos-sdk/$mosVersion/LICENSE" -OutFile "$to\LICENSE.txt" -UseBasicParsing }
     Set-Content "$to\README.txt" @"
 What VizC's --target c64 needs from the llvm-mos SDK $mosVersion (https://github.com/llvm-mos/llvm-mos-sdk): clang, lld and the
 Commodore 64's headers and libraries. It belongs in VizC's tools folder, as tools\llvm-mos. The whole SDK, which has the tools
@@ -83,10 +95,12 @@ if ($Targets -contains 'amiga') {
         git init -q $repo
         git -C $repo remote add origin https://github.com/BartmanAbyss/vscode-amiga-debug.git
         git -C $repo sparse-checkout set --no-cone '/bin/win32/' '!/bin/win32/winuae-gdb.exe' '/bin/vasm-LICENSE'
-        git -C $repo fetch -q --depth 1 --filter=blob:none origin $amigaCommit
-        if ($LASTEXITCODE) { throw 'git fetch failed' }
-        git -C $repo checkout -q FETCH_HEAD
-        if ($LASTEXITCODE) { throw 'git checkout failed' }
+        Invoke-Retry {
+            git -C $repo fetch -q --depth 1 --filter=blob:none origin $amigaCommit
+            if ($LASTEXITCODE) { throw 'git fetch failed' }
+            git -C $repo checkout -q FETCH_HEAD # this downloads too
+            if ($LASTEXITCODE) { throw 'git checkout failed' }
+        }
         $from = "$repo\bin\win32"
         if (-not (Test-Path "$from\vasm-LICENSE")) { Copy-Item "$repo\bin\vasm-LICENSE" $from }
     }
@@ -97,7 +111,7 @@ if ($Targets -contains 'amiga') {
                            'opt\m68k-amiga-elf\bin\ld.exe', 'opt\m68k-amiga-elf\include', 'opt\m68k-amiga-elf\lib')
     Remove-Item "$to\$gcc\lto1.exe" # for -flto, which vizcomp doesn't use
 
-    Invoke-WebRequest "https://raw.githubusercontent.com/BartmanAbyss/vscode-amiga-debug/$amigaCommit/LICENSE" -OutFile "$to\COPYING.txt" -UseBasicParsing
+    Invoke-Retry { Invoke-WebRequest "https://raw.githubusercontent.com/BartmanAbyss/vscode-amiga-debug/$amigaCommit/LICENSE" -OutFile "$to\COPYING.txt" -UseBasicParsing }
     Set-Content "$to\README.txt" @"
 What VizC's --target amiga needs: GCC 15.2 and binutils for the Amiga, vasm and elf2hunk. It belongs in VizC's tools folder, as
 tools\m68k-amiga-elf. The programs are unchanged from bin/win32 of Bartman/Abyss's vscode-amiga-debug,
