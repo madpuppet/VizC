@@ -1,0 +1,710 @@
+// An Amiga sound demo of lib/amiga.vc: Paula plays a four channel tune from samples the program makes, and the screen
+// shows what each channel is doing.
+//
+//   channel 0  bass    a sawtooth, on the left
+//   channel 1  chords  a pulse wave arpeggio (a new chord note every frame), whose pulse width sweeps as the program
+//                      rewrites the sample while Paula plays it, on the right
+//   channel 2  lead    a sine wave melody with vibrato, on the right
+//   channel 3  drums   a kick, a snare and a hi-hat, each played once, on the left
+//
+// Paula has no envelopes or filters: the program sets each channel's volume and period every frame. Each channel's row
+// shows its sample, side, note, period and volume, the oscilloscope draws what each channel is playing in its own
+// bitplane (so where they cross, the copper's colours mix them), the keyboard lights the notes in the channels' colours,
+// and the step bar follows the tune and the drums. It plays until the left mouse button is pressed.
+//   vizcomp examples\amiga\sound.vc --target amiga -o build\sound        (or -o sound.adf for a bootable disk)
+import "amiga.vc";
+
+// ------------------------------------------------------------------------------- the tune
+
+i32 frames_per_step = 6;                         // 16 steps to a bar, about 125 beats a minute
+i32 rest = 1;                                    // in lead: let the note go. 0: keep the last one going
+
+// Notes count semitones from the C of octave 0: 48 is middle C and 57 the A of 440 Hz, as in examples/c64/sound.vc,
+// which plays the same tune on the SID.
+array<i32,8> chord_roots = { 33, 29, 36, 31, 33, 29, 31, 28 };     // Am F C G Am F G E, as bass notes
+array<i32,24> chord_notes =
+{
+    57, 60, 64,   53, 57, 60,   55, 60, 64,   55, 59, 62,
+    57, 60, 64,   53, 57, 60,   55, 59, 62,   56, 59, 64
+};
+array<u8,8> chord_letters = { 'A', 'F', 'C', 'G', 'A', 'F', 'G', 'E' };
+array<bool,8> chord_minor = { true, false, false, false, true, false, false, false };
+array<i32,8> bass_steps = { 0, 12, 0, 12, 0, 12, 7, 12 };        // added to the root, one every 2 steps
+
+array<u8,128> lead =
+{
+    64, 0, 0, 62,  64, 0, 60, 0,  57, 0, 0, 0,  60, 0, 62, 0,
+    65, 0, 0, 64,  65, 0, 64, 0,  62, 0, 0, 0,  60, 0, 57, 0,
+    64, 0, 0, 67,  64, 0, 62, 0,  60, 0, 0, 0,  55, 0, 60, 0,
+    62, 0, 0, 0,   59, 0, 62, 0,  67, 0, 0, 0,  1, 0, 0, 0,
+    57, 0, 60, 0,  64, 0, 67, 0,  65, 0, 64, 0,  62, 0, 60, 0,
+    60, 0, 0, 62,  60, 0, 57, 0,  53, 0, 0, 0,  57, 0, 60, 0,
+    62, 0, 0, 0,   67, 0, 0, 0,   65, 0, 64, 0,  62, 0, 59, 0,
+    59, 0, 0, 0,   56, 0, 0, 0,   59, 0, 62, 0,  64, 0, 1, 0
+};
+
+enum drum { none, kick, snare, hat };
+array<drum,16> beat =
+{
+    drum.kick, drum.none, drum.hat, drum.none,   drum.snare, drum.none, drum.hat, drum.kick,
+    drum.kick, drum.none, drum.hat, drum.none,   drum.snare, drum.none, drum.hat, drum.hat
+};
+
+// Paula's period for a note, for a 32 byte waveform: 3546895 / (32 * the note's frequency) on a PAL Amiga. From note 24
+// (C2) to 67 (G5); higher ones would need a period below 124, the fastest Paula plays.
+array<u16,44> periods =
+{
+    1695, 1600, 1510, 1425, 1345, 1270, 1198, 1131, 1068, 1008, 951, 898, 847, 800, 755, 713, 673, 635, 599, 566, 534, 504,
+    476, 449, 424, 400, 377, 356, 336, 317, 300, 283, 267, 252, 238, 224, 212, 200, 189, 178, 168, 159, 150, 141
+};
+i32 period_of(i32 note) { return cast<i32>(periods[note - 24]); };
+
+array<i8,32> sine = { 0, 23, 46, 67, 85, 100, 111, 118, 120, 118, 111, 100, 85, 67, 46, 23, 0, -23, -46, -67, -85, -100, -111, -118, -120, -118, -111, -100, -85, -67, -46, -23 };
+
+// ------------------------------------------------------------------------------- the screen
+
+// 320 by 256 pixels in 4 bitplanes, laid out as 40 by 32 characters of 8 by 8. The channels' colours are 1, 2, 4 and 8,
+// one bitplane each, so the oscilloscope can draw each channel in its own plane.
+bitmap screen;
+
+enum ink { background = 0, bass = 1, chords = 2, grey = 3, lead = 4, dark = 5, title = 6, black_key = 7, drums = 8, white = 15 };
+array<u16,16> palette = { 0x0012, 0x0F55, 0x04DE, 0x0999, 0x06E5, 0x0445, 0x08AF, 0x0223, 0x0FD4, 0, 0, 0, 0, 0, 0, 0x0FFF };
+
+// 8 by 8 characters from 32 (space) to 126 (~), a line a byte with the leftmost pixel in the top bit. Daniel Hepper's
+// font8x8_basic, from IBM's VGA font: public domain.
+array<u8,760> font =
+{
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,   // ' '
+    0x18, 0x3C, 0x3C, 0x18, 0x18, 0x00, 0x18, 0x00,   // '!'
+    0x6C, 0x6C, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,   // '"'
+    0x6C, 0x6C, 0xFE, 0x6C, 0xFE, 0x6C, 0x6C, 0x00,   // '#'
+    0x30, 0x7C, 0xC0, 0x78, 0x0C, 0xF8, 0x30, 0x00,   // '$'
+    0x00, 0xC6, 0xCC, 0x18, 0x30, 0x66, 0xC6, 0x00,   // '%'
+    0x38, 0x6C, 0x38, 0x76, 0xDC, 0xCC, 0x76, 0x00,   // '&'
+    0x60, 0x60, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00,   // "'"
+    0x18, 0x30, 0x60, 0x60, 0x60, 0x30, 0x18, 0x00,   // '('
+    0x60, 0x30, 0x18, 0x18, 0x18, 0x30, 0x60, 0x00,   // ')'
+    0x00, 0x66, 0x3C, 0xFF, 0x3C, 0x66, 0x00, 0x00,   // '*'
+    0x00, 0x30, 0x30, 0xFC, 0x30, 0x30, 0x00, 0x00,   // '+'
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x30, 0x30, 0x60,   // ','
+    0x00, 0x00, 0x00, 0xFC, 0x00, 0x00, 0x00, 0x00,   // '-'
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x30, 0x30, 0x00,   // '.'
+    0x06, 0x0C, 0x18, 0x30, 0x60, 0xC0, 0x80, 0x00,   // '/'
+    0x7C, 0xC6, 0xCE, 0xDE, 0xF6, 0xE6, 0x7C, 0x00,   // '0'
+    0x30, 0x70, 0x30, 0x30, 0x30, 0x30, 0xFC, 0x00,   // '1'
+    0x78, 0xCC, 0x0C, 0x38, 0x60, 0xCC, 0xFC, 0x00,   // '2'
+    0x78, 0xCC, 0x0C, 0x38, 0x0C, 0xCC, 0x78, 0x00,   // '3'
+    0x1C, 0x3C, 0x6C, 0xCC, 0xFE, 0x0C, 0x1E, 0x00,   // '4'
+    0xFC, 0xC0, 0xF8, 0x0C, 0x0C, 0xCC, 0x78, 0x00,   // '5'
+    0x38, 0x60, 0xC0, 0xF8, 0xCC, 0xCC, 0x78, 0x00,   // '6'
+    0xFC, 0xCC, 0x0C, 0x18, 0x30, 0x30, 0x30, 0x00,   // '7'
+    0x78, 0xCC, 0xCC, 0x78, 0xCC, 0xCC, 0x78, 0x00,   // '8'
+    0x78, 0xCC, 0xCC, 0x7C, 0x0C, 0x18, 0x70, 0x00,   // '9'
+    0x00, 0x30, 0x30, 0x00, 0x00, 0x30, 0x30, 0x00,   // ':'
+    0x00, 0x30, 0x30, 0x00, 0x00, 0x30, 0x30, 0x60,   // ';'
+    0x18, 0x30, 0x60, 0xC0, 0x60, 0x30, 0x18, 0x00,   // '<'
+    0x00, 0x00, 0xFC, 0x00, 0x00, 0xFC, 0x00, 0x00,   // '='
+    0x60, 0x30, 0x18, 0x0C, 0x18, 0x30, 0x60, 0x00,   // '>'
+    0x78, 0xCC, 0x0C, 0x18, 0x30, 0x00, 0x30, 0x00,   // '?'
+    0x7C, 0xC6, 0xDE, 0xDE, 0xDE, 0xC0, 0x78, 0x00,   // '@'
+    0x30, 0x78, 0xCC, 0xCC, 0xFC, 0xCC, 0xCC, 0x00,   // 'A'
+    0xFC, 0x66, 0x66, 0x7C, 0x66, 0x66, 0xFC, 0x00,   // 'B'
+    0x3C, 0x66, 0xC0, 0xC0, 0xC0, 0x66, 0x3C, 0x00,   // 'C'
+    0xF8, 0x6C, 0x66, 0x66, 0x66, 0x6C, 0xF8, 0x00,   // 'D'
+    0xFE, 0x62, 0x68, 0x78, 0x68, 0x62, 0xFE, 0x00,   // 'E'
+    0xFE, 0x62, 0x68, 0x78, 0x68, 0x60, 0xF0, 0x00,   // 'F'
+    0x3C, 0x66, 0xC0, 0xC0, 0xCE, 0x66, 0x3E, 0x00,   // 'G'
+    0xCC, 0xCC, 0xCC, 0xFC, 0xCC, 0xCC, 0xCC, 0x00,   // 'H'
+    0x78, 0x30, 0x30, 0x30, 0x30, 0x30, 0x78, 0x00,   // 'I'
+    0x1E, 0x0C, 0x0C, 0x0C, 0xCC, 0xCC, 0x78, 0x00,   // 'J'
+    0xE6, 0x66, 0x6C, 0x78, 0x6C, 0x66, 0xE6, 0x00,   // 'K'
+    0xF0, 0x60, 0x60, 0x60, 0x62, 0x66, 0xFE, 0x00,   // 'L'
+    0xC6, 0xEE, 0xFE, 0xFE, 0xD6, 0xC6, 0xC6, 0x00,   // 'M'
+    0xC6, 0xE6, 0xF6, 0xDE, 0xCE, 0xC6, 0xC6, 0x00,   // 'N'
+    0x38, 0x6C, 0xC6, 0xC6, 0xC6, 0x6C, 0x38, 0x00,   // 'O'
+    0xFC, 0x66, 0x66, 0x7C, 0x60, 0x60, 0xF0, 0x00,   // 'P'
+    0x78, 0xCC, 0xCC, 0xCC, 0xDC, 0x78, 0x1C, 0x00,   // 'Q'
+    0xFC, 0x66, 0x66, 0x7C, 0x6C, 0x66, 0xE6, 0x00,   // 'R'
+    0x78, 0xCC, 0xE0, 0x70, 0x1C, 0xCC, 0x78, 0x00,   // 'S'
+    0xFC, 0xB4, 0x30, 0x30, 0x30, 0x30, 0x78, 0x00,   // 'T'
+    0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xFC, 0x00,   // 'U'
+    0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0x78, 0x30, 0x00,   // 'V'
+    0xC6, 0xC6, 0xC6, 0xD6, 0xFE, 0xEE, 0xC6, 0x00,   // 'W'
+    0xC6, 0xC6, 0x6C, 0x38, 0x38, 0x6C, 0xC6, 0x00,   // 'X'
+    0xCC, 0xCC, 0xCC, 0x78, 0x30, 0x30, 0x78, 0x00,   // 'Y'
+    0xFE, 0xC6, 0x8C, 0x18, 0x32, 0x66, 0xFE, 0x00,   // 'Z'
+    0x78, 0x60, 0x60, 0x60, 0x60, 0x60, 0x78, 0x00,   // '['
+    0xC0, 0x60, 0x30, 0x18, 0x0C, 0x06, 0x02, 0x00,   // backslash
+    0x78, 0x18, 0x18, 0x18, 0x18, 0x18, 0x78, 0x00,   // ']'
+    0x10, 0x38, 0x6C, 0xC6, 0x00, 0x00, 0x00, 0x00,   // '^'
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF,   // '_'
+    0x30, 0x30, 0x18, 0x00, 0x00, 0x00, 0x00, 0x00,   // '`'
+    0x00, 0x00, 0x78, 0x0C, 0x7C, 0xCC, 0x76, 0x00,   // 'a'
+    0xE0, 0x60, 0x60, 0x7C, 0x66, 0x66, 0xDC, 0x00,   // 'b'
+    0x00, 0x00, 0x78, 0xCC, 0xC0, 0xCC, 0x78, 0x00,   // 'c'
+    0x1C, 0x0C, 0x0C, 0x7C, 0xCC, 0xCC, 0x76, 0x00,   // 'd'
+    0x00, 0x00, 0x78, 0xCC, 0xFC, 0xC0, 0x78, 0x00,   // 'e'
+    0x38, 0x6C, 0x60, 0xF0, 0x60, 0x60, 0xF0, 0x00,   // 'f'
+    0x00, 0x00, 0x76, 0xCC, 0xCC, 0x7C, 0x0C, 0xF8,   // 'g'
+    0xE0, 0x60, 0x6C, 0x76, 0x66, 0x66, 0xE6, 0x00,   // 'h'
+    0x30, 0x00, 0x70, 0x30, 0x30, 0x30, 0x78, 0x00,   // 'i'
+    0x0C, 0x00, 0x0C, 0x0C, 0x0C, 0xCC, 0xCC, 0x78,   // 'j'
+    0xE0, 0x60, 0x66, 0x6C, 0x78, 0x6C, 0xE6, 0x00,   // 'k'
+    0x70, 0x30, 0x30, 0x30, 0x30, 0x30, 0x78, 0x00,   // 'l'
+    0x00, 0x00, 0xCC, 0xFE, 0xFE, 0xD6, 0xC6, 0x00,   // 'm'
+    0x00, 0x00, 0xF8, 0xCC, 0xCC, 0xCC, 0xCC, 0x00,   // 'n'
+    0x00, 0x00, 0x78, 0xCC, 0xCC, 0xCC, 0x78, 0x00,   // 'o'
+    0x00, 0x00, 0xDC, 0x66, 0x66, 0x7C, 0x60, 0xF0,   // 'p'
+    0x00, 0x00, 0x76, 0xCC, 0xCC, 0x7C, 0x0C, 0x1E,   // 'q'
+    0x00, 0x00, 0xDC, 0x76, 0x66, 0x60, 0xF0, 0x00,   // 'r'
+    0x00, 0x00, 0x7C, 0xC0, 0x78, 0x0C, 0xF8, 0x00,   // 's'
+    0x10, 0x30, 0x7C, 0x30, 0x30, 0x34, 0x18, 0x00,   // 't'
+    0x00, 0x00, 0xCC, 0xCC, 0xCC, 0xCC, 0x76, 0x00,   // 'u'
+    0x00, 0x00, 0xCC, 0xCC, 0xCC, 0x78, 0x30, 0x00,   // 'v'
+    0x00, 0x00, 0xC6, 0xD6, 0xFE, 0xFE, 0x6C, 0x00,   // 'w'
+    0x00, 0x00, 0xC6, 0x6C, 0x38, 0x6C, 0xC6, 0x00,   // 'x'
+    0x00, 0x00, 0xCC, 0xCC, 0xCC, 0x7C, 0x0C, 0xF8,   // 'y'
+    0x00, 0x00, 0xFC, 0x98, 0x30, 0x64, 0xFC, 0x00,   // 'z'
+    0x1C, 0x30, 0x30, 0xE0, 0x30, 0x30, 0x1C, 0x00,   // '{'
+    0x18, 0x18, 0x18, 0x00, 0x18, 0x18, 0x18, 0x00,   // '|'
+    0xE0, 0x30, 0x30, 0x1C, 0x30, 0x30, 0xE0, 0x00,   // '}'
+    0x76, 0xDC, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00   // '~'
+};
+
+// Fills h lines of a character column from pixel line y with a pattern of 8 pixels, in a colour.
+// The loops that run every frame are whiles over i32s and addresses: a countup keeps a 64-bit count, which is slow on a
+// 68000, and an array index is checked.
+void fill(i32 column, i32 y, i32 h, u8 pattern, ink colour)
+{
+    i32 c = cast<i32>(colour);
+    u32 plane = cast<u32>(screen.data) + cast<u32>(y * 40 + column);
+    i32 p = 0;
+    while (p < 4)
+    {
+        u8 bits = 0;
+        if ((c & 1) != 0) { bits = pattern; };
+        u32 at = plane;
+        i32 line = 0;
+        while (line < h) { volatile u8 &b := cast<rawptr>(at); b = bits; at += 40; line += 1; };
+        c = c >> 1;
+        plane += 10240;
+        p += 1;
+    };
+};
+
+void put_char(i32 column, i32 row, u8 ch, ink colour)
+{
+    if (ch < 32 || ch > 126) { ch = '?'; };
+    rawptr glyph;
+    glyph := font[(cast<i32>(ch) - 32) * 8];
+    u32 from = cast<u32>(glyph);                 // its 8 bytes' address
+    i32 c = cast<i32>(colour);
+    u32 plane = cast<u32>(screen.data) + cast<u32>(row * 320 + column);
+    i32 p = 0;
+    while (p < 4)
+    {
+        u32 at = plane;
+        if ((c & 1) != 0)
+        {
+            u32 g = from;
+            u32 end = from + 8;
+            while (g < end) { u8 &bits := cast<rawptr>(g); volatile u8 &b := cast<rawptr>(at); b = bits; at += 40; g += 1; };
+        }
+        else
+        {
+            u32 end = at + 320;
+            while (at < end) { volatile u8 &b := cast<rawptr>(at); b = 0; at += 40; };
+        };
+        c = c >> 1;
+        plane += 10240;
+        p += 1;
+    };
+};
+
+void text(i32 column, i32 row, string &s, ink colour)
+{
+    iterate<i, ch> s { put_char(column + i, row, ch, colour); };
+};
+
+// A number, right aligned in a number of characters.
+void number(i32 column, i32 row, i32 n, i32 width, ink colour)
+{
+    countdown<i> width - 1..0
+    {
+        if (n == 0 && i < width - 1) { put_char(column + i, row, ' ', colour); }
+        else { put_char(column + i, row, cast<u8>('0' + n % 10), colour); };
+        n = n / 10;
+    };
+};
+
+array<u8,12> note_letters = { 'C', 'C', 'D', 'D', 'E', 'F', 'F', 'G', 'G', 'A', 'A', 'B' };
+array<bool,12> note_sharp = { false, true, false, true, false, false, true, false, true, false, true, false };
+
+// A note as three characters, such as C#4.
+void note_name(i32 column, i32 row, i32 note, ink colour)
+{
+    i32 n = note % 12;
+    put_char(column, row, note_letters[n], colour);
+    if (note_sharp[n]) { put_char(column + 1, row, '#', colour); } else { put_char(column + 1, row, '-', colour); };
+    put_char(column + 2, row, cast<u8>('0' + note / 12), colour);
+};
+
+// A bar of 16 segments from column 24, moved from one length to another by redrawing only what changed.
+i32 bar_column = 24;
+
+void bar(i32 row, i32 from, i32 to, ink colour)
+{
+    while (from < to) { fill(bar_column + from, row * 8 + 1, 6, 0x7E, colour); from += 1; };
+    while (from > to) { from -= 1; fill(bar_column + from, row * 8 + 1, 6, 0x7E, ink.dark); };
+};
+
+// The keyboard: one column a semitone, from E2 to G5, 3 characters tall.
+i32 key_first = 28;
+i32 key_last = 67;
+i32 key_row = 25;
+
+void key(i32 note, ink colour)
+{
+    if (note < key_first || note > key_last) { return; };
+    fill(note - key_first, key_row * 8, 23, 0xFE, colour);
+};
+
+void key_off(i32 note)
+{
+    if (note < key_first || note > key_last) { return; };
+    if (note_sharp[note % 12]) { key(note, ink.black_key); } else { key(note, ink.white); };
+};
+
+// ------------------------------------------------------------------------------- the oscilloscope
+
+// 72 lines from line 88, 160 points 2 pixels apart, showing 10 milliseconds. Each channel is drawn in its own bitplane
+// from the sample Paula is playing, at its period and volume.
+i32 scope_top = 88;
+i32 scope_height = 72;
+i32 scope_middle = 36;
+
+// ------------------------------------------------------------------------------- the channels
+
+struct Channel
+{
+    i32 row;                                     // its line on the screen
+    ink colour;
+    u32 sample;                                  // what Paula is playing: in chip memory
+    i32 length;                                  // in bytes
+    bool loops;                                  // a waveform, played over and over; or a drum, played once
+    i32 frames;                                  // since a drum started
+    i32 period;
+    i32 volume;                                  // 0 to 64
+    i32 sustain;                                 // what the volume falls to while a note is held
+    i32 fall;                                    // how fast, each frame
+    bool held;
+    i32 note = -1;                               // or a drum, for the drum channel
+    i32 shown_note = -2;
+    i32 key_note = -1;
+    i32 shown_period;
+    i32 shown_level;
+
+    void start(i32 n, i32 loudness)
+    {
+        note = n;
+        volume = loudness;
+        held = true;
+    };
+
+    // Paula's volume follows an envelope the program makes: as loud as it starts, falling to the sustain level while the
+    // note is held, then to nothing.
+    void step_volume()
+    {
+        if (held) { volume -= fall; if (volume < sustain) { volume = sustain; }; }
+        else { volume -= fall; if (volume < 0) { volume = 0; }; };
+    };
+
+    void draw(i32 number_)
+    {
+        if (note != shown_note)
+        {
+            if (number_ == 3)
+            {
+                switch (note)
+                {
+                    case 1: text(15, row, "BD ", ink.white);
+                    case 2: text(15, row, "SD ", ink.white);
+                    case 3: text(15, row, "HH ", ink.white);
+                };
+            }
+            else { note_name(15, row, note, ink.white); };
+            shown_note = note;
+        };
+        if (period != shown_period) { number(19, row, period, 4, ink.grey); shown_period = period; };
+        i32 level = (volume + 3) >> 2;
+        if (level != shown_level) { bar(row, shown_level, level, colour); shown_level = level; };
+    };
+
+    // Draws what it's playing into bitplane n of the oscilloscope.
+    void draw_scope(i32 n)
+    {
+        u32 base = screen.plane(n) + cast<u32>(scope_top * 40);
+        blit_clear(base, 40, scope_height);
+        i32 step = 56755 / period;               // 256ths of a sample each point: 221.7 / period samples in 62.5 us
+        i32 at = 0;
+        if (!loops) { at = frames * 70938 / period << 8; };   // where the drum has got to: 70938 / period samples a frame
+        i16 loudness = cast<i16>(volume);
+        i32 last = -1;
+        u32 column = base;                       // the byte with the point in
+        u8 mask = 0xC0;                          // and its 2 pixels
+        i32 wrap = length - 1;
+        wait_blit();
+        i32 x = 0;
+        while (x < 160)
+        {
+            i32 i = at >> 8;
+            i16 s = 0;
+            if (loops) { i = i & wrap; };
+            if (i < length) { i8 &b := cast<rawptr>(sample + cast<u32>(i)); s = cast<i16>(b); };
+            i32 y = scope_middle - cast<i32>(s * loudness >> 8);
+            if (last < 0) { last = y; };
+            i32 top = y;
+            i32 bottom = last;
+            if (top > bottom) { top = last; bottom = y; };
+            u32 p = column + cast<u32>(top << 5) + cast<u32>(top << 3);   // 40 bytes a line
+            u32 end = column + cast<u32>(bottom << 5) + cast<u32>(bottom << 3);
+            while (p <= end) { volatile u8 &b := cast<rawptr>(p); b = b | mask; p += 40; };
+            last = y;
+            at += step;
+            mask = mask >> 2;
+            if (mask == 0) { mask = 0xC0; column += 1; };
+            x += 1;
+        };
+    };
+};
+
+array<Channel,4> channels;
+
+i32 vibrato(i32 p, i32 frame)
+{
+    i32 depth = (p >> 7) + 1;
+    switch (frame & 7)
+    {
+        case 1, 3: return p + depth;
+        case 2: return p + depth + depth;
+        case 5, 7: return p - depth;
+        case 6: return p - depth - depth;
+    };
+    return p;
+};
+
+// ------------------------------------------------------------------------------- the samples
+
+rawptr chip(i32 bytes)
+{
+    rawptr memory = chip_alloc(cast<u32>(bytes));
+    if (!memory.valid) { print("Not enough chip memory\n"); exitProcess(20); };
+    return memory;
+};
+
+void poke8(u32 at, i32 value) { volatile i8 &b := cast<rawptr>(at); b = cast<i8>(value); };
+
+i32 clamp8(i32 v)
+{
+    if (v > 127) { return 127; };
+    if (v < -128) { return -128; };
+    return v;
+};
+
+u16 noise = 0xACE1;                              // a linear feedback shift register
+
+i32 random8()
+{
+    u16 bit = (noise ^ noise >> 2 ^ noise >> 3 ^ noise >> 5) & 1;
+    noise = noise >> 1 | bit << 15;
+    return cast<i32>(noise & 255) - 128;
+};
+
+// The pulse wave: high for width bytes of 32, then low. Rewritten while Paula plays it, for the sweep.
+void make_pulse(u32 at, i32 width)
+{
+    u32 middle = at + cast<u32>(width);
+    u32 end = at + 32;
+    while (at < middle) { volatile i8 &b := cast<rawptr>(at); b = 90; at += 1; };
+    while (at < end) { volatile i8 &b := cast<rawptr>(at); b = -90; at += 1; };
+};
+
+// A sine wave whose pitch falls from about 160 Hz to 50 Hz as it fades: played at period 200, 17734 samples a second.
+void make_kick(u32 at, i32 bytes)
+{
+    i32 phase = 0;
+    countup<i> 0..bytes - 1
+    {
+        i32 left = bytes - i;
+        phase += 23 + 51 * left / bytes * left / bytes;
+        i32 amplitude = 127 * left / bytes;
+        poke8(at + cast<u32>(i), clamp8(cast<i32>(sine[(phase >> 8) & 31]) * amplitude / 100));
+    };
+};
+
+// Noise with a 200 Hz tone under it, fading fast.
+void make_snare(u32 at, i32 bytes)
+{
+    i32 phase = 0;
+    countup<i> 0..bytes - 1
+    {
+        i32 left = (bytes - i) * 128 / bytes;
+        i32 amplitude = left * left / 128;
+        phase += 92;
+        i32 tone = cast<i32>(sine[(phase >> 8) & 31]);
+        poke8(at + cast<u32>(i), clamp8((random8() * amplitude >> 7) + (tone * amplitude >> 8)));
+    };
+};
+
+// Noise that dies away in a few hundred samples, at period 124.
+void make_hat(u32 at, i32 bytes)
+{
+    countup<i> 0..bytes - 1
+    {
+        i32 amplitude = 0;
+        if (i < 640) { amplitude = (640 - i) / 5; };
+        poke8(at + cast<u32>(i), random8() * amplitude >> 7);
+    };
+};
+
+// ------------------------------------------------------------------------------- the demo
+
+i32 main()
+{
+    print("VizC Paula sound demo: the left mouse button ends it.\n");
+    if (!screen.make(320, 256, 4)) { print("Not enough chip memory\n"); return 20; };
+
+    u32 saw = cast<u32>(chip(32));
+    u32 pulse = cast<u32>(chip(32));
+    u32 wave = cast<u32>(chip(32));
+    u32 kick = cast<u32>(chip(2048));
+    u32 snare = cast<u32>(chip(2048));
+    u32 hat = cast<u32>(chip(1024));
+    u32 silence = cast<u32>(chip(4));
+    countup<i> 0..31
+    {
+        poke8(saw + cast<u32>(i), i * 8 - 128);
+        poke8(wave + cast<u32>(i), cast<i32>(sine[i]));
+    };
+    i32 width = 16;
+    make_pulse(pulse, width);
+    make_kick(kick, 2048);
+    make_snare(snare, 2048);
+    make_hat(hat, 1024);
+
+    // The display: a copper list that shades the title, and gives the oscilloscope its own colours, where those of two or
+    // more channels' planes are mixed, and a centre line.
+    copper list;
+    if (!list.begin(120)) { print("Not enough chip memory\n"); return 20; };
+    list.show_bitmap(screen);
+    countup<i> 0..15 { list.colour(i, palette[i]); };
+    countup<line> 0..7 { list.wait(line); list.colour(6, cast<u16>(0x0F00 | (4 + line) << 4 | 15 - line)); };
+    list.wait(8);
+    list.colour(6, palette[6]);
+    list.wait(scope_top);
+    list.colour(0, 0x0001);
+    countup<c> 3..14
+    {
+        if (c == 4 || c == 8) { continue; };
+        i32 r = 0;
+        i32 g = 0;
+        i32 b = 0;
+        i32 count = 0;
+        countup<bit> 0..3
+        {
+            if ((c >> cast<u8>(bit) & 1) != 0)
+            {
+                i32 rgb = cast<i32>(palette[1 << cast<u8>(bit)]);
+                r += rgb >> 8;
+                g += rgb >> 4 & 15;
+                b += rgb & 15;
+                count += 1;
+            };
+        };
+        list.colour(c, cast<u16>((r / count) << 8 | (g / count) << 4 | b / count));
+    };
+    list.wait(scope_top + scope_middle);
+    list.colour(0, 0x0034);
+    list.wait(scope_top + scope_middle + 1);
+    list.colour(0, 0x0001);
+    list.wait(scope_top + scope_height);
+    list.colour(0, palette[0]);
+    countup<c> 3..14 { if (c != 4 && c != 8) { list.colour(c, palette[c]); }; };
+    list.end();
+
+    // What doesn't change.
+    text(9, 0, "VizC Paula sound demo", ink.title);
+    text(1, 1, "four channels of samples the 68000 made", ink.grey);
+    text(0, 3, "voice  wave   note per.", ink.grey);
+    text(24, 3, "volume", ink.grey);
+    text(0, 4, "bass", ink.bass);
+    text(0, 5, "chords", ink.chords);
+    text(0, 6, "lead", ink.lead);
+    text(0, 7, "drums", ink.drums);
+    text(7, 4, "saw   L", ink.grey);              // which side of the stereo it's on
+    text(7, 5, "pulse R", ink.grey);
+    text(7, 6, "sine  R", ink.grey);
+    text(7, 7, "noise L", ink.grey);
+    text(0, 8, "pulse width", ink.grey);
+    countup<row> 4..8 { countup<x> 0..15 { fill(bar_column + x, row * 8 + 1, 6, 0x7E, ink.dark); }; };
+    text(1, 10, "Paula, 10 ms: a bitplane a channel", ink.grey);
+    countup<x> 0..39 { fill(x, 20 * 8 + 3, 1, 0xFF, ink.dark); };   // a line under the scope
+    text(1, 21, "bar", ink.grey);
+    text(8, 21, "chord", ink.grey);
+    text(1, 22, "drums", ink.grey);
+    countup<s> 0..15
+    {
+        fill(bar_column + s, 21 * 8 + 3, 2, 0x18, ink.dark);
+        switch (beat[s])
+        {
+            case drum.kick: put_char(bar_column + s, 22, 'k', ink.grey);
+            case drum.snare: put_char(bar_column + s, 22, 's', ink.grey);
+            case drum.hat: put_char(bar_column + s, 22, 'h', ink.grey);
+        };
+    };
+    countup<n> key_first..key_last { key_off(n); };
+    text(8, 28, "C3", ink.grey);
+    text(20, 28, "C4", ink.grey);
+    text(32, 28, "C5", ink.grey);
+    text(7, 30, "left mouse button: quit", ink.dark);
+
+    channels[0] = { 4, ink.bass, saw, 32, true, 0, 1008, 0, 40, 2 };
+    channels[1] = { 5, ink.chords, pulse, 32, true, 0, 1008, 0, 30, 1 };
+    channels[2] = { 6, ink.lead, wave, 32, true, 0, 1008, 0, 44, 2 };
+    channels[3] = { 7, ink.drums, kick, 2048, false, 99, 200, 0, 0, 4 };
+
+    system_take();
+    list.run();
+    countup<c> 0..2 { Channel &ch := channels[c]; sound_play(c, cast<rawptr>(ch.sample), 32, ch.period, 0); };
+
+    i32 step = 0;                                // 0 to 127: 8 bars of 16
+    i32 tick = 0;                                // frames into the step
+    i32 frame = 0;
+    i32 held_frames = 0;                         // how long the lead note has been held, for its vibrato
+    i32 lead_period = 1008;
+    bool widening = true;
+    i32 shown_width = 0;
+    i32 shown_step = 0;
+    i32 shown_bar = -1;
+
+    while (!mouse_left())
+    {
+        wait_frame();
+        frame += 1;
+
+        // The oscilloscope first, while the beam is above it: two channels a frame.
+        i32 first = (frame & 1) * 2;
+        channels[first].draw_scope(first);
+        channels[first + 1].draw_scope(first + 1);
+
+        Channel &drum_channel := channels[3];
+        if (drum_channel.frames == 0)
+        {
+            // Paula has taken the drum's start and length by now, so these are what it plays when the drum ends: silence.
+            custom.audio[3].location = silence;
+            custom.audio[3].length = 2;
+        };
+        drum_channel.frames += 1;
+
+        if (tick == 0)
+        {
+            i32 b = step >> 4;
+            i32 s = step & 15;
+            if ((s & 1) == 0)
+            {
+                i32 n = chord_roots[b] + bass_steps[s >> 1];
+                channels[0].period = period_of(n);
+                channels[0].start(n, 64);
+            };
+            if ((s & 3) == 0) { channels[1].start(chord_notes[b * 3], 48); };
+            i32 l = cast<i32>(lead[step]);
+            if (l == rest) { channels[2].held = false; channels[2].fall = 3; }
+            elif (l != 0)
+            {
+                lead_period = period_of(l);
+                channels[2].period = lead_period;
+                channels[2].start(l, 64);
+                channels[2].fall = 2;
+                held_frames = 0;
+            };
+            drum d = beat[s];
+            if (d != drum.none)
+            {
+                u32 sample = kick;
+                i32 bytes = 2048;
+                i32 p = 200;
+                i32 loudness = 64;
+                if (d == drum.snare) { sample = snare; loudness = 56; }
+                elif (d == drum.hat) { sample = hat; bytes = 1024; p = 124; loudness = 36; };
+                sound_play(3, cast<rawptr>(sample), bytes, p, loudness);
+                drum_channel.sample = sample;
+                drum_channel.length = bytes;
+                drum_channel.period = p;
+                drum_channel.frames = 0;
+                drum_channel.start(cast<i32>(d), loudness);
+                drum_channel.held = false;
+            };
+        };
+
+        // The arpeggio: a different note of the chord every frame.
+        i32 chord_note = chord_notes[(step >> 4) * 3 + frame % 3];
+        channels[1].note = chord_note;
+        channels[1].period = period_of(chord_note);
+
+        // The pulse width sweeps, as the 68000 rewrites the sample.
+        if ((frame & 1) == 0)
+        {
+            if (widening) { width += 1; if (width >= 29) { widening = false; }; }
+            else { width -= 1; if (width <= 3) { widening = true; }; };
+            make_pulse(pulse, width);
+        };
+
+        held_frames += 1;
+        if (channels[2].held && held_frames > 10) { channels[2].period = vibrato(lead_period, frame); };
+
+        countup<c> 0..3
+        {
+            Channel &ch := channels[c];
+            ch.step_volume();
+            custom.audio[c].period = cast<u16>(ch.period);
+            custom.audio[c].volume = cast<u16>(ch.volume);
+        };
+
+        // What the screen shows.
+        countup<c> 0..2
+        {
+            Channel &ch := channels[c];
+            if (ch.key_note != ch.note) { key_off(ch.key_note); };
+        };
+        countup<c> 0..3
+        {
+            Channel &ch := channels[c];
+            ch.draw(c);
+            if (c < 3) { key(ch.note, ch.colour); ch.key_note = ch.note; };
+        };
+        i32 shown = width / 2;
+        if (shown != shown_width) { bar(8, shown_width, shown, ink.chords); shown_width = shown; };
+
+        i32 b = step >> 4;
+        if (b != shown_bar)
+        {
+            put_char(5, 21, cast<u8>('1' + b), ink.white);
+            put_char(14, 21, chord_letters[b], ink.white);
+            if (chord_minor[b]) { put_char(15, 21, 'm', ink.white); } else { put_char(15, 21, ' ', ink.white); };
+            shown_bar = b;
+        };
+        i32 s = step & 15;
+        if (s != shown_step) { fill(bar_column + shown_step, 21 * 8 + 1, 6, 0x00, ink.background); fill(bar_column + shown_step, 21 * 8 + 3, 2, 0x18, ink.dark); shown_step = s; };
+        fill(bar_column + s, 21 * 8 + 1, 6, 0x7E, ink.drums);
+
+        tick += 1;
+        if (tick == frames_per_step)
+        {
+            tick = 0;
+            step = (step + 1) & 127;
+        };
+    };
+    countup<c> 0..3 { sound_stop(c); };
+    system_give();
+    return 0;
+};
