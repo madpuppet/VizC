@@ -22,3 +22,8 @@ third_party/
 *.map
 *.lib
 *.dep
+
+# Amiga programs have no extension
+/examples/amiga/*
+!/examples/amiga/*.vc
+*.hunk

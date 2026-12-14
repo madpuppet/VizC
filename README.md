@@ -246,9 +246,18 @@ interfaces, threads, files and reflection are compile errors. `rawptr`s are 16 b
 ### Amiga (experimental)
 
 `vizcomp game.vc --target amiga -o game` builds a program for any Amiga with Kickstart 1.3 or later: a 68000, AmigaDOS's executable
-format, run from a Shell or an icon (without `-o` it's called `game.hunk`). vizcomp turns its LLVM IR into C, and GCC for the Amiga compiles that with the runtime. The
+format, run from a Shell or an icon. (Without `-o` it's called `game` too: Amiga programs have no extension.) vizcomp turns its LLVM IR into C, and GCC for the Amiga compiles that with the runtime. The
 tools come from [vscode-amiga-debug](https://github.com/BartmanAbyss/vscode-amiga-debug), and `tools\setup_toolchains.ps1` installs
 them too.
+
+To run it in an emulator, put it in a folder with a text file `s\startup-sequence` that has the program's name in it (with Unix line endings), and use the folder as
+the Amiga's hard drive (in [MadUAE](https://github.com/madpuppet/MadUAE): Amiga > DH0 > Folder, with a Kickstart ROM). For example, from the VizC folder:
+
+```powershell
+mkdir build\amiga\s
+vizcomp examples\amiga\balls.vc --target amiga -o build\amiga\balls
+Set-Content build\amiga\s\startup-sequence "balls`n" -NoNewline
+```
 
 The whole language works, reflection, files, threads, named pipes and `lib/std` included, except for:
 

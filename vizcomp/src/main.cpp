@@ -591,7 +591,7 @@ int main(int argc, char** argv) {
     gDebugInfo |= gDebug;
     gOptimized = optLevel != "-O0";
 
-    if (output.empty()) output = fs::path(vcFiles[0]).replace_extension(gC64 ? ".prg" : gAmiga ? ".hunk" : ".exe").string();
+    if (output.empty()) output = fs::path(vcFiles[0]).replace_extension(gC64 ? ".prg" : gAmiga ? "" : ".exe").string();
 
     // What the output depends on besides the files read: the options, with full paths (as well as the paths given, which
     // messages in the program can show), so the same command in another folder isn't taken for the same build.
