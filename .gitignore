@@ -10,9 +10,8 @@ obj/
 build/
 third_party/
 
-# The C64 toolchain and emulator, downloaded separately
+# The C64 toolchain, downloaded separately
 /tools/llvm-mos/
-/tools/vice/
 
 # The Amiga toolchain, downloaded separately
 /tools/m68k-amiga-elf/

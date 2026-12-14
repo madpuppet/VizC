@@ -1645,6 +1645,16 @@ to compile with the message on its first `// expect:` line. Each `tests\debugger
 commands on its `// cdb:` line (`{name}` there is the line marked `// @name`), and every line of its `.expected` file
 must appear in cdb's output; these are skipped if cdb (Windows SDK Debugging Tools) isn't installed.
 
+The programs in `examples\c64` are run on an emulated C64, without a window, by [Mad64U](https://github.com/madpuppet/Mad64U), and what
+they leave on its screen is checked. That's skipped unless llvm-mos is installed and Mad64U's folder is next to VizC's, or the
+environment variable `VIZC_MAD64U` has the path of `Mad64U.exe`. To run a C64 program that way yourself:
+
+```
+Mad64U.exe game.prg --headless --frames 600 --screenshot game.png --text game.txt
+```
+
+It stops when the program ends (exit code 0), after that many frames (2), or when the CPU jams (3); 1 is an error.
+
 ## Layout
 
 | File | Role |

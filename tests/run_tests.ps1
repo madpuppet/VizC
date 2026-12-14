@@ -7,6 +7,8 @@
 #    functions are stripped from the exe.
 # 3. Builds tests\multi (two files importing one file) and checks it runs, and builds tests\lib\mathlib.vc into a
 #    static library that tests\lib\app.vc links.
+#    Runs the programs in examples\c64 on an emulated C64, if llvm-mos and Mad64U (https://github.com/madpuppet/Mad64U) are there.
+#    Mad64U is found in a folder next to VizC's, or where the environment variable VIZC_MAD64U says (the path of Mad64U.exe).
 #    Also runs examples\vulkan\gpu_info.vc on the GPU, if the Vulkan SDK and a Vulkan device are there.
 #    Checks that a build is skipped only when nothing it depends on has changed, and that --force builds anyway, and builds .vzp project files.
 # 4. Checks that every tests\errors\*.vc fails with the message on its "// expect:" line (and exit code 1).
@@ -108,6 +110,54 @@ else {
     }
     if ($amigaBad) { Write-Host "FAIL amiga: $($amigaBad -join "`n")"; $fail = $true }
     else { Write-Host "ok   amiga (programs build into AmigaDOS executables)" }
+}
+
+# --target c64: programs run on an emulated C64, without a window. Mad64U stops when a program gets back to BASIC's READY (exit
+# code 0) or after --frames (2), and writes what's on the screen as text and a picture.
+$mosTools = if ($env:VIZC_MOS) { $env:VIZC_MOS } else { "$PSScriptRoot\..\tools\llvm-mos" }
+$mad64u = if ($env:VIZC_MAD64U) { $env:VIZC_MAD64U } else { "$PSScriptRoot\..\..\Mad64U\release\Mad64U.exe" }
+if (-not (Test-Path "$mosTools\bin\mos-c64.cfg")) { Write-Host "skip c64 (no llvm-mos in tools\llvm-mos)" }
+elseif (-not (Test-Path $mad64u)) { Write-Host "skip c64 (no Mad64U next to VizC's folder, or in VIZC_MAD64U)" }
+else {
+    # The exit code, what the program printed (between RUN and READY, if it ended) and the picture's path.
+    function Invoke-C64([string]$source, [int]$frames) {
+        $base = "$out\c64\" + [System.IO.Path]::GetFileNameWithoutExtension($source)
+        $build = Invoke-Captured $VizComp @("$PSScriptRoot\$source", "-o", "$base.prg", "--target", "c64")
+        if ($build.ExitCode -ne 0) { return [pscustomobject]@{ ExitCode = -1; Text = $build.Err; Picture = $null } }
+        $emulator = Start-Process $mad64u -PassThru -ArgumentList "`"$base.prg`" --headless --frames $frames --text `"$base.txt`" --screenshot `"$base.png`""
+        $null = $emulator.Handle # without this, ExitCode is empty
+        if (-not $emulator.WaitForExit(60000)) {
+            $emulator.Kill()
+            return [pscustomobject]@{ ExitCode = -1; Text = "Mad64U didn't stop: is it older than its --headless option?"; Picture = $null }
+        }
+        $text = if (Test-Path "$base.txt") { Get-Content "$base.txt" -Raw } else { "" }
+        if ($text -match '(?s)\nrun\n(.*?)\n*ready\.') { $text = $Matches[1] }
+        [pscustomobject]@{ ExitCode = $emulator.ExitCode; Text = $text; Picture = "$base.png" }
+    }
+    $c64Bad = @()
+    foreach ($test in @(
+        @("..\examples\c64\empty.vc", ""),
+        @("..\examples\c64\hello.vc", "Hello, C64!"),
+        @("..\examples\c64\numbers.vc", "1 squared is 1`n2 squared is 4`n3 squared is 9`n4 squared is 16`n5 squared is 25"))) {
+        $run = Invoke-C64 $test[0] 600
+        if ($run.ExitCode -ne 0 -or $run.Text -cne $test[1]) { $c64Bad += "$($test[0]): exit code $($run.ExitCode), got:`n$($run.Text)" }
+    }
+    $run = Invoke-C64 "..\examples\c64\balls.vc" 600 # it clears the screen, RUN included
+    if ($run.ExitCode -ne 0 -or $run.Text -notmatch '(?m)^bounces 40$') { $c64Bad += "balls.vc: exit code $($run.ExitCode), got:`n$($run.Text)" }
+
+    # sprites.vc goes on for ever. Its picture has a ball in each of 8 colours.
+    $run = Invoke-C64 "..\examples\c64\sprites.vc" 300
+    if ($run.ExitCode -ne 2 -or $run.Text -notmatch 'vizc on the 64') { $c64Bad += "sprites.vc: exit code $($run.ExitCode), got:`n$($run.Text)" }
+    else {
+        Add-Type -AssemblyName System.Drawing
+        $picture = New-Object System.Drawing.Bitmap $run.Picture
+        $seen = @{}
+        for ($y = 0; $y -lt $picture.Height; $y += 2) { for ($x = 0; $x -lt $picture.Width; $x += 2) { $seen[$picture.GetPixel($x, $y).ToArgb()] = $true } }
+        $picture.Dispose()
+        if ($seen.Count -ne 10) { $c64Bad += "sprites.vc: $($seen.Count) colours in the picture, expected 10 (black, the title's and the 8 balls')" }
+    }
+    if ($c64Bad) { Write-Host "FAIL c64: $($c64Bad -join "`n")"; $fail = $true }
+    else { Write-Host "ok   c64 (programs run on an emulated C64)" }
 }
 
 # Unused functions are stripped: an empty main links none of the runtime's functions and stays tiny.
