@@ -1,0 +1,32 @@
+// Waits with a limit: a semaphore's and a thread's, run out and in time. Also many short sleeps at once.
+struct Job
+{
+    semaphore go;
+    atomic<i32> slept;
+
+    void wait_then_end() { go.wait(); };
+    void short_sleeps() { countup<i> 1..10 { sleep_ms(3); slept.add(1); }; };
+};
+
+i32 main()
+{
+    Job job;
+    i64 start = timer_now();
+    print("semaphore: {}\n", job.go.wait(100));
+    i64 ms = (timer_now() - start) * 1000 / timer_ticks_per_second();
+    print("waited long enough: {}\n", ms >= 80 && ms < 5000);
+
+    thread t;
+    t.start(job.wait_then_end);
+    print("join: {}\n", t.join(50));
+    print("running: {}\n", t.running());
+    job.go.signal();
+    print("join: {}\n", t.join(100000));
+    print("running: {}\n", t.running());
+
+    array<thread, 5> sleepers;
+    countup<i> 0..4 { sleepers[i].start(job.short_sleeps); };
+    countup<i> 0..4 { sleepers[i].join(); };
+    print("slept {} times\n", job.slept.load());
+    return 0;
+};

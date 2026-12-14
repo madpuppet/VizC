@@ -1402,6 +1402,7 @@ void vizc_fn_assign(vizc_fn* dst, const vizc_fn* src) {
 #include "amiga/vizrt_fs_amiga.c"
 #else
 #include "vizrt_fs_win32.c"
+#endif
 
 /* --------------------------------------------------------------- threads and sync */
 /*
@@ -1723,7 +1724,11 @@ i32 cpu_count(void) {
     return n ? (i32)n : 1;
 }
 
+#ifdef VIZC_AMIGA /* one CPU: what this thread is waiting for needs the others to run */
+void cpu_pause(void) { SwitchToThread(); }
+#else
 void cpu_pause(void) { __builtin_ia32_pause(); }
+#endif
 void thread_yield(void) { SwitchToThread(); }
 void sleep_ms(i32 ms) {
     rt_wait_mark("sleep", 0);
@@ -1731,6 +1736,7 @@ void sleep_ms(i32 ms) {
     rt_wait_mark(0, 0);
 }
 
+#ifndef VIZC_AMIGA
 /* ----------------------------------------------------------------------- heat map */
 /*
  * heat_map: an array<u8> with one byte per function, indexed by reflect_method.id. Programs built with --profile

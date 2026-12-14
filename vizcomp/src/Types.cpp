@@ -252,6 +252,10 @@ unsigned typeSize(const Type* t) {
     case TypeKind::DynArray: return 8 + refSize();
     case TypeKind::RawPtr: return refSize();
     case TypeKind::HashTable: return 8 + refSize();
+    case TypeKind::Mutex: return 8 + refSize();
+    case TypeKind::Semaphore: return 8 + 2 * refSize();
+    case TypeKind::Thread: case TypeKind::LockGuard: return refSize();
+    case TypeKind::File: case TypeKind::Dir: return refSize();
     case TypeKind::Pointer: return 2 * refSize();
     case TypeKind::Interface: return 2 * refSize();
     case TypeKind::Array: return static_cast<unsigned>(t->count * typeSize(t->elem));

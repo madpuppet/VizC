@@ -414,9 +414,11 @@ void IrGen::emitEntryPoint(bool takesArgs) {
     if (gAmiga) { // the runtime's main calls this, after setting up the heap and output
         if (takesArgs) out_ << "declare void @vizc_args_init(ptr)\ndeclare void @vizc_args_free(ptr)\n";
         out_ << "define dso_local i32 @vizc_start() {\nentry:\n";
+        if (usesSync_) out_ << "  call void @vizc_threads_init()\n";
         if (takesArgs) out_ << "  %args = alloca %vizc.arr\n  call void @vizc_args_init(ptr %args)\n  %code = call i32 @main(ptr %args)\n"
                                "  call void @vizc_args_free(ptr %args)\n";
         else out_ << "  %code = call i32 @main()\n";
+        if (usesSync_) out_ << "  call void @vizc_threads_wait()\n"; // threads still running finish first
         if (usesNew_ && debug_) out_ << "  call void @vizc_new_report()\n";
         out_ << "  ret i32 %code\n}\n";
         return;

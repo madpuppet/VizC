@@ -1,6 +1,6 @@
 /*
  * The VIZC runtime for --target amiga (EXPERIMENTAL): vizrt.c without its Windows parts, on AmigaOS's exec, dos and
- * graphics libraries. It's for any Amiga with Kickstart 1.3 or later. There are no threads, pipes or --profile.
+ * graphics libraries. It's for any Amiga with Kickstart 1.3 or later. There's no --profile.
  *
  * AmigaOS takes nothing back when a program ends, so the runtime does: memory, files, and the hardware if the program
  * still has it. That includes programs that end in exitProcess, a failed assert or a bad index.
@@ -13,6 +13,8 @@
 #include <graphics/gfxbase.h>
 #include <hardware/custom.h>
 #include <workbench/startup.h>
+#include <devices/timer.h>
+#include <exec/execbase.h>
 
 typedef signed char i8;
 typedef unsigned char u8;
@@ -27,10 +29,9 @@ struct DosLibrary* DOSBase;
 struct GfxBase* GfxBase;
 extern char* vizc_command; /* crt0.asm: the command line after the program's name, which ends in a newline */
 extern LONG vizc_command_size;
-void vizc_on_stack(void* top); /* stack.asm */
-__attribute__((noreturn)) void vizc_leave(void);
 static int rt_exit_code;
-static int rt_system_taken;
+static struct rt_task* volatile rt_system_taken; /* the thread that has the hardware */
+void system_give(void);
 
 void* memcpy(void*, const void*, unsigned long);
 void* memset(void*, int, unsigned long);
@@ -40,46 +41,21 @@ int memcmp(const void*, const void*, unsigned long);
 static struct Process* rt_process(void) { return (struct Process*)FindTask(0); }
 static void rt_set_ioerr(LONG error) { rt_process()->pr_Result2 = error; }
 
-/* Output is buffered, as each Write is a message to another task. While the program has the hardware nothing can be
-   written: what's printed waits for system_give, and anything past the buffer's end is lost. */
-static char rt_out[2048];
-static int rt_out_used;
-static BPTR rt_console; /* a window, for a program started from its icon that prints */
-static void rt_flush(void) {
-    if (!rt_out_used || rt_system_taken) return;
-    BPTR out = Output();
-    if (!out && !rt_process()->pr_CLI) {
-        if (!rt_console) rt_console = Open(DOSBase->dl_lib.lib_Version >= 36 ? "CON:0/20/640/180/VizC/CLOSE/WAIT" : "CON:0/20/640/180/VizC", MODE_NEWFILE);
-        out = rt_console;
-    }
-    if (out) Write(out, rt_out, rt_out_used);
-    rt_out_used = 0;
-}
-static void rt_write(const char* buf, unsigned long len) {
-    while (len--) {
-        if (rt_out_used == sizeof rt_out) rt_flush();
-        if (rt_out_used == sizeof rt_out) return;
-        if ((rt_out[rt_out_used++] = *buf++) == '\n') rt_flush();
-    }
-}
-
-void system_give(void);
-__attribute__((noreturn)) static void ExitProcess(u32 code) {
-    rt_exit_code = (int)code;
-    vizc_leave();
-}
-
 /* Every block is in a list, to be freed at the end. A block starts on 4 bytes. */
 typedef struct rt_block { struct rt_block *prev, *next; u32 size; } rt_block;
 static rt_block rt_blocks = {&rt_blocks, &rt_blocks, 0};
 static void* rt_alloc_mem(unsigned long bytes, u32 kind) {
-    rt_block* b = bytes < 0x7ffffff0 ? AllocMem(bytes + sizeof(rt_block), kind) : 0;
-    if (!b) return 0;
-    b->size = bytes + sizeof(rt_block);
-    b->prev = &rt_blocks;
-    b->next = rt_blocks.next;
-    b->next->prev = rt_blocks.next = b;
-    return b + 1;
+    if (bytes >= 0x7ffffff0) return 0;
+    Forbid();
+    rt_block* b = AllocMem(bytes + sizeof(rt_block), kind);
+    if (b) {
+        b->size = bytes + sizeof(rt_block);
+        b->prev = &rt_blocks;
+        b->next = rt_blocks.next;
+        b->next->prev = rt_blocks.next = b;
+    }
+    Permit();
+    return b ? b + 1 : 0;
 }
 #define GetProcessHeap() 0
 static void* HeapAlloc(int heap, u32 flags, unsigned long bytes) { /* 8: HEAP_ZERO_MEMORY */
@@ -87,29 +63,72 @@ static void* HeapAlloc(int heap, u32 flags, unsigned long bytes) { /* 8: HEAP_ZE
 }
 static int HeapFree(int heap, u32 flags, void* mem) {
     rt_block* b = (rt_block*)mem - 1;
+    Forbid();
     b->prev->next = b->next;
     b->next->prev = b->prev;
     FreeMem(b, b->size);
+    Permit();
     return 1;
 }
 static int HeapValidate(int heap, u32 flags, const void* mem) {
-    for (rt_block* b = rt_blocks.next; b != &rt_blocks; b = b->next)
-        if (b + 1 == mem) return 1;
-    return 0;
+    Forbid();
+    rt_block* b = rt_blocks.next;
+    while (b != &rt_blocks && b + 1 != mem) b = b->next;
+    Permit();
+    return b != &rt_blocks;
 }
 
-/* There's only one thread. */
-#define AcquireSRWLockExclusive(lock) ((void)(lock))
-#define ReleaseSRWLockExclusive(lock) ((void)(lock))
-#define __atomic_fetch_add(p, v, order) (*(p) += (v))
-#define __atomic_fetch_sub(p, v, order) (*(p) -= (v))
+static int CloseHandle(void* thread);
+#include "vizrt_threads_amiga.c"
 
-typedef struct vizc_pointer { void* object; const void* type; } vizc_pointer;
+/* Output is buffered, as each Write is a message to another task. While the program has the hardware nothing can be
+   written: what's printed waits for system_give, and anything past the buffer's end is lost. rt_out_lock guards it. */
+static char rt_out[2048];
+static int rt_out_used;
+static void* rt_out_lock;
+static BPTR rt_console; /* a window, for a program started from its icon that prints */
+static void rt_flush(void) {
+    if (!rt_out_used || rt_system_taken) return;
+    RT_HOLD;
+    struct Process* first = (struct Process*)rt_main.task; /* the others have no output of their own */
+    BPTR out = first->pr_COS;
+    if (!out && !first->pr_CLI) {
+        if (!rt_console) rt_console = Open(DOSBase->dl_lib.lib_Version >= 36 ? "CON:0/20/640/180/VizC/CLOSE/WAIT" : "CON:0/20/640/180/VizC", MODE_NEWFILE);
+        out = rt_console;
+    }
+    if (out) Write(out, rt_out, rt_out_used);
+    rt_out_used = 0;
+}
+static void rt_write(const char* buf, unsigned long len) {
+    AcquireSRWLockExclusive(&rt_out_lock);
+    while (len--) {
+        if (rt_out_used == sizeof rt_out) rt_flush();
+        if (rt_out_used == sizeof rt_out) break;
+        if ((rt_out[rt_out_used++] = *buf++) == '\n') rt_flush();
+    }
+    ReleaseSRWLockExclusive(&rt_out_lock);
+}
+
+/* Milliseconds, from a clock that ticks every 20. */
+i64 timer_now(void);
+static u64 GetTickCount64(void) { return (u64)timer_now() * 20; }
+
+/* Ends the program from any thread: the first one to call it gives the exit code. */
+__attribute__((noreturn)) static void ExitProcess(u32 code) {
+    Forbid();
+    if (!rt_exiting) rt_exit_code = (int)code;
+    rt_exiting = 1;
+    Permit();
+    rt_leave(rt_self());
+}
+
+/* A 68000 has no instructions for these that GCC knows. One CPU: it's enough that no other task runs in between. */
+#define __atomic_load_n(p, order) (*(volatile __typeof__(*(p))*)(p))
+#define __atomic_store_n(p, v, order) ((void)(*(volatile __typeof__(*(p))*)(p) = (v)))
+#define __atomic_fetch_add(p, v, order) ({ Forbid(); __typeof__(*(p)) old_ = *(p); *(p) = old_ + (v); Permit(); old_; })
+#define __atomic_fetch_sub(p, v, order) ({ Forbid(); __typeof__(*(p)) old_ = *(p); *(p) = old_ - (v); Permit(); old_; })
+
 #include "../vizrt.c"
-
-i32 cpu_count(void) { return 1; }
-void cpu_pause(void) {}
-void thread_yield(void) {}
 
 /* These are only filled in with --profile. */
 vizc_arr vizc_heat_map, vizc_profile_map, vizc_call_map, vizc_spike_map;
@@ -119,11 +138,11 @@ void clear_spikes(void) {}
 /* Ticks are 1/50 s, from dos.library's clock, which stops while the program has the hardware. */
 i64 timer_now(void) {
     struct DateStamp d;
+    RT_HOLD;
     DateStamp(&d);
     return ((i64)d.ds_Days * 1440 + d.ds_Minute) * 3000 + d.ds_Tick;
 }
 i64 timer_ticks_per_second(void) { return 50; }
-void sleep_ms(i32 ms) { if (ms > 0 && !rt_system_taken) Delay((ms + 19) / 20); }
 
 /* ------------------------------------------------------------------ command line */
 /* Spaces and tabs separate arguments unless they're in "double quotes", where AmigaDOS's escapes are *" for a quote,
@@ -167,9 +186,12 @@ void chip_free(void* mem) { if (mem) HeapFree(0, 0, mem); }
 static struct View* rt_view;
 static u16 rt_dma, rt_interrupts;
 
-/* Takes the display, the blitter and the interrupts from AmigaOS. All DMA is off. */
+/* Takes the display, the blitter and the interrupts from AmigaOS. All DMA is off. Other threads stop, unless this one
+   waits for them. */
 void system_take(void) {
     if (rt_system_taken) return;
+    RT_HOLD;
+    AcquireSRWLockExclusive(&rt_out_lock); /* no other thread is writing */
     if (!GfxBase) GfxBase = (struct GfxBase*)OpenLibrary("graphics.library", 0);
     rt_flush();
     rt_view = GfxBase->ActiView;
@@ -184,12 +206,14 @@ void system_take(void) {
     CUSTOM->intena = 0x7fff;
     CUSTOM->intreq = 0x7fff;
     CUSTOM->dmacon = 0x7fff;
-    rt_system_taken = 1;
+    rt_system_taken = rt_self();
+    ReleaseSRWLockExclusive(&rt_out_lock);
 }
 
 /* Gives them back, and shows AmigaOS's screen again. */
 void system_give(void) {
-    if (!rt_system_taken) return;
+    if (!rt_system_taken || rt_system_taken != rt_self()) return;
+    RT_HOLD;
     while (CUSTOM->dmaconr & 0x4000) {} /* the blitter's busy */
     for (int i = 0; i < 4; ++i) CUSTOM->aud[i].ac_vol = 0;
     CUSTOM->dmacon = 0x7fff;
@@ -205,12 +229,18 @@ void system_give(void) {
     LoadView(rt_view);
     WaitTOF();
     WaitTOF();
+    AcquireSRWLockExclusive(&rt_out_lock);
     rt_flush();
+    ReleaseSRWLockExclusive(&rt_out_lock);
 }
 
 /* -------------------------------------------------------------------------- the start */
 i32 vizc_start(void);
-void vizc_run(void) { rt_exit_code = vizc_start(); }
+static void rt_run(void* unused) {
+    rt_main.hold = 0;
+    i32 code = vizc_start();
+    if (!rt_exiting) rt_exit_code = code;
+}
 
 /* A program gets a 4 KB stack unless the user asks for more, so it runs on its own. */
 #ifndef VIZC_STACK
@@ -236,10 +266,22 @@ int main(void) {
         APTR lower = task->tc_SPLower, upper = task->tc_SPUpper;
         task->tc_SPLower = stack;
         task->tc_SPUpper = stack + VIZC_STACK;
-        vizc_on_stack(stack + VIZC_STACK);
+        APTR exceptCode = task->tc_ExceptCode, exceptData = task->tc_ExceptData;
+        OpenDevice("timer.device", UNIT_MICROHZ, &rt_timer.tr_node, 0);
+        rt_task_ready(&rt_main, task);
+        vizc_call(rt_run, 0, &rt_main.stack, stack + VIZC_STACK);
+        rt_main.leaving = 1;
+        rt_main.hold = 1;
         task->tc_SPLower = lower;
         task->tc_SPUpper = upper;
         system_give();
+        rt_threads_end();
+        SetExcept(0, rt_main.except);
+        task->tc_ExceptCode = exceptCode;
+        task->tc_ExceptData = exceptData;
+        FreeSignal(rt_main.wake_bit);
+        FreeSignal(rt_main.except_bit);
+        if (rt_timer.tr_node.io_Device) CloseDevice(&rt_timer.tr_node);
         rt_flush();
         if (rt_console) {
             if (DOSBase->dl_lib.lib_Version < 36) { /* the window goes as soon as it's closed */

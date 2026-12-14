@@ -220,8 +220,6 @@ bool Sema::resolveType(TypeRef& t, const char* context, bool allowVoid, bool all
         // It keeps its type, so that what uses it isn't an error too.
         if (why) diag_.error(t.loc, c->name + " isn't available with --target c64: " + why);
     }
-    if (gAmiga && named && (t.type->kind == TypeKind::Thread || t.type->kind == TypeKind::Mutex || t.type->kind == TypeKind::Semaphore))
-        diag_.error(t.loc, t.type->name + " isn't available with --target amiga: there are no threads");
     if (t.type->isString()) module_->usesStrings = true;
     if (t.type->isSync()) module_->usesSync = true;
     if (t.type->kind == TypeKind::Thread) module_->usesStrings = true; // start takes a name
@@ -3509,8 +3507,6 @@ void Sema::checkExprKind(ExprPtr& e) {
             break;
         }
         c.fn = it->second;
-        if (gAmiga && c.fn->isRuntime && c.callee.rfind("pipe_", 0) == 0)
-            diag_.error(c.loc, c.callee + " isn't available with --target amiga: there are no pipes");
         checkArgs(c.args, *c.fn, c.loc);
         c.type = c.fn->ret.type ? c.fn->ret.type : Type::i32();
         break;

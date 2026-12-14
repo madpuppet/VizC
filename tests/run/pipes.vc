@@ -2,8 +2,6 @@
 // fprint, file_write and file_close work on them; pipe_read takes what has arrived, pipe_available peeks, and
 // dir_open("\\\\.\\pipe\\") lists the machine's pipes. Must print exactly pipes.expected.
 
-extern u32 GetCurrentProcessId();
-
 // Reads one line (without its newline) from a pipe; false if the other end closed first.
 bool readLine(file &pipe, string &line)
 {
@@ -50,7 +48,7 @@ i32 main()
         i32 entry = 1;                       // a local called entry (every function's first block is %entry)
         print("entry {}\n", entry);
     };
-    string name = string.format("vizc-test-pipes-{}", GetCurrentProcessId());
+    string name = string.format("vizc-test-pipes-{}", thread_context.current().os_id);
     file missing;
     print("connect to a missing pipe: {}\n", pipe_connect(name, 0, missing));
 

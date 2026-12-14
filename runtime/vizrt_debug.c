@@ -375,7 +375,6 @@ static void dump_value(rt_dump* d, const u8* p, const vizc_reflect_type* t, i32 
         return;
     case RK_VOID: dump_text(d, "void"); return;
     case RK_ATOMIC: dump_value(d, p, t->itemType, depth); return;
-#ifndef VIZC_AMIGA
     case RK_MUTEX: {
         const vizc_mutex* m = (const vizc_mutex*)p;
         i32 owner = __atomic_load_n(&m->owner, __ATOMIC_RELAXED);
@@ -414,7 +413,6 @@ static void dump_value(rt_dump* d, const u8* p, const vizc_reflect_type* t, i32 
         dump_text(d, __atomic_load_n(&r->done, __ATOMIC_ACQUIRE) ? ", finished)" : ", running)");
         return;
     }
-#endif
     case RK_FUNCTION: {
         const vizc_fn* f = (const vizc_fn*)p;
         dump_text(d, "function ");

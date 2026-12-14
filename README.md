@@ -236,9 +236,9 @@ tools are the folder in `MadUAE-toolchain-windows-x64.zip`, from [MadUAE's relea
 (they come from [vscode-amiga-debug](https://github.com/BartmanAbyss/vscode-amiga-debug)), unpacked as `tools\m68k-amiga-elf` in
 the VizC folder (git ignores it), or anywhere else that the environment variable `VIZC_AMIGA` names.
 
-The whole language works, reflection, files and `lib/std` included, except for:
+The whole language works, reflection, files, threads, named pipes and `lib/std` included, except for:
 
-* threads, mutexes, semaphores, named pipes, `--profile`, `--run` and building a `.lib`. Using one is an error.
+* `--profile`, `--run` and building a `.lib`, which are errors.
 * Stack traces, which are empty.
 * Structs passed to or returned from C functions by value: pass references. C files can go on the command line.
 
@@ -248,6 +248,10 @@ Other differences:
   Windows. Files that hold numbers need their bytes put in order. A `rawptr` converts to and from `u32` too.
 * Floats and 64-bit integers are done in software, which is slow on a 68000, and bounds checks aren't free either. Use `i32`, `i16` and `u8`.
 * A program gets a 64 KB stack of its own. `-DVIZC_STACK=200000` on the command line changes it.
+* A thread is an AmigaOS process at the program's priority. They share one CPU, so they're for doing things side by side (loading while
+  something moves), not for going faster: `cpu_count()` is 1. Each has a 16 KB stack, which `-DVIZC_THREAD_STACK=40000` changes.
+* While the program has the hardware (`system_take`) its other threads stop, and waits with a time limit give up at once.
+* Named pipes are between VizC programs. They're public message ports called `VizC pipe <name>`.
 * Paths are AmigaDOS's, and `.` and `..` work in them too. AmigaDOS can't seek past the end of a file.
 * Memory, open files and the hardware go back to AmigaOS when the program ends, even by `exitProcess` or a bad index.
 
@@ -1644,7 +1648,7 @@ must appear in cdb's output; these are skipped if cdb (Windows SDK Debugging Too
 | `runtime/vizrt_fs_win32.c` | The filesystem functions for Windows, included by `vizrt.c` |
 | `runtime/vizrt_debug.c` | The debugging built-ins: `dump`, `stacktrace`, `assert`, `breakpoint`; included by `vizrt.c` |
 | `runtime/vizrt_inspect.c` | The live inspector's server (`--profile`) and `inspect(x)`; included by `vizrt.c` |
-| `runtime/amiga/` | The runtime for `--target amiga`: `vizrt.c` on AmigaOS, its files, startup code, software floating point and maths |
+| `runtime/amiga/` | The runtime for `--target amiga`: `vizrt.c` on AmigaOS, its files, threads, pipes, startup code, software floating point and maths |
 | `runtime/vizc.natvis` | How debuggers show VIZC's types, embedded in the PDB of builds with debug information |
 | `src/DebugInfo.cpp` | Debug information (`-g`): LLVM debug metadata for lines, variables and types |
 | `docs/debugging/` | Plans for debugging features, done and to come |

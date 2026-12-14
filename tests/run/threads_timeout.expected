@@ -1,0 +1,7 @@
+semaphore: false
+waited long enough: true
+join: false
+running: true
+join: true
+running: false
+slept 50 times

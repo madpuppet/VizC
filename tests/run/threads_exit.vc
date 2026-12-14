@@ -1,0 +1,50 @@
+// exit: 7
+// exitProcess on a thread ends the program, whatever the other threads are doing: busy, asleep, waiting for a semaphore,
+// for a mutex or for each other.
+struct Shared
+{
+    mutex held;
+    semaphore never;
+    semaphore started;
+    atomic<i32> turns;
+};
+
+struct Worker
+{
+    Shared &shared;
+
+    void busy() { shared.started.signal(); while (true) { shared.turns.add(1); }; };
+    void asleep() { shared.started.signal(); sleep_ms(1000000); print("woke\n"); };
+    void waiting() { shared.started.signal(); shared.never.wait(); print("signalled\n"); };
+    void locking() { shared.started.signal(); lock (shared.held) { print("locked\n"); }; };
+    void ending()
+    {
+        countup<i> 1..4 { shared.started.wait(); };
+        while (shared.turns.load() < 100) { thread_yield(); };
+        print("ending\n");
+        exitProcess(7);
+        print("not reached\n");
+    };
+};
+
+i32 main()
+{
+    Shared s;
+    Worker w = { s };
+    thread busy;
+    thread asleep;
+    thread waiting;
+    thread locking;
+    thread ending;
+    lock (s.held)
+    {
+        busy.start(w.busy);
+        asleep.start(w.asleep);
+        waiting.start(w.waiting);
+        locking.start(w.locking);
+        ending.start(w.ending);
+        u32 n = 0;
+        while (true) { n += 1; };
+    };
+    return 0;
+};
