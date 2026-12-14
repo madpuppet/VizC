@@ -1,0 +1,362 @@
+// A C64 sound demo of lib/c64.vc: the SID plays a three voice tune, and the screen shows what each voice is doing.
+//
+//   voice 1  bass    a sawtooth through the SID's resonant low pass filter, whose cutoff sweeps up and down
+//   voice 2  chords  a pulse wave arpeggio (a new chord note every frame) with its pulse width sweeping
+//   voice 3  lead    a triangle wave melody with vibrato; its oscillator is read back to draw the oscilloscope
+//
+// Each voice's row shows its waveform, note and loudness, the keyboard lights the notes being played in the voices' colours,
+// and the step bar follows the tune. It plays for ever. Build it with: vizcomp examples/c64/sound.vc --target c64
+
+import "c64.vc";
+
+// ------------------------------------------------------------------------------- the tune
+
+u8 frames_per_step = 6;                          // 16 steps to a bar, about 125 beats a minute
+u8 rest = 1;                                     // in lead: let the note go. 0: keep the last one going
+
+array<u8,8> chord_roots = { 33, 29, 36, 31, 33, 29, 31, 28 };       // Am F C G Am F G E, as bass notes
+array<u8,24> chord_notes =
+{
+    57, 60, 64,   53, 57, 60,   55, 60, 64,   55, 59, 62,
+    57, 60, 64,   53, 57, 60,   55, 59, 62,   56, 59, 64
+};
+array<u8,8> chord_letters = { 'A', 'F', 'C', 'G', 'A', 'F', 'G', 'E' };
+array<bool,8> chord_minor = { true, false, false, false, true, false, false, false };
+array<u8,8> bass_steps = { 0, 12, 0, 12, 0, 12, 7, 12 };          // added to the root, one every 2 steps
+
+array<u8,128> lead =
+{
+    64, 0, 0, 62,  64, 0, 60, 0,  57, 0, 0, 0,  60, 0, 62, 0,
+    65, 0, 0, 64,  65, 0, 64, 0,  62, 0, 0, 0,  60, 0, 57, 0,
+    64, 0, 0, 67,  64, 0, 62, 0,  60, 0, 0, 0,  55, 0, 60, 0,
+    62, 0, 0, 0,   59, 0, 62, 0,  67, 0, 0, 0,  1, 0, 0, 0,
+    57, 0, 60, 0,  64, 0, 67, 0,  65, 0, 64, 0,  62, 0, 60, 0,
+    60, 0, 0, 62,  60, 0, 57, 0,  53, 0, 0, 0,  57, 0, 60, 0,
+    62, 0, 0, 0,   67, 0, 0, 0,   65, 0, 64, 0,  62, 0, 59, 0,
+    59, 0, 0, 0,   56, 0, 0, 0,   59, 0, 62, 0,  64, 0, 1, 0
+};
+
+// ------------------------------------------------------------------------------- the screen
+
+array<u16,25> row_at;                            // where each row of the screen starts
+
+// A character of a literal as a screen code, for the upper and lower case character set that llvm-mos picks.
+u8 screen_code(u8 c)
+{
+    if (c >= 'a' && c <= 'z') { return c - 96; };
+    if (c == '@') { return 0; };
+    return c;
+};
+
+void text(u8 x, u8 y, string &s, colour c)
+{
+    u16 at = row_at[y] + cast<u16>(x);
+    iterate<i, ch> s
+    {
+        screen[at] = screen_code(ch);
+        colour_ram[at] = c;
+        at += 1;
+    };
+};
+
+void block(u8 x, u8 y, u8 code, colour c)
+{
+    u16 at = row_at[y] + cast<u16>(x);
+    screen[at] = code;
+    colour_ram[at] = c;
+};
+
+array<u8,12> note_letters = { 'C', 'C', 'D', 'D', 'E', 'F', 'F', 'G', 'G', 'A', 'A', 'B' };
+array<bool,12> note_sharp = { false, true, false, true, false, false, true, false, true, false, true, false };
+
+// A note as three characters, such as C#4 (48 is middle C).
+void note_name(u8 x, u8 y, u8 note, colour c)
+{
+    u8 octave = 0;
+    while (note >= 12) { note -= 12; octave += 1; };
+    block(x, y, note_letters[note], c);
+    if (note_sharp[note]) { block(x + 1, y, '#', c); } else { block(x + 1, y, '-', c); };
+    block(x + 2, y, '0' + octave, c);
+};
+
+u8 bar_x = 23;                                   // the loudness bars, 16 characters wide
+u8 solid = 160;                                  // a reversed space
+
+// Moves a bar from one length to another, redrawing only what changed.
+void bar(u8 y, u8 from, u8 to, colour c)
+{
+    while (from < to) { block(bar_x + from, y, solid, c); from += 1; };
+    while (from > to) { from -= 1; block(bar_x + from, y, solid, colour.dark_grey); };
+};
+
+// The keyboard: one column a semitone, from F2 to G#5.
+u8 key_first = 29;
+u8 key_last = 68;
+u8 key_y = 21;
+
+void key(u8 note, colour c)
+{
+    if (note < key_first || note > key_last) { return; };
+    u8 x = note - key_first;
+    block(x, key_y, solid, c);
+    block(x, key_y + 1, solid, c);
+};
+
+void key_off(u8 note)
+{
+    u8 n = note;
+    while (n >= 12) { n -= 12; };
+    if (note_sharp[n]) { key(note, colour.dark_grey); } else { key(note, colour.white); };
+};
+
+// The oscilloscope: rows 10 to 17, 16 levels (half a character each), one sample a column.
+u8 scope_top = 10;
+array<u8,40> samples;
+array<u16,40> scope_at;                          // where each column's dot is now
+volatile u8 spin;                                // counted in delays, so they aren't optimised away
+
+// Reads voice 3's oscillator 40 times, starting where its wave rises through the middle, a gap apart. The gap is longer
+// for lower notes, so about two cycles of the wave fill the screen.
+void sample_scope(u8 gap)
+{
+    u8 guard = 150;                              // longer than a cycle of the lowest lead note
+    while (sid.random >= 128 && guard > 0) { guard -= 1; };
+    guard = 150;
+    while (sid.random < 128 && guard > 0) { guard -= 1; };
+    countup<u8 i> 0..39
+    {
+        samples[i] = sid.random;
+        countup<u8 d> 0..gap { spin += 1; };
+    };
+};
+
+void draw_scope(u8 first, u8 last)
+{
+    countup<u8 i> first..last
+    {
+        u8 level = samples[i] >> 4;              // 0 to 15
+        u8 row = scope_top + 7 - (level >> 1);
+        u16 at = row_at[row] + cast<u16>(i);
+        u16 was = scope_at[i];
+        if (was != at) { screen[was] = 32; };
+        if ((level & 1) == 0) { screen[at] = 98; } else { screen[at] = 226; };   // the lower half block, or the upper
+        scope_at[i] = at;
+    };
+};
+
+// ------------------------------------------------------------------------------- the voices
+
+struct Voice
+{
+    u8 row;                                      // its line on the screen
+    colour ink;
+    u8 sustain;                                  // its envelope, for the loudness bar: 0 to 16
+    u8 note;
+    u8 shown_note = 255;
+    u8 key_note = 255;
+    u8 level;
+    u8 shown_level;
+    bool held;
+
+    // The SID's envelope can't be read back (except voice 3's), so the bar follows one like it: full at the start of a
+    // note, falling to the sustain level while it's held, then to nothing.
+    void step_level()
+    {
+        if (held) { if (level > sustain) { level -= 1; }; }
+        elif (level > 0) { level -= 1; };
+    };
+
+    void start(u8 n)
+    {
+        note = n;
+        level = 16;
+        held = true;
+    };
+
+    void draw()
+    {
+        if (note != shown_note) { note_name(18, row, note, ink); shown_note = note; };
+        if (level != shown_level) { bar(row, shown_level, level, ink); shown_level = level; };
+    };
+};
+
+array<Voice,3> voices;
+
+u16 vibrato(u16 f, u8 frame)
+{
+    u16 depth = f >> 7;
+    switch (frame & 7)
+    {
+        case 1, 3: return f + depth;
+        case 2: return f + depth + depth;
+        case 5, 7: return f - depth;
+        case 6: return f - depth - depth;
+    };
+    return f;
+};
+
+// ------------------------------------------------------------------------------- the demo
+
+i32 main()
+{
+    u16 at = 0;
+    countup<u8 r> 0..24 { row_at[r] = at; at += 40; };
+
+    vic.border = colour.black;
+    vic.background = colour.black;
+    clear_screen(colour.dark_grey);
+
+    text(10, 0, "VizC SID sound demo", colour.light_blue);
+    text(4, 1, "three voices, a filter and a scope", colour.grey);
+    text(3, 3, "voice   wave   note level", colour.grey);
+    text(1, 4, "1 bass", colour.light_red);
+    text(1, 5, "2 chords", colour.cyan);
+    text(1, 6, "3 lead", colour.light_green);
+    text(11, 4, "saw", colour.grey);
+    text(11, 5, "pulse", colour.grey);
+    text(11, 6, "tri", colour.grey);
+    text(3, 7, "filter  low pass", colour.grey);
+    text(1, 9, "voice 3's oscillator", colour.grey);
+    countup<u8 x> 0..39 { block(x, 18, 64, colour.dark_grey); };   // a horizontal line
+    text(1, 19, "bar", colour.grey);
+    text(8, 19, "chord", colour.grey);
+    countup<u8 x> 0..15 { block(bar_x + x, 19, 46, colour.dark_grey); };
+    countup<u8 y> 4..7 { countup<u8 x> 0..15 { block(bar_x + x, y, solid, colour.dark_grey); }; };
+    countup<u8 n> 29..68 { key_off(n); };
+    text(7, 23, "C3", colour.grey);
+    text(19, 23, "C4", colour.grey);
+    text(31, 23, "C5", colour.grey);
+
+    countup<u8 i> 0..39
+    {
+        scope_at[i] = row_at[scope_top + 3] + cast<u16>(i);
+        colour_ram[row_at[scope_top] + cast<u16>(i)] = colour.light_green;
+        countup<u8 y> 1..7 { colour_ram[row_at[scope_top + y] + cast<u16>(i)] = colour.light_green; };
+    };
+
+    voices[0] = { 4, colour.light_red, 8 };
+    voices[1] = { 5, colour.cyan, 6 };
+    voices[2] = { 6, colour.light_green, 11 };
+
+    sid_start(15);
+    sid_envelope(0, 0, 9, 8, 4);
+    sid_envelope(1, 0, 8, 5, 4);
+    sid_envelope(2, 3, 9, 11, 9);
+    sid.filter_control = 0xB1;                   // resonance 11, filtering voice 1
+    sid.volume = 0x1F;                           // low pass, full volume
+
+    u8 step = 0;                                 // 0 to 127: 8 bars of 16
+    u8 tick = 0;                                 // frames into the step
+    u8 frame = 0;
+    u8 held_frames = 0;                          // how long the lead note has been held, for its vibrato
+    u16 lead_frequency = 0;
+    u8 gap = 0;
+    u8 cutoff = 20;
+    bool opening = true;
+    u16 width = 1024;
+    bool widening = true;
+    u8 shown_cutoff = 0;
+    u8 shown_step = 0;
+    u8 shown_bar = 255;
+
+    while (true)
+    {
+        wait_frame();
+        frame += 1;
+
+        if (tick == 0)
+        {
+            u8 b = step >> 4;
+            u8 s = step & 15;
+            if ((s & 1) == 0)
+            {
+                u8 n = chord_roots[b] + bass_steps[s >> 1];
+                sid_play(0, sid_note(n), waveform.sawtooth);
+                voices[0].start(n);
+            };
+            if ((s & 3) == 0)
+            {
+                sid_play(1, sid_note(chord_notes[b * 3]), waveform.pulse);
+                voices[1].start(chord_notes[b * 3]);
+            };
+            u8 l = lead[step];
+            if (l == rest) { sid_release(2); voices[2].held = false; }
+            elif (l != 0)
+            {
+                lead_frequency = sid_note(l);
+                sid_play(2, lead_frequency, waveform.triangle);
+                voices[2].start(l);
+                held_frames = 0;
+                u16 target = 52429 / (lead_frequency >> 4);   // CPU cycles between samples for 2 cycles of the wave
+                gap = 0;
+                if (target > 60) { gap = cast<u8>((target - 60) / 16); };
+            };
+        };
+
+        // The arpeggio: a different note of the chord every frame.
+        u8 chord = (step >> 4) * 3 + frame % 3;
+        sid.voices[1].frequency = sid_note(chord_notes[chord]);
+        voices[1].note = chord_notes[chord];
+
+        // The pulse width and the filter's cutoff sweep up and down.
+        if (widening) { width += 24; if (width >= 3500) { widening = false; }; }
+        else { width -= 24; if (width <= 600) { widening = true; }; };
+        sid.voices[1].pulse_width = width;
+        if ((frame & 1) == 0)
+        {
+            if (opening) { cutoff += 1; if (cutoff >= 110) { opening = false; }; }
+            else { cutoff -= 1; if (cutoff <= 12) { opening = true; }; };
+            sid.filter_high = cutoff;
+        };
+
+        held_frames += 1;
+        if (voices[2].held && held_frames > 10) { sid.voices[2].frequency = vibrato(lead_frequency, frame); };
+
+        // What the screen shows.
+        countup<u8 v> 0..2
+        {
+            Voice &voice := voices[v];
+            voice.step_level();
+            if (voice.key_note != voice.note) { key_off(voice.key_note); };
+        };
+        countup<u8 v> 0..2
+        {
+            Voice &voice := voices[v];
+            voice.draw();
+            key(voice.note, voice.ink);
+            voice.key_note = voice.note;
+        };
+        u8 shown = cutoff >> 3;
+        if (shown > 16) { shown = 16; };
+        if (shown != shown_cutoff) { bar(7, shown_cutoff, shown, colour.light_blue); shown_cutoff = shown; };
+
+        u8 b = step >> 4;
+        if (b != shown_bar)
+        {
+            block(5, 19, '1' + b, colour.white);
+            block(14, 19, chord_letters[b], colour.white);
+            if (chord_minor[b]) { block(15, 19, screen_code('m'), colour.white); } else { block(15, 19, 32, colour.white); };
+            shown_bar = b;
+        };
+        u8 s = step & 15;
+        if (s != shown_step) { block(bar_x + shown_step, 19, 46, colour.dark_grey); shown_step = s; };
+        block(bar_x + s, 19, 81, colour.yellow);  // a ball
+
+        // Reading the oscillator and drawing it don't fit in one frame with the rest, so they take turns: a reading, then
+        // half the scope, the other half, and a frame to spare.
+        switch (frame & 3)
+        {
+            case 0: sample_scope(gap);
+            case 1: draw_scope(0, 19);
+            case 2: draw_scope(20, 39);
+        };
+
+        tick += 1;
+        if (tick == frames_per_step)
+        {
+            tick = 0;
+            step = (step + 1) & 127;
+        };
+    };
+    return 0;
+};
