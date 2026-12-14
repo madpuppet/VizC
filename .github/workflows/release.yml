@@ -38,7 +38,9 @@ jobs:
           & "$env:SystemRoot\System32\tar.exe" -a -c -f "build/release/vizc-$name-windows-x64.zip" -C build/stage vizc
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Pack the C64 and Amiga tools
-        run: ./tools/package_toolchains.ps1
+        run: |
+          try { ./tools/package_toolchains.ps1 2>&1 | Tee-Object -Variable log }
+          catch { "::error::$_ $($log -join ' | ')"; exit 1 } # shown on the run's page
       - name: Check that the zips work together
         run: |
           $root = 'build/stage/vizc'
