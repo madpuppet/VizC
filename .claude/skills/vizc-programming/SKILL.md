@@ -253,7 +253,7 @@ pointer p := s;            // the object, typed as Circle
   `new`, pointers, interfaces, threads, files or reflection. `print` takes plain `{}`s. Prefer `u8` and `u16`, loop indexes too.
 - `import "c64.vc";` has `vic`, `sid`, `cia1`, `cia2`, `screen`, `colour_ram`, `sprite_load/show/move/hide`, `joystick(2)`,
   `sid_start/envelope/play/release/note`, `wait_frame`, `put_char`, `peek`, `poke`. See `examples/c64/sprites.vc`.
-- `vizcomp game.vc --target amiga -o game` builds an AmigaDOS program for a 68000 (needs GCC in VizC's `tools\m68k-amiga-elf`). Everything works
+- `vizcomp game.vc --target amiga -o game` builds an AmigaDOS program (`-o game.adf`: a bootable floppy disk with it) for a 68000 (needs GCC in VizC's `tools\m68k-amiga-elf`). Everything works
   but `--profile`, stack traces, and C functions that take or return structs by value. Threads share one CPU, have 16 KB stacks
   (`-DVIZC_THREAD_STACK=n`) and stop while the program has the hardware. Big endian, 4-byte
   pointers, alignment at most 2. Floats and 64-bit integers are slow: prefer `i32`. `rawptr` casts to and from `u32` too.

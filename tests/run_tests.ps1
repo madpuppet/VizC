@@ -108,6 +108,21 @@ else {
         $bytes = [System.IO.File]::ReadAllBytes($program)
         if ($bytes[0] -ne 0 -or $bytes[1] -ne 0 -or $bytes[2] -ne 3 -or $bytes[3] -ne 0xF3) { $amigaBad += "${source}: not an AmigaDOS executable" }
     }
+    # -o x.adf: a floppy disk of 1760 blocks, whose first two add up to 0xFFFFFFFF (with the carries), or Kickstart won't boot it.
+    $disk = Invoke-Captured $VizComp @("$PSScriptRoot\run\hello.vc", "-o", "$out\amiga\hello.adf", "--target", "amiga")
+    if ($disk.ExitCode -ne 0) { $amigaBad += "hello.adf:`n$($disk.Err)" }
+    else {
+        $bytes = [System.IO.File]::ReadAllBytes("$out\amiga\hello.adf")
+        [uint64]$sum = 0
+        for ($i = 0; $i -lt 1024; $i += 4) {
+            $sum += [uint64]$bytes[$i] * 16777216 + [uint64]$bytes[$i + 1] * 65536 + [uint64]$bytes[$i + 2] * 256 + $bytes[$i + 3]
+            if ($sum -gt 4294967295) { $sum -= 4294967295 }
+        }
+        $text = [System.Text.Encoding]::ASCII.GetString($bytes)
+        if ($bytes.Length -ne 901120 -or $sum -ne 4294967295 -or -not $text.StartsWith("DOS`0") -or -not $text.Contains("`"hello`"`n")) { $amigaBad += "hello.adf: not a bootable disk" }
+    }
+    $disk = Invoke-Captured $VizComp @("$PSScriptRoot\run\hello.vc", "-o", "$out\amiga\windows.adf")
+    if ($disk.ExitCode -ne 2 -or $disk.Err -notmatch "needs --target amiga") { $amigaBad += "an .adf without --target amiga: got:`n$($disk.Err)" }
     if ($amigaBad) { Write-Host "FAIL amiga: $($amigaBad -join "`n")"; $fail = $true }
     else { Write-Host "ok   amiga (programs build into AmigaDOS executables)" }
 }

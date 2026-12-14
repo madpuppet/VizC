@@ -27,3 +27,4 @@ third_party/
 /examples/amiga/*
 !/examples/amiga/*.vc
 *.hunk
+*.adf

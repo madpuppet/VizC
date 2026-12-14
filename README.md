@@ -250,14 +250,16 @@ format, run from a Shell or an icon. (Without `-o` it's called `game` too: Amiga
 tools come from [vscode-amiga-debug](https://github.com/BartmanAbyss/vscode-amiga-debug), and `tools\setup_toolchains.ps1` installs
 them too.
 
-To run it in an emulator, put it in a folder with a text file `s\startup-sequence` that has the program's name in it (with Unix line endings), and use the folder as
-the Amiga's hard drive (in [MadUAE](https://github.com/madpuppet/MadUAE): Amiga > DH0 > Folder, with a Kickstart ROM). For example, from the VizC folder:
+With an output that ends in `.adf`, it makes a bootable floppy disk that runs the program. That's the quick way to try one in an emulator: insert
+the disk in DF0 and reset (in [MadUAE](https://github.com/madpuppet/MadUAE): Amiga > DF0, then Amiga > Hard Reset, with a Kickstart ROM).
 
 ```powershell
-mkdir build\amiga\s
-vizcomp examples\amiga\balls.vc --target amiga -o build\amiga\balls
-Set-Content build\amiga\s\startup-sequence "balls`n" -NoNewline
+vizcomp examples\amiga\balls.vc --target amiga -o balls.adf
 ```
+
+The disk holds the program, up to about 840 KB, and an `s/startup-sequence` that runs it. It has room for files the program writes. A folder can be
+the Amiga's hard drive instead (Amiga > DH0 > Folder): put the program in it, and a text file `s\startup-sequence`, with Unix line endings,
+that has the program's name in it.
 
 The whole language works, reflection, files, threads, named pipes and `lib/std` included, except for:
 
@@ -1673,6 +1675,7 @@ It stops when the program ends (exit code 0), after that many frames (2), or whe
 | `src/Sema.*` | Name and type resolution, implicit conversions, constant folding |
 | `src/IrGen.*` | Syntax tree → LLVM IR text |
 | `src/IrToC.*` | LLVM IR text → C, for `--target amiga` |
+| `src/AmigaDisk.*` | Bootable Amiga floppy images (`-o game.adf`) |
 | `src/Types.*` | Built-in and struct types |
 | `src/Dependencies.*` | The `.dep` file written beside each output, and the check of it that skips a build |
 | `src/Project.*` | `.vzp` project files: reading them, and building their targets |

@@ -7,11 +7,13 @@
 //   vizcomp a.vc [b.vc ...] -o mylib.lib     build a static library (the .vc files and the runtime)
 //   vizcomp a.vc ... --force                 ...even if nothing it's built from has changed
 //   vizcomp a.vc ... --target amiga          a program for an Amiga instead (or c64), see the README
+//   vizcomp a.vc ... --target amiga -o a.adf  ...on a floppy disk that runs it
 //   vizcomp game.vzp [target ...]            build targets of a project file (see Project.h)
 //
 // VIZC programs never link the C runtime. Each .vc file becomes a .ll file (in a temporary
 // folder unless --list is given), then clang compiles them with the VIZC runtime (runtime/vizrt.c) and links against
 // kernel32 only. The module that defines main also gets the exe's entry point.
+#include "AmigaDisk.h"
 #include "Dependencies.h"
 #include "IrGen.h"
 #include "IrToC.h"
@@ -55,7 +57,8 @@ static void usage() {
         "\n"
         "Options:\n"
         "  --target <name>     build for an Amiga (amiga) or a Commodore 64 (c64) instead of Windows. Experimental: see\n"
-        "                      the README for the tools they need and what isn't there\n"
+        "                      the README for the tools they need and what isn't there. -o <file>.adf makes an Amiga\n"
+        "                      floppy disk that runs the program\n"
         "  --list              keep the LLVM IR: writes <source>.ll next to the exe for each .vc file\n"
         "  --map               write the linker's map file, <exe>.map: sections, symbols, addresses, sizes\n"
         "  --debug             debug build: checks every use of a reference and reports an empty one\n"
@@ -583,6 +586,10 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "vizcomp: --target amiga has no --profile, --run or .lib output\n");
         return 2;
     }
+    if (!gAmiga && endsWith(output, ".adf")) {
+        std::fprintf(stderr, "vizcomp: an .adf is an Amiga's floppy disk, so it needs --target amiga\n");
+        return 2;
+    }
     if (gC64 && (gDebug || gDebugInfo || gProfile || run || endsWith(output, ".lib"))) {
         std::fprintf(stderr, "vizcomp: --target c64 has no --debug, -g, --profile, --run or .lib output\n");
         return 2;
@@ -787,10 +794,22 @@ int main(int argc, char** argv) {
         const std::string elf = gDebugInfo ? fs::path(output).replace_extension(".elf").string() : (tempDir / "program.elf").string();
         if (gDebugInfo) outputs.push_back(elf); // what a debugger reads, as MadUAE does
         cmd.insert(cmd.end(), {"-o", elf});
+        const bool disk = endsWith(output, ".adf"); // a floppy that runs the program, instead of the program by itself
+        const std::string program = disk ? (tempDir / "program").string() : output;
         if (timings.time(Link, [&] { return runCommand(cmd, verbose); }) != 0 ||
-            runCommand({(tools / "elf2hunk.exe").string(), elf, output, "-s"}, verbose) != 0) {
+            runCommand({(tools / "elf2hunk.exe").string(), elf, program, "-s"}, verbose) != 0) {
             std::fprintf(stderr, "vizcomp: building for the Amiga failed\n");
             return 1;
+        }
+        if (disk) {
+            try {
+                std::ifstream in(program, std::ios::binary);
+                const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                if (!writeFile(output, amigaDisk(bytes, fs::path(output).stem().string()))) return 2;
+            } catch (const std::exception& e) {
+                std::fprintf(stderr, "vizcomp: %s\n", e.what());
+                return 1;
+            }
         }
         writeDependencies(outputs);
         return 0;
