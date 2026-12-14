@@ -244,6 +244,12 @@ interfaces, threads, files and reflection are compile errors. `rawptr`s are 16 b
 `import "c64.vc";` ([lib/c64.vc](lib/c64.vc)) has the hardware: `vic`, `sid`, `cia1` and `cia2` registers as structs, `screen` and
 `colour_ram`, and functions for sprites, joysticks and notes. [examples/c64/sprites.vc](examples/c64/sprites.vc) uses most of it.
 
+[examples/c64/wizard](examples/c64/wizard/wizard.vc) is a whole game, Pots of Magic: a flip-screen platformer in ten rooms, where a
+wizard finds four pots of magic (fireballs, higher leaps, mending broken ladders and smashing cracked walls) to reach the maiden's
+cell, past goblins that shoot arrows and dragons. It moves the VIC to bank 3 for a character set of its own (the ROM's letters
+copied, and its tiles), multicolour sprites and SID sound effects. Its rooms, tiles and sprites are drawn as text in
+[make_data.py](examples/c64/wizard/make_data.py), which writes `wizard_data.vc`.
+
 ### Amiga (experimental)
 
 `vizcomp game.vc --target amiga -o game` builds a program for any Amiga with Kickstart 1.3 or later: a 68000, AmigaDOS's executable

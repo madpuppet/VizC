@@ -1,0 +1,1205 @@
+// Pots of Magic: a flip-screen platformer for the C64.
+//
+// A wizard searches ten rooms of a castle for four pots of magic. Each gives him something new: the red pot fireballs, the
+// blue pot higher leaps, the green pot mends broken ladders and the yellow pot makes fireballs smash cracked walls. With all
+// four the magic seal opens, and behind it is the exit door and the maiden he has come to rescue. Goblins shoot arrows and
+// dragons fly about, and touching either (or an arrow, or spikes) costs a life; a fireball destroys them.
+//
+// Joystick in port 2: left and right walk, up jumps or climbs a ladder, down climbs down one, and fire throws a fireball.
+//
+// The rooms, characters and sprites are drawn in make_data.py, which writes wizard_data.vc.
+// Build it with: vizcomp examples/c64/wizard/wizard.vc --target c64
+
+import "c64.vc";
+import "wizard_data.vc";
+
+// ------------------------------------------------------------------------------- memory
+//
+// The VIC looks at bank 3: the screen at 0xC000, the characters at 0xE000 and the sprites from 0xE800 (block 160). Those two are
+// RAM under the KERNAL ROM, which the CPU writes through. llvm-mos's stack grows down from 0xD000, well clear of them.
+
+volatile array<u8,1000> &vram := cast<rawptr>(0xC000);
+volatile array<u8,8> &sprite_ptrs := cast<rawptr>(0xC3F8);
+volatile array<u8,2048> &charset := cast<rawptr>(0xE000);
+volatile array<u8,2048> &sprite_ram := cast<rawptr>(0xE800);
+volatile array<u8,512> &char_rom := cast<rawptr>(0xD000);     // the ROM's letters, while it is switched in
+
+array<u16,25> row_at = {
+    0, 40, 80, 120, 160, 200, 240, 280, 320, 360, 400, 440, 480, 520, 560, 600, 640, 680, 720, 760, 800, 840, 880, 920, 960
+};
+array<u8,11> tile_row = { 0, 20, 40, 60, 80, 100, 120, 140, 160, 180, 200 };
+
+void setup_video()
+{
+    vic.control1 = vic.control1 & 0xEF;          // screen off while it's set up
+
+    // The ROM's first 64 characters (@, the letters, the digits and punctuation) become ours. While the character ROM is
+    // switched in the I/O chips are out of sight, so the KERNAL's timer interrupt is held off.
+    cia1.interrupts = 0x7F;
+    u8 pending = cia1.interrupts;
+    poke(1, peek(1) & 0xFB);
+    countup<u16 i> 0..511 { charset[i] = char_rom[i]; };
+    poke(1, peek(1) | 4);
+    cia1.interrupts = 0x81;
+
+    u16 tile_bytes = cast<u16>(tile_char_count) * 8;
+    countup<u16 i> 0..tile_bytes - 1 { charset[512 + i] = tile_char_bytes[i]; };
+    u16 sprite_total = cast<u16>(sprite_count) * 64;
+    countup<u16 i> 0..sprite_total - 1 { sprite_ram[i] = sprite_bytes[i]; };
+
+    cia2.direction_a = cia2.direction_a | 3;
+    cia2.port_a = cia2.port_a & 0xFC;            // bank 3, 0xC000 to 0xFFFF
+    vic.memory = 0x08;                           // the screen at the bank's start, the characters 0x2000 in
+    vic.border = colour.black;
+    vic.background = colour.black;
+    vic.sprite_multicolour = 0xFF;
+    vic.sprite_shared_colours[0] = colour.white;
+    vic.sprite_shared_colours[1] = colour.light_red;
+    vic.sprite_enable = 0;
+    vic.sprite_expand_x = 0;
+    vic.sprite_expand_y = 0;
+};
+
+void screen_on() { vic.control1 = vic.control1 | 0x10; };
+void screen_off() { vic.control1 = vic.control1 & 0xEF; };
+
+// ------------------------------------------------------------------------------- text
+
+u8 screen_code(u8 c)
+{
+    if (c >= 'a' && c <= 'z') { return c - 96; };
+    if (c >= 64 && c <= 95) { return c - 64; };
+    return c;
+};
+
+void put(u8 x, u8 y, u8 code, colour c)
+{
+    u16 at = row_at[y] + cast<u16>(x);
+    vram[at] = code;
+    colour_ram[at] = c;
+};
+
+void text(u8 x, u8 y, string &s, colour c)
+{
+    u16 at = row_at[y] + cast<u16>(x);
+    iterate<i, ch> s
+    {
+        vram[at] = screen_code(ch);
+        colour_ram[at] = c;
+        at += 1;
+    };
+};
+
+void centre(u8 y, string &s, colour c) { text(cast<u8>((40 - s.size()) / 2), y, s, c); };
+
+void clear_rows(u8 first, u8 last)
+{
+    u16 from = row_at[first];
+    u16 to = row_at[last] + 39;
+    countup<u16 i> from..to
+    {
+        vram[i] = 32;
+        colour_ram[i] = colour.black;
+    };
+};
+
+u8 message_time = 0;                             // frames until the message line clears
+
+void message(string &s, colour c)
+{
+    clear_rows(22, 22);
+    centre(22, s, c);
+    message_time = 220;
+};
+
+// ------------------------------------------------------------------------------- sprites
+
+void show(u8 n, spr image, colour c)
+{
+    sprite_ptrs[n] = cast<u8>(image);
+    vic.sprite_colours[n] = c;
+    vic.sprite_enable = vic.sprite_enable | sprite_bits[n];
+};
+
+void hide(u8 n) { vic.sprite_enable = vic.sprite_enable & ~sprite_bits[n]; };
+
+// x and y are a sprite's top left in the room, where 0, 0 is the screen's top left character.
+void place(u8 n, i16 x, i16 y)
+{
+    i16 sx = x + 24;
+    i16 sy = y + 50;
+    if (sx < 0 || sx > 343 || sy < 0 || sy > 249) { hide(n); return; };
+    sprite_move(n, cast<u16>(sx), cast<u8>(sy));
+};
+
+// ------------------------------------------------------------------------------- sound
+//
+// Voice 0: the wizard's jumps and death. Voice 1: fireballs and arrows. Voice 2: everything else, and the jingles.
+
+struct Sweep
+{
+    u16 frequency;
+    u16 step;
+    bool down;
+    u8 frames;
+};
+
+array<Sweep,3> sweeps;
+
+void sound(u8 v, waveform w, u16 frequency, u16 step, bool down, u8 frames, u8 attack_decay)
+{
+    sid.voices[v].attack_decay = attack_decay;
+    sid.voices[v].sustain_release = 0;
+    sid_play(v, frequency, w);
+    sweeps[v] = { frequency, step, down, frames };
+};
+
+// The jingles' notes, 0 ending each.
+array<u8,41> jingle_notes =
+{
+    60, 64, 67, 72, 67, 72, 76, 79, 0,                       // 0: a pot
+    48, 52, 55, 60, 55, 60, 64, 67, 72, 0,                   // 9: the start
+    55, 54, 53, 52, 51, 50, 49, 48, 0,                       // 19: game over
+    48, 52, 55, 60, 55, 60, 64, 67, 72, 72, 76, 79, 0        // 28: rescued (sid_note goes up to 83)
+};
+u8 jingle_at = 255;                              // the jingle's next note, 255 for none
+u8 jingle_wait = 0;
+
+void jingle(u8 first)
+{
+    jingle_at = first;
+    jingle_wait = 0;
+};
+
+void update_sound()
+{
+    countup<u8 v> 0..2
+    {
+        Sweep &s := sweeps[v];
+        if (s.frames > 0)
+        {
+            s.frames -= 1;
+            if (s.down) { s.frequency -= s.step; } else { s.frequency += s.step; };
+            sid.voices[v].frequency = s.frequency;
+            if (s.frames == 0) { sid_release(v); };
+        };
+    };
+    if (jingle_at != 255)
+    {
+        if (jingle_wait > 0) { jingle_wait -= 1; return; };
+        u8 note = jingle_notes[jingle_at];
+        if (note == 0)
+        {
+            jingle_at = 255;
+            sid_release(2);
+            return;
+        };
+        sweeps[2].frames = 0;
+        sid.voices[2].attack_decay = 0x09;
+        sid.voices[2].sustain_release = 0x00;
+        sid_play(2, sid_note(note), waveform.pulse);
+        jingle_at += 1;
+        jingle_wait = 4;
+    };
+};
+
+void sound_jump() { sound(0, waveform.triangle, 2600, 260, false, 10, 0x08); };
+void sound_fire() { sound(1, waveform.noise, 24000, 1600, true, 10, 0x08); };
+void sound_arrow() { sound(1, waveform.pulse, 9000, 500, true, 8, 0x06); };
+void sound_kill() { sound(2, waveform.noise, 7000, 250, true, 18, 0x0A); };
+void sound_crumble() { sound(2, waveform.noise, 3500, 80, true, 30, 0x0B); };
+void sound_death() { sound(0, waveform.triangle, 9000, 160, true, 50, 0x0C); };
+
+// ------------------------------------------------------------------------------- random numbers
+
+u8 seed = 0x5A;
+
+u8 random()
+{
+    u8 low = seed & 1;
+    seed = seed >> 1;
+    if (low != 0) { seed = seed ^ 0xB8; };
+    return seed;
+};
+
+// ------------------------------------------------------------------------------- the room
+
+array<u8,220> cur;                               // the room being played: its tiles, as they are now
+u8 room = 0;
+u8 pots = 0;                                     // the pots found: 1 fire, 2 leap, 4 mend, 8 blast
+array<u8,10> killed;                             // each room's enemies that are gone, a bit each
+array<u8,10> smashed;                            // each room's cracked walls that are gone, a bit each in their order
+bool open_west = false;                          // whether there's a room on each side
+bool open_east = false;
+bool open_north = false;
+bool open_south = false;
+
+bool has(u8 pot) { return (pots & pot) != 0; };
+bool all_pots() { return pots == 15; };
+
+bool solid(tile t)
+{
+    if (t == tile.brick || t == tile.platform || t == tile.cracked) { return true; };
+    if (t == tile.seal) { return !all_pots(); };
+    return false;
+};
+
+bool is_ladder(tile t) { return t == tile.ladder || (t == tile.broken_ladder && has(4)); };
+
+// The tile at a pixel of the room. Off the edge the room's edge carries on into the next room, or is wall if there's none.
+tile tile_at(i16 x, i16 y)
+{
+    u8 tx = 0;
+    u8 ty = 0;
+    if (x < 0) { if (!open_west) { return tile.brick; }; }
+    elif (x >= 320) { if (!open_east) { return tile.brick; }; tx = 19; }
+    else { tx = cast<u8>(x >> 4); };
+    if (y < 0) { if (!open_north) { return tile.brick; }; }
+    elif (y >= 176) { if (!open_south) { return tile.brick; }; ty = 10; }
+    else { ty = cast<u8>(y >> 4); };
+    return cast<tile>(cur[tile_row[ty] + tx]);
+};
+
+colour pot_colour(tile t)
+{
+    switch (t)
+    {
+    case tile.pot_fire: return colour.red;
+    case tile.pot_leap: return colour.light_blue;
+    case tile.pot_mend: return colour.light_green;
+    default: return colour.yellow;
+    };
+};
+
+// Draws a tile's 4 characters with the top left at character x, y.
+void put_tile(u8 x, u8 y, tile t, colour c)
+{
+    u16 at = row_at[y] + cast<u16>(x);
+    u8 first = cast<u8>(t) * 4;
+    vram[at] = tile_chars[first];
+    vram[at + 1] = tile_chars[first + 1];
+    vram[at + 40] = tile_chars[first + 2];
+    vram[at + 41] = tile_chars[first + 3];
+    colour_ram[at] = c;
+    colour_ram[at + 1] = c;
+    colour_ram[at + 40] = c;
+    colour_ram[at + 41] = c;
+};
+
+void set_colour(u16 at, colour c)
+{
+    colour_ram[at] = c;
+    colour_ram[at + 1] = c;
+    colour_ram[at + 40] = c;
+    colour_ram[at + 41] = c;
+};
+
+// Torches flicker, the seal shimmers and pots sparkle: up to 16 of them a room.
+array<u16,16> anim_at;                           // where it is on the screen
+array<u8,16> anim_cell;                          // and in cur
+array<tile,16> anim_tile;
+u8 anim_count = 0;
+
+void draw_tile(u8 tx, u8 ty)
+{
+    tile t = cast<tile>(cur[tile_row[ty] + tx]);
+    colour c = colour.white;
+    switch (t)
+    {
+    case tile.empty:
+        if (room_outside[room])
+        {
+            u16 at = row_at[ty * 2] + cast<u16>(tx * 2);
+            vram[at] = 32;
+            vram[at + 1] = 32;
+            vram[at + 40] = 32;
+            vram[at + 41] = 32;
+            return;
+        };
+        c = room_back[room];
+    case tile.brick: c = room_brick[room];
+    case tile.platform: c = room_platform[room];
+    case tile.ladder: c = colour.orange;
+    case tile.broken_ladder:
+        if (has(4)) { t = tile.ladder; c = colour.orange; } else { c = colour.brown; };
+    case tile.cracked: c = colour.light_grey;
+    case tile.spikes: c = colour.light_grey;
+    case tile.seal:
+        if (all_pots())
+        {
+            cur[tile_row[ty] + tx] = cast<u8>(tile.empty);
+            draw_tile(tx, ty);
+            return;
+        };
+        c = colour.purple;
+    case tile.door_top, tile.door_bottom: c = colour.orange;
+    case tile.pot_fire, tile.pot_leap, tile.pot_mend, tile.pot_blast: c = pot_colour(t);
+    case tile.torch: c = colour.yellow;
+    case tile.window: c = colour.grey;
+    case tile.star: c = colour.grey;
+    };
+    put_tile(tx * 2, ty * 2, t, c);
+};
+
+void add_anim(u8 tx, u8 ty, tile t)
+{
+    if (anim_count == 16) { return; };
+    anim_at[anim_count] = row_at[ty * 2] + cast<u16>(tx * 2);
+    anim_cell[anim_count] = tile_row[ty] + tx;
+    anim_tile[anim_count] = t;
+    anim_count += 1;
+};
+
+array<colour,8> seal_colours = {
+    colour.purple, colour.blue, colour.light_blue, colour.cyan, colour.white, colour.cyan, colour.light_blue, colour.blue
+};
+
+void animate(u8 frame)
+{
+    if ((frame & 3) != 0) { return; };
+    u8 step = frame >> 2;
+    countup<u8 i> 0..15
+    {
+        if (i >= anim_count) { break; };
+        u16 at = anim_at[i];
+        tile t = anim_tile[i];
+        if (t == tile.torch)
+        {
+            if ((random() & 1) == 0) { set_colour(at, colour.yellow); } else { set_colour(at, colour.orange); };
+        }
+        elif (t == tile.seal)
+        {
+            if (all_pots()) { continue; };
+            set_colour(at, seal_colours[(step + i) & 7]);
+        }
+        elif (cur[anim_cell[i]] == cast<u8>(t))  // a pot that's still there
+        {
+            if (((step + i) & 7) == 0) { set_colour(at, colour.white); } else { set_colour(at, pot_colour(t)); };
+        };
+    };
+};
+
+void draw_room()
+{
+    anim_count = 0;
+    countup<u8 ty> 0..10
+    {
+        countup<u8 tx> 0..19
+        {
+            draw_tile(tx, ty);
+            tile t = cast<tile>(cur[tile_row[ty] + tx]);
+            if (t == tile.torch || t == tile.seal || (t >= tile.pot_fire && t <= tile.pot_blast)) { add_anim(tx, ty, t); };
+        };
+    };
+};
+
+// ------------------------------------------------------------------------------- the HUD
+
+void draw_pots()
+{
+    colour off = colour.dark_grey;
+    if (has(1)) { text(1, 23, "FIRE", colour.red); } else { text(1, 23, "FIRE", off); };
+    if (has(2)) { text(7, 23, "LEAP", colour.light_blue); } else { text(7, 23, "LEAP", off); };
+    if (has(4)) { text(13, 23, "MEND", colour.light_green); } else { text(13, 23, "MEND", off); };
+    if (has(8)) { text(19, 23, "BLAST", colour.yellow); } else { text(19, 23, "BLAST", off); };
+};
+
+u8 lives = 5;
+
+void draw_lives()
+{
+    text(31, 23, "LIVES", colour.light_grey);
+    put(37, 23, 48 + lives, colour.white);
+};
+
+void draw_hud()
+{
+    clear_rows(23, 24);
+    draw_pots();
+    draw_lives();
+    countup<u8 x> 0..39 { put(x, 22, 32, colour.black); };
+};
+
+// ------------------------------------------------------------------------------- the wizard
+
+i16 px = 0;                                      // the wizard's 10 x 20 box, its top left in the room's pixels
+i16 py = 0;
+i16 vy = 0;                                      // speed down, in 16ths of a pixel a frame
+i16 ysub = 0;
+bool facing_left = false;
+bool grounded = false;
+bool climbing = false;
+bool walking = false;
+u8 walk_count = 0;
+u8 invulnerable = 0;                             // frames left of blinking after coming back
+bool fire_held = false;
+
+i16 entry_x = 0;                                 // where the wizard came into this room, to come back to after a life is lost
+i16 entry_y = 0;
+bool entry_left = false;
+
+bool wall_at(i16 x)
+{
+    return solid(tile_at(x, py)) || solid(tile_at(x, py + 10)) || solid(tile_at(x, py + 19));
+};
+
+bool head_blocked() { return solid(tile_at(px, py - 1)) || solid(tile_at(px + 9, py - 1)); };
+
+bool on_ground()
+{
+    i16 fy = py + 20;
+    if (solid(tile_at(px, fy)) || solid(tile_at(px + 9, fy))) { return true; };
+    if ((fy & 15) == 0)                          // the top of a ladder holds him up too
+    {
+        i16 cx = px + 5;
+        if (is_ladder(tile_at(cx, fy)) && !is_ladder(tile_at(cx, fy - 1))) { return true; };
+    };
+    return false;
+};
+
+void start_climbing()
+{
+    climbing = true;
+    grounded = false;
+    vy = 0;
+    ysub = 0;
+    px = ((px + 5) >> 4) * 16 + 2;
+};
+
+void climb(bool up, bool down)
+{
+    i16 cx = px + 5;
+    countup<u8 n> 1..2
+    {
+        if (up)
+        {
+            if (head_blocked()) { return; };
+            py -= 1;
+            if (!is_ladder(tile_at(cx, py + 19)))    // off the top: standing on it
+            {
+                climbing = false;
+                grounded = true;
+                return;
+            };
+        }
+        elif (down)
+        {
+            if (solid(tile_at(cx, py + 20)))
+            {
+                climbing = false;
+                grounded = true;
+                return;
+            };
+            py += 1;
+            if (!is_ladder(tile_at(cx, py + 19)) && !is_ladder(tile_at(cx, py + 20)))
+            {
+                climbing = false;
+                return;
+            };
+        };
+    };
+};
+
+void fall()
+{
+    if (grounded)
+    {
+        vy = 0;
+        ysub = 0;
+        return;
+    };
+    vy += 6;
+    if (vy > 112) { vy = 112; };
+    i16 total = ysub + vy;
+    i16 move = total >> 4;
+    ysub = total - move * 16;
+    while (move > 0)
+    {
+        if (on_ground())
+        {
+            vy = 0;
+            ysub = 0;
+            break;
+        };
+        py += 1;
+        move -= 1;
+    };
+    while (move < 0)
+    {
+        if (head_blocked())
+        {
+            vy = 0;
+            ysub = 0;
+            break;
+        };
+        py -= 1;
+        move += 1;
+    };
+};
+
+// ------------------------------------------------------------------------------- fireballs and arrows
+
+struct Shot
+{
+    bool on;
+    i16 x;                                       // the sprite's top left
+    i16 y;
+    bool left;
+};
+
+Shot fireball;
+array<Shot,2> arrows;                            // sprites 6 and 7
+
+// ------------------------------------------------------------------------------- enemies
+
+struct Foe
+{
+    u8 kind;                                     // 0 none, 1 goblin, 2 dragon, 3 maiden
+    i16 x;                                       // the sprite's top left
+    i16 y;
+    i16 home_y;
+    bool left;
+    u8 timer;
+    u8 dying;                                    // frames of the puff of smoke it leaves
+};
+
+array<Foe,4> foes;                               // sprites 2 to 5
+array<i8,16> bob = { 0, 1, 2, 3, 4, 4, 3, 2, 0, -1, -2, -3, -4, -4, -3, -2 };
+
+bool overlap(i16 ax, i16 ay, i16 aw, i16 ah, i16 bx, i16 by, i16 bw, i16 bh)
+{
+    return ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah;
+};
+
+// The box that hurts, of a goblin or dragon.
+bool foe_hits(Foe &f, i16 x, i16 y, i16 w, i16 h)
+{
+    if (f.kind == 1) { return overlap(f.x + 6, f.y + 3, 12, 18, x, y, w, h); };
+    if (f.kind == 2) { return overlap(f.x + 2, f.y + 6, 20, 9, x, y, w, h); };
+    return false;
+};
+
+bool ground_for_goblin(i16 x, i16 y)
+{
+    tile t = tile_at(x, y);
+    return solid(t) || is_ladder(t);
+};
+
+void fire_arrow(Foe &f)
+{
+    countup<u8 i> 0..1
+    {
+        Shot &a := arrows[i];
+        if (!a.on)
+        {
+            a.on = true;
+            a.left = f.left;
+            if (f.left) { a.x = f.x - 8; } else { a.x = f.x + 8; };
+            a.y = f.y + 3;
+            sound_arrow();
+            return;
+        };
+    };
+};
+
+void update_goblin(Foe &f, u8 frame)
+{
+    if ((frame & 3) != 0)
+    {
+        i16 front = f.x + 18;
+        if (f.left) { front = f.x + 5; };
+        bool blocked = front < 1 || front > 318 || solid(tile_at(front, f.y + 10)) || solid(tile_at(front, f.y + 19)) ||
+                       !ground_for_goblin(front, f.y + 21);
+        if (blocked) { f.left = !f.left; }
+        elif (f.left) { f.x -= 1; }
+        else { f.x += 1; };
+    };
+    if (f.timer > 0)
+    {
+        f.timer -= 1;
+        return;
+    };
+    // He shoots when the wizard is level with him and not too far off, turning to face him first.
+    i16 dy = py + 10 - (f.y + 12);
+    i16 dx = px + 5 - (f.x + 12);
+    if (dy > -12 && dy < 12 && dx > -160 && dx < 160 && invulnerable == 0)
+    {
+        f.left = dx < 0;
+        fire_arrow(f);
+        f.timer = 60 + (random() & 63);
+    };
+};
+
+void update_dragon(Foe &f, u8 frame, u8 n)
+{
+    i16 front = f.x + 23;
+    if (f.left) { front = f.x; };
+    if (front < 0 || front > 319 || solid(tile_at(front, f.y + 10))) { f.left = !f.left; }
+    elif (f.left) { f.x -= 1; }
+    else { f.x += 1; };
+    f.y = f.home_y + cast<i16>(bob[((frame >> 2) + n * 4) & 15]);
+};
+
+void update_foes(u8 frame)
+{
+    countup<u8 n> 0..3
+    {
+        Foe &f := foes[n];
+        u8 sprite = 2 + n;
+        if (f.dying > 0)
+        {
+            f.dying -= 1;
+            if (f.dying == 0)
+            {
+                f.kind = 0;
+                hide(sprite);
+            }
+            else { show(sprite, spr.poof, colour.yellow); place(sprite, f.x, f.y); };
+            continue;
+        };
+        switch (f.kind)
+        {
+        case 0: continue;
+        case 1:
+            update_goblin(f, frame);
+            bool step = ((frame >> 3) & 1) == 0;
+            if (f.left) { if (step) { show(sprite, spr.gob_l1, colour.green); } else { show(sprite, spr.gob_l2, colour.green); }; }
+            else { if (step) { show(sprite, spr.gob_r1, colour.green); } else { show(sprite, spr.gob_r2, colour.green); }; };
+        case 2:
+            update_dragon(f, frame, n);
+            bool flap = ((frame >> 3) & 1) == 0;
+            if (f.left) { if (flap) { show(sprite, spr.dragon_l1, colour.orange); } else { show(sprite, spr.dragon_l2, colour.orange); }; }
+            else { if (flap) { show(sprite, spr.dragon_r1, colour.orange); } else { show(sprite, spr.dragon_r2, colour.orange); }; };
+        case 3:
+            if (((frame >> 5) & 1) == 0) { show(sprite, spr.maiden1, colour.yellow); } else { show(sprite, spr.maiden2, colour.yellow); };
+        };
+        place(sprite, f.x, f.y);
+    };
+};
+
+void kill_foe(u8 n)
+{
+    Foe &f := foes[n];
+    f.dying = 16;
+    killed[room] = killed[room] | sprite_bits[n];
+    sound_kill();
+};
+
+// ------------------------------------------------------------------------------- loading a room
+
+void load_room(u8 n)
+{
+    room = n;
+    u8 column = room_column[n];
+    u8 row = room_row[n];
+    open_west = column > 0 && room_map[row * 4 + column - 1] != 255;
+    open_east = column < 3 && room_map[row * 4 + column + 1] != 255;
+    open_north = row > 0 && room_map[(row - 1) * 4 + column] != 255;
+    open_south = row < 2 && room_map[(row + 1) * 4 + column] != 255;
+
+    u16 from = cast<u16>(n) * 220;
+    u8 cracks = 0;
+    countup<u8 i> 0..219
+    {
+        tile t = cast<tile>(room_tiles[from + cast<u16>(i)]);
+        if (t >= tile.pot_fire && t <= tile.pot_blast)
+        {
+            if (has(sprite_bits[cast<u8>(t) - cast<u8>(tile.pot_fire)])) { t = tile.empty; };
+        }
+        elif (t == tile.cracked)
+        {
+            if ((smashed[n] & sprite_bits[cracks & 7]) != 0) { t = tile.empty; };
+            cracks += 1;
+        };
+        cur[i] = cast<u8>(t);
+    };
+
+    fireball.on = false;
+    countup<u8 i> 0..1 { arrows[i].on = false; };
+    countup<u8 i> 0..3
+    {
+        Foe &f := foes[i];
+        u8 at = n * 4 + i;
+        f.kind = room_enemy_kind[at];
+        if ((killed[n] & sprite_bits[i]) != 0) { f.kind = 0; };
+        f.x = cast<i16>(room_enemy_x[at]) * 16 - 4;
+        f.y = cast<i16>(room_enemy_y[at]) * 16 - 5;
+        f.home_y = f.y;
+        f.left = (i & 1) == 0;
+        f.timer = 50 + i * 20;
+        f.dying = 0;
+    };
+    countup<u8 s> 1..7 { hide(s); };
+
+    screen_off();
+    draw_room();
+    clear_rows(22, 22);
+    clear_rows(24, 24);
+    room_name(room, 1, 24, colour.light_grey);
+    draw_pots();
+    screen_on();
+
+    if (room == 8 && !all_pots()) { message("THE SEAL NEEDS ALL FOUR POTS OF MAGIC", colour.purple); };
+};
+
+// Which cracked wall this is in its room, counting from the top left.
+u8 crack_number(u8 at)
+{
+    u16 from = cast<u16>(room) * 220;
+    u8 count = 0;
+    countup<u8 i> 0..219
+    {
+        if (i == at) { break; };
+        if (room_tiles[from + cast<u16>(i)] == cast<u8>(tile.cracked)) { count += 1; };
+    };
+    return count;
+};
+
+void smash(u8 tx, u8 ty)
+{
+    // The whole wall crumbles, up and down from where the fireball hit.
+    u8 top = ty;
+    while (top > 0 && cur[tile_row[top - 1] + tx] == cast<u8>(tile.cracked)) { top -= 1; };
+    u8 y = top;
+    while (y <= 10 && cur[tile_row[y] + tx] == cast<u8>(tile.cracked))
+    {
+        u8 at = tile_row[y] + tx;
+        smashed[room] = smashed[room] | sprite_bits[crack_number(at) & 7];
+        cur[at] = cast<u8>(tile.empty);
+        draw_tile(tx, y);
+        y += 1;
+    };
+    sound_crumble();
+};
+
+// ------------------------------------------------------------------------------- the game
+
+enum state : u8 { playing, dying, won, over };
+state game = state.playing;
+u8 state_time = 0;
+
+void collect(u8 at, tile t)
+{
+    cur[at] = cast<u8>(tile.empty);
+    draw_tile(at % 20, at / 20);
+    u8 bit = sprite_bits[cast<u8>(t) - cast<u8>(tile.pot_fire)];
+    pots = pots | bit;
+    draw_pots();
+    jingle(0);
+    if (all_pots()) { message("ALL FOUR POTS! THE MAGIC SEAL IS BROKEN", colour.white); return; };
+    switch (t)
+    {
+    case tile.pot_fire: message("THE RED POT: PRESS FIRE FOR FIREBALLS", colour.red);
+    case tile.pot_leap: message("THE BLUE POT: YOU CAN LEAP HIGHER", colour.light_blue);
+    case tile.pot_mend: message("THE GREEN POT: BROKEN LADDERS MEND", colour.light_green);
+    default: message("THE YELLOW POT: FIREBALLS SMASH CRACKS", colour.yellow);
+    };
+};
+
+// What the wizard is touching at a point of his box.
+void touch(i16 x, i16 y)
+{
+    if (x < 0 || x >= 320 || y < 0 || y >= 176) { return; };
+    u8 at = tile_row[cast<u8>(y >> 4)] + cast<u8>(x >> 4);
+    tile t = cast<tile>(cur[at]);
+    if (t >= tile.pot_fire && t <= tile.pot_blast) { collect(at, t); }
+    elif (t == tile.door_top || t == tile.door_bottom)
+    {
+        game = state.won;
+        state_time = 0;
+    }
+    elif (t == tile.spikes && (y & 15) >= 9 && invulnerable == 0)
+    {
+        game = state.dying;
+        state_time = 0;
+    };
+};
+
+void lose_life()
+{
+    game = state.dying;
+    state_time = 0;
+    sound_death();
+};
+
+void update_fireball()
+{
+    if (!fireball.on) { return; };
+    countup<u8 n> 1..2                           // 4 pixels a frame, in 2 steps so nothing thin is missed
+    {
+        if (fireball.left) { fireball.x -= 2; } else { fireball.x += 2; };
+        i16 hx = fireball.x + 17;
+        if (fireball.left) { hx = fireball.x + 2; };
+        i16 hy = fireball.y + 10;
+        if (hx < 0 || hx >= 320)
+        {
+            fireball.on = false;
+            return;
+        };
+        tile t = tile_at(hx, hy);
+        if (solid(t))
+        {
+            if (t == tile.cracked && has(8)) { smash(cast<u8>(hx >> 4), cast<u8>(hy >> 4)); };
+            fireball.on = false;
+            return;
+        };
+        countup<u8 i> 0..3
+        {
+            Foe &f := foes[i];
+            if (f.dying == 0 && foe_hits(f, fireball.x + 2, fireball.y + 6, 16, 9))
+            {
+                kill_foe(i);
+                fireball.on = false;
+                return;
+            };
+        };
+        countup<u8 i> 0..1
+        {
+            Shot &a := arrows[i];
+            if (a.on && overlap(a.x + 2, a.y + 9, 20, 3, fireball.x + 2, fireball.y + 6, 16, 9))
+            {
+                a.on = false;
+                fireball.on = false;
+                return;
+            };
+        };
+    };
+};
+
+void update_arrows()
+{
+    countup<u8 i> 0..1
+    {
+        Shot &a := arrows[i];
+        if (!a.on) { continue; };
+        if (a.left) { a.x -= 3; } else { a.x += 3; };
+        i16 hx = a.x + 21;
+        if (a.left) { hx = a.x + 2; };
+        if (hx < 0 || hx >= 320 || solid(tile_at(hx, a.y + 10))) { a.on = false; }
+        elif (invulnerable == 0 && overlap(a.x + 2, a.y + 9, 20, 3, px, py, 10, 20))
+        {
+            a.on = false;
+            lose_life();
+        };
+    };
+};
+
+void enter(i16 dx, i16 dy)
+{
+    u8 column = cast<u8>(cast<i16>(room_column[room]) + dx);
+    u8 row = cast<u8>(cast<i16>(room_row[room]) + dy);
+    load_room(room_map[row * 4 + column]);
+    entry_x = px;
+    entry_y = py;
+    entry_left = facing_left;
+};
+
+void update_wizard(u8 frame)
+{
+    joy j = joystick(2);
+    bool up = cast<bool>(j & joy.up);
+    bool down = cast<bool>(j & joy.down);
+    bool lft = cast<bool>(j & joy.left);
+    bool rgt = cast<bool>(j & joy.right);
+    bool fire = cast<bool>(j & joy.fire);
+    walking = false;
+
+    if (fire && !fire_held && has(1) && !fireball.on)
+    {
+        fireball.on = true;
+        fireball.left = facing_left;
+        if (facing_left) { fireball.x = px - 14; } else { fireball.x = px; };
+        fireball.y = py - 4;
+        sound_fire();
+    };
+    fire_held = fire;
+
+    if (climbing && (lft || rgt) && !up && !down)
+    {
+        climbing = false;                        // step off the ladder
+        grounded = on_ground();
+    };
+
+    if (climbing) { climb(up, down); }
+    else
+    {
+        u8 steps = 1 + (frame & 1);              // one and a half pixels a frame
+        if (lft)
+        {
+            facing_left = true;
+            walking = true;
+            countup<u8 s> 1..steps { if (!wall_at(px - 1)) { px -= 1; }; };
+        }
+        elif (rgt)
+        {
+            facing_left = false;
+            walking = true;
+            countup<u8 s> 1..steps { if (!wall_at(px + 10)) { px += 1; }; };
+        };
+        grounded = on_ground();
+        if (grounded)
+        {
+            i16 cx = px + 5;
+            if (up && (is_ladder(tile_at(cx, py + 19)) || is_ladder(tile_at(cx, py + 4)))) { start_climbing(); }
+            elif (down && is_ladder(tile_at(cx, py + 20))) { start_climbing(); }
+            elif (up)
+            {
+                if (has(2)) { vy = -130; } else { vy = -104; };
+                grounded = false;
+                sound_jump();
+            };
+        };
+        if (!climbing) { fall(); };
+    };
+
+    if (walking) { walk_count += 1; } else { walk_count = 0; };
+
+    // Off an edge, into the next room.
+    if (px + 5 < 0) { px += 320; enter(-1, 0); }
+    elif (px + 5 >= 320) { px -= 320; enter(1, 0); }
+    elif (py + 10 < 0) { py += 176; enter(0, -1); }
+    elif (py + 10 >= 176) { py -= 176; enter(0, 1); };
+
+    touch(px + 1, py + 2);
+    touch(px + 8, py + 2);
+    touch(px + 1, py + 19);
+    touch(px + 8, py + 19);
+    touch(px + 5, py + 10);
+    if (game != state.playing)
+    {
+        if (game == state.dying) { sound_death(); };
+        return;
+    };
+
+    if (invulnerable > 0) { invulnerable -= 1; }
+    else
+    {
+        countup<u8 i> 0..3
+        {
+            Foe &f := foes[i];
+            if (f.dying == 0 && foe_hits(f, px, py, 10, 20))
+            {
+                lose_life();
+                return;
+            };
+        };
+    };
+};
+
+void draw_wizard(u8 frame)
+{
+    spr image = spr.wiz_r;
+    if (climbing)
+    {
+        if (((py >> 3) & 1) == 0) { image = spr.wiz_climb1; } else { image = spr.wiz_climb2; };
+    }
+    else
+    {
+        u8 step = 0;
+        if (walking && grounded) { step = 1 + ((walk_count >> 3) & 1); };
+        image = cast<spr>(cast<u8>(spr.wiz_r) + step);
+        if (facing_left) { image = cast<spr>(cast<u8>(spr.wiz_l) + step); };
+    };
+    colour robe = colour.light_blue;
+    if (has(1)) { robe = colour.purple; };
+    if (game == state.dying) { robe = cast<colour>(frame & 15); };
+    if (invulnerable > 0 && (frame & 4) != 0) { hide(0); }
+    else
+    {
+        show(0, image, robe);
+        place(0, px - 7, py - 1);
+    };
+
+    if (fireball.on)
+    {
+        if ((frame & 2) == 0) { show(1, spr.fire1, colour.yellow); } else { show(1, spr.fire2, colour.yellow); };
+        place(1, fireball.x, fireball.y);
+    }
+    else { hide(1); };
+
+    countup<u8 i> 0..1
+    {
+        Shot &a := arrows[i];
+        if (a.on)
+        {
+            if (a.left) { show(6 + i, spr.arrow_l, colour.grey); } else { show(6 + i, spr.arrow_r, colour.grey); };
+            place(6 + i, a.x, a.y);
+        }
+        else { hide(6 + i); };
+    };
+};
+
+// ------------------------------------------------------------------------------- screens
+
+void wait_for_fire()
+{
+    while (cast<bool>(joystick(2) & joy.fire)) { wait_frame(); update_sound(); };
+    u8 frame = 0;
+    while (!cast<bool>(joystick(2) & joy.fire))
+    {
+        wait_frame();
+        update_sound();
+        frame += 1;
+        if ((frame & 31) == 0) { centre(22, "PRESS FIRE TO START", colour.white); }
+        elif ((frame & 31) == 16) { centre(22, "PRESS FIRE TO START", colour.dark_grey); };
+        seed += 1;
+    };
+};
+
+void border_box()
+{
+    countup<u8 x> 0..19
+    {
+        put_tile(x * 2, 0, tile.brick, colour.red);
+        put_tile(x * 2, 18, tile.brick, colour.red);
+    };
+};
+
+void title_screen()
+{
+    countup<u8 s> 0..7 { hide(s); };
+    screen_off();
+    clear_rows(0, 24);
+    border_box();
+    centre(3, "P O T S   O F   M A G I C", colour.yellow);
+    centre(5, "A WICKED SPELL HAS LOCKED THE MAIDEN", colour.light_grey);
+    centre(6, "IN A CELL DEEP BELOW THE CASTLE.", colour.light_grey);
+    centre(7, "FIND THE FOUR POTS OF MAGIC TO", colour.light_grey);
+    centre(8, "BREAK THE SEAL AND SET HER FREE.", colour.light_grey);
+    put_tile(6, 10, tile.pot_fire, colour.red);
+    text(10, 11, "RED POT     FIREBALLS", colour.red);
+    put_tile(6, 12, tile.pot_leap, colour.light_blue);
+    text(10, 13, "BLUE POT    HIGHER LEAPS", colour.light_blue);
+    put_tile(6, 14, tile.pot_mend, colour.light_green);
+    text(10, 15, "GREEN POT   MEND LADDERS", colour.light_green);
+    put_tile(6, 16, tile.pot_blast, colour.yellow);
+    text(10, 17, "YELLOW POT  SMASH WALLS", colour.yellow);
+    centre(21, "BEWARE OF GOBLINS AND DRAGONS!", colour.orange);
+    centre(24, "JOYSTICK IN PORT 2", colour.grey);
+    screen_on();
+
+    show(0, spr.wiz_r, colour.purple);
+    place(0, 12, 123);
+    show(2, spr.gob_l1, colour.green);
+    place(2, 288, 123);
+    show(3, spr.dragon_l1, colour.orange);
+    place(3, 284, 10);
+    wait_for_fire();
+};
+
+void ending(bool rescued)
+{
+    countup<u8 s> 0..7 { hide(s); };
+    screen_off();
+    clear_rows(0, 24);
+    border_box();
+    if (rescued)
+    {
+        centre(6, "THE SEAL IS BROKEN AND", colour.yellow);
+        centre(8, "THE FAIR MAIDEN IS FREE!", colour.yellow);
+        centre(12, "WELL DONE, WIZARD.", colour.light_grey);
+        show(0, spr.wiz_r, colour.purple);
+        place(0, 132, 104);
+        show(2, spr.maiden1, colour.yellow);
+        place(2, 164, 104);
+        jingle(28);
+    }
+    else
+    {
+        centre(8, "G A M E   O V E R", colour.red);
+        centre(12, "THE MAIDEN WAITS FOR ANOTHER HERO.", colour.light_grey);
+        jingle(19);
+    };
+    screen_on();
+    countup<u8 t> 1..100 { wait_frame(); update_sound(); };
+    wait_for_fire();
+};
+
+void play()
+{
+    pots = 0;
+    lives = 5;
+    countup<u8 i> 0..9 { killed[i] = 0; smashed[i] = 0; };
+    game = state.playing;
+
+    clear_rows(0, 24);
+    draw_hud();
+    px = cast<i16>(start_x) * 16 + 3;
+    py = cast<i16>(start_y) * 16 - 4;
+    vy = 0;
+    ysub = 0;
+    facing_left = false;
+    climbing = false;
+    fireball.on = false;
+    invulnerable = 0;
+    fire_held = true;
+    load_room(start_room);
+    entry_x = px;
+    entry_y = py;
+    entry_left = false;
+    message("FIND THE FOUR POTS OF MAGIC!", colour.white);
+    jingle(9);
+
+    u8 frame = 0;
+    while (true)
+    {
+        wait_frame();
+        draw_wizard(frame);
+        update_sound();
+        animate(frame);
+        frame += 1;
+
+        if (message_time > 0)
+        {
+            message_time -= 1;
+            if (message_time == 0) { clear_rows(22, 22); };
+        };
+
+        switch (game)
+        {
+        case state.playing:
+            update_wizard(frame);
+            update_fireball();
+            update_arrows();
+            update_foes(frame);
+        case state.dying:
+            state_time += 1;
+            if (state_time == 60)
+            {
+                lives -= 1;
+                draw_lives();
+                if (lives == 0)
+                {
+                    ending(false);
+                    return;
+                };
+                load_room(room);
+                px = entry_x;
+                py = entry_y;
+                facing_left = entry_left;
+                vy = 0;
+                ysub = 0;
+                climbing = false;
+                grounded = on_ground();
+                invulnerable = 100;
+                game = state.playing;
+            };
+        case state.won:
+            ending(true);
+            return;
+        default: return;
+        };
+    };
+};
+
+i32 main()
+{
+    setup_video();
+    sid_start(15);
+    while (true)
+    {
+        title_screen();
+        play();
+    };
+    return 0;
+};
