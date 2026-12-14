@@ -8,7 +8,9 @@
 # usage: powershell -File tools\package_toolchains.ps1 [c64] [amiga] [-Output build\release]
 [CmdletBinding(PositionalBinding = $false)]
 param([Parameter(Position = 0, ValueFromRemainingArguments)][ValidateSet('c64', 'amiga')][string[]]$Targets = @('c64', 'amiga'),
-      [string]$Output = "$PSScriptRoot\..\build\release")
+      [string]$Output)
+
+if (-not $Output) { $Output = "$PSScriptRoot\..\build\release" } # Windows PowerShell has no $PSScriptRoot in param()
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue' # Invoke-WebRequest's progress bar makes it many times slower
