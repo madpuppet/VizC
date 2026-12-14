@@ -16,5 +16,7 @@ shows the cost and call frequency of every function each frame, a heat map of wh
 waiting on, and the program's globals and heap objects as a live tree. You can watch variables as they change, set breakpoints
 on functions to stop a thread and look at its call stack and parameters, and pause or step the program frame by frame.
 
+![The live inspector attached to Emberdeep, a roguelike written in VIZC](media/inspector_emberdeep.png)
+
 See [developer.md](developer.md) for building vizcomp, its command-line options, project files, the targets, debugging, the
 standard library and the full language reference.

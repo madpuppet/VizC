@@ -4,7 +4,7 @@
 //   vizcomp examples\examples.vzp run_emberdeep -- --demo            arguments after -- go to the program
 //   vizcomp examples\examples.vzp                                    build them all
 //   vizcomp examples\examples.vzp --targets                          what else there is
-// The syntax is in the README, under "Project files".
+// The syntax is in developer.md, under "Project files".
 
 default = all;
 
