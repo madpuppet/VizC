@@ -68,7 +68,8 @@ jobs:
         run: |
           $root = 'build/check/vizc'
           New-Item -ItemType Directory build/check | Out-Null
-          & "$env:SystemRoot\System32\tar.exe" -x -f (Get-ChildItem build/release/vizc-*-windows-x64.zip).FullName -C build/check
+          $name = if ($env:TAG) { $env:TAG.Substring(1) } else { 'test' }
+          & "$env:SystemRoot\System32\tar.exe" -x -f "build/release/vizc-$name-windows-x64.zip" -C build/check
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & $root/vizcomp.exe "$root/examples/amiga/$((Get-ChildItem $root/examples/amiga/*.vc)[0].Name)" --target amiga -o build/no-headers 2>&1 | Out-Null
           if (-not $LASTEXITCODE) { throw 'an Amiga program built without the headers' }
