@@ -228,9 +228,8 @@ install_amiga_toolchain.bat
 
 In the repository, these run `tools\setup_toolchains.ps1 c64` and `tools\setup_toolchains.ps1 amiga` (add `-Force` to replace
 what's there), which download what `--target c64` and `--target amiga` need from [VizC's releases](https://github.com/madpuppet/VizC/releases)
-and unpack it as `tools\llvm-mos` (about 100 MB) and `tools\m68k-amiga-elf` (70 MB), which git ignores. The Amiga's system headers
-aren't VizC's to pass on, so the script gets those from vscode-amiga-debug, with git. The release's zip has both folders already,
-but for those headers, so there `install_amiga_toolchain.bat` only gets the headers, and the C64 needs nothing. The environment
+and unpack it as `tools\llvm-mos` (about 100 MB) and `tools\m68k-amiga-elf` (70 MB), which git ignores. The release's zip has both
+folders already, so there they aren't needed. The environment
 variables `VIZC_MOS` and `VIZC_AMIGA` name the folders if they're somewhere else.
 
 `tools\package_toolchains.ps1` makes the two zips, from the original downloads if the folders aren't there. Pushing a tag such as

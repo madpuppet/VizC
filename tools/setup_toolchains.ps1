@@ -1,6 +1,5 @@
 # Gets the tools that --target c64 and --target amiga need, from VizC's releases, and unpacks them in this folder as llvm-mos
-# and m68k-amiga-elf, where vizcomp looks. The Amiga's headers come from vscode-amiga-debug, with git. The release's
-# vizc zip has both folders already, without the Amiga's headers, so there it only gets those.
+# and m68k-amiga-elf, where vizcomp looks. The release's vizc zip has both already.
 #
 # usage: powershell -ExecutionPolicy Bypass -File tools\setup_toolchains.ps1 [c64] [amiga] [-Force] [-From <folder>]
 #   c64, amiga   which ones (default: both)
@@ -51,7 +50,7 @@ function Install-Tools([string]$zip, [string]$folder, [scriptblock]$finish) {
 }
 
 if ($Targets -contains 'c64') { Install-Tools 'vizc-tools-c64-windows-x64.zip' 'llvm-mos' }
-# The AmigaOS headers aren't VizC's to pass on, so they come from vscode-amiga-debug, with git, into the tools' folder.
+# For tools zips without the AmigaOS headers: gets them from vscode-amiga-debug, with git, into the tools' folder.
 function Install-AmigaHeaders([string]$folder) {
     if (-not (Get-Command git -ErrorAction SilentlyContinue)) { throw "the Amiga's headers are downloaded with git, which isn't on PATH" }
     Write-Host "Downloading the Amiga's headers..."
@@ -70,7 +69,7 @@ function Install-AmigaHeaders([string]$folder) {
 }
 
 if ($Targets -contains 'amiga') {
-    # The release's zip has the tools already, without the headers: then only the headers are needed.
+    # Tools from a zip without the headers (before VizC 1.0.0's): then only the headers are needed.
     $dest = Join-Path $PSScriptRoot 'm68k-amiga-elf'
     if ((Test-Path $dest) -and -not (Test-Path "$dest\opt\m68k-amiga-elf\sys-include") -and -not $Force) {
         New-Item -ItemType Directory -Force $work | Out-Null
@@ -78,6 +77,9 @@ if ($Targets -contains 'amiga') {
         Remove-Item $work -Recurse -Force
         Write-Host "Installed the Amiga's headers in $dest"
     } else {
-        Install-Tools 'vizc-tools-amiga-windows-x64.zip' 'm68k-amiga-elf' { param($folder) Install-AmigaHeaders $folder }
+        Install-Tools 'vizc-tools-amiga-windows-x64.zip' 'm68k-amiga-elf' {
+            param($folder) # zips from before VizC 1.0.0's had no headers
+            if (-not (Test-Path "$folder\opt\m68k-amiga-elf\sys-include")) { Install-AmigaHeaders $folder }
+        }
     }
 }
