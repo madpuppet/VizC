@@ -1,16 +1,27 @@
-# Pushing a tag such as v0.1.0 publishes a VizC release:
-#   vizc-0.1.0-windows-x64.zip         vizcomp.exe, its runtime and libraries, and the examples
+# Pushing a tag such as v0.1.0, or publishing a release on GitHub with a new tag of that kind, publishes a VizC release:
+#   vizc-0.1.0-windows-x64.zip         vizcomp.exe, its runtime and libraries, the examples and the install_*.bat files
 #   vizc-tools-c64-windows-x64.zip     what --target c64 needs
 #   vizc-tools-amiga-windows-x64.zip   what --target amiga needs
-# tools\setup_toolchains.ps1 downloads and unpacks the last two. A change to these scripts on main does everything
-# except publish, to check that they work.
+#   vizc-<version>.vsix                the VS Code extension (its version is package.json's)
+# tools\setup_toolchains.ps1 downloads and unpacks the tools zips. If the release is already there (made with GitHub's
+# "Draft a new release"), the files are added to it and its notes are kept, with the install notes after them.
+# Running the workflow by hand with a tag builds the branch it's run on and publishes that under the tag, to fill in a
+# release whose run failed.
+# A change to these files on main does everything except publish, to check that they work.
 name: VizC release
 on:
   push:
     tags: ['v[0-9]*']
     branches: [main]
-    paths: ['.github/workflows/release.yml', 'tools/*_toolchains.ps1']
+    paths: ['.github/workflows/release.yml', 'tools/*_toolchains.ps1', 'editors/vscode/**', 'install_*.bat']
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'The tag to build and publish, such as v1.0.0 (leave it empty to only check the build)'
+        required: false
+        default: ''
+env:
+  TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
 permissions:
   contents: write
 jobs:
@@ -30,13 +41,17 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Pack vizcomp
         run: |
-          $name = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.Substring(1) } else { 'test' }
+          $name = if ($env:TAG) { $env:TAG.Substring(1) } else { 'test' }
           $root = 'build/stage/vizc'
           New-Item -ItemType Directory -Force $root/tools, build/release | Out-Null
-          Copy-Item bin/x64/Release/vizcomp.exe, README.md, LICENSE, runtime, lib, examples $root -Recurse
+          Copy-Item bin/x64/Release/vizcomp.exe, README.md, LICENSE, runtime, lib, examples, install_*.bat $root -Recurse
           Copy-Item tools/setup_toolchains.ps1 $root/tools
           & "$env:SystemRoot\System32\tar.exe" -a -c -f "build/release/vizc-$name-windows-x64.zip" -C build/stage vizc
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Pack the VS Code extension
+        run: |
+          ./editors/vscode/install.ps1 -PackOnly
+          Move-Item build/vizc-*.vsix build/release
       - name: Pack the C64 and Amiga tools
         run: |
           try { ./tools/package_toolchains.ps1 2>&1 | Tee-Object -Variable log }
@@ -53,21 +68,37 @@ jobs:
           }
           Get-ChildItem build/c64-*, build/amiga-*, build/release | Format-Table Name, Length
       - name: Publish
-        if: github.ref_type == 'tag'
+        if: env.TAG != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $version = $env:GITHUB_REF_NAME.Substring(1)
+          $version = $env:TAG.Substring(1)
+          $files = (Get-ChildItem build/release/*.zip, build/release/*.vsix).FullName
+          $marker = '<!-- vizc install notes -->'
           $notes = @"
+          $marker
           **To install:** unpack ``vizc-$version-windows-x64.zip``. ``vizcomp.exe`` needs Visual Studio's "C++ Clang Compiler for Windows" to build Windows programs.
 
-          To build for the Commodore 64 or the Amiga as well, run this in the unpacked folder (leave out ``c64`` or ``amiga`` if you only want one):
+          To build for the Commodore 64 or the Amiga as well, run ``install_c64_toolchain.bat`` or ``install_amiga_toolchain.bat`` in the unpacked folder. They download the ``vizc-tools`` zips below; the README.txt in each says where its programs come from, their licences, and where their source is. The Amiga's needs git. To build Vulkan programs, run ``install_vulkan_toolchain.bat``, which installs LunarG's Vulkan SDK.
 
-          ``````
-          powershell -ExecutionPolicy Bypass -File tools\setup_toolchains.ps1 c64 amiga
-          ``````
-
-          It downloads the ``vizc-tools`` zips below. The README.txt in each says where its programs come from, their licences, and where their source is.
+          For syntax highlighting in VS Code, download the ``.vsix`` below. In VS Code, open the Extensions view, then its ``...`` menu, and choose **Install from VSIX...**.
           "@
-          gh release create $env:GITHUB_REF_NAME (Get-ChildItem build/release/*.zip).FullName --title "VizC $version" --notes $notes
+          $notesFile = 'build/notes.md'
+          $existing = gh release list --limit 1000 --json tagName --jq '.[].tagName'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ($existing -contains $env:TAG) {
+            # Made on GitHub already: add the files, and the install notes after its own notes (once).
+            gh release upload $env:TAG $files --clobber
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $body = (gh release view $env:TAG --json body --jq .body) -join "`n"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $at = $body.IndexOf($marker)
+            if ($at -ge 0) { $body = $body.Substring(0, $at) }
+            $body = $body.TrimEnd()
+            Set-Content $notesFile ($(if ($body) { "$body`n`n" } else { '' }) + $notes) -NoNewline
+            gh release edit $env:TAG --notes-file $notesFile
+          } else {
+            Set-Content $notesFile $notes -NoNewline
+            gh release create $env:TAG $files --title "VizC $version" --notes-file $notesFile
+          }
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

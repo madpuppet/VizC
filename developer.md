@@ -222,17 +222,20 @@ vizcomp app.vc build\mathlib.lib -o build\app.exe
 ### The C64 and Amiga tools
 
 ```
-powershell -ExecutionPolicy Bypass -File tools\setup_toolchains.ps1 c64 amiga
+install_c64_toolchain.bat
+install_amiga_toolchain.bat
 ```
 
-This downloads what `--target c64` and `--target amiga` need from [VizC's releases](https://github.com/madpuppet/VizC/releases), and
+These run `tools\setup_toolchains.ps1 c64` and `tools\setup_toolchains.ps1 amiga` (add `-Force` to replace what's there). It downloads what `--target c64` and `--target amiga` need from [VizC's releases](https://github.com/madpuppet/VizC/releases), and
 unpacks it as `tools\llvm-mos` (about 100 MB) and `tools\m68k-amiga-elf` (70 MB), which git ignores. Name just one if that's all you
 want. The Amiga's system headers aren't VizC's to pass on, so the script gets those from vscode-amiga-debug, with git. The environment
 variables `VIZC_MOS` and `VIZC_AMIGA` name the folders if they're somewhere else.
 
 `tools\package_toolchains.ps1` makes the two zips, from the original downloads if the folders aren't there. Pushing a tag such as
-`v0.1.0` builds vizcomp and publishes a release with it and them
-([release.yml](.github/workflows/release.yml)).
+`v0.1.0`, or publishing a release with a new tag on GitHub (**Draft a new release**), builds vizcomp and attaches it, them and the
+VS Code extension's `.vsix` to the release ([release.yml](.github/workflows/release.yml)). A release made on GitHub keeps its notes,
+with the install notes added after them. If a release's run failed, run the workflow by hand (**Actions**, **VizC release**,
+**Run workflow**) with its tag to fill it in.
 
 ### Commodore 64 (experimental)
 
@@ -1615,7 +1618,9 @@ i32 useIt()
   nests groups.
 * **Vulkan:** `lib/vulkan.vc` declares Vulkan 1.3 with its C names, plus the surface, swapchain, debug utils,
   robustness 2, extended dynamic state and mesh shader extensions. `import` it and link the Vulkan loader
-  (`-lvulkan-1 -L%VULKAN_SDK%\Lib` on Windows):
+  (`-lvulkan-1 -L%VULKAN_SDK%\Lib` on Windows). Building needs LunarG's Vulkan SDK, for `vulkan-1.lib`, `glslc.exe` for
+  shaders and the validation layer: `install_vulkan_toolchain.bat` installs it (with winget, if it's there). Running a
+  Vulkan program needs only a graphics driver with Vulkan:
 
   ```c
   VkApplicationInfo app;                          // sType is already right, in every struct
