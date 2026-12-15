@@ -28,6 +28,12 @@ release's **Source code** downloads unless you're building vizcomp yourself.
 * **Windows programs:** vizcomp uses clang, so install Visual Studio's "C++ Clang Compiler for Windows" (in the Visual Studio
   Installer, under Individual components).
 * **Commodore 64 and Amiga programs:** nothing more to install. Their compilers and headers are in `vizc\tools`.
+  If you cloned the repository instead of using a release, the tools aren't there (git leaves them out, at about 170 MB), so
+  run this once in the repository's folder to get them from the latest release:
+
+  ```
+  powershell -ExecutionPolicy Bypass -File tools\setup_toolchains.ps1
+  ```
 * **Vulkan development:** install LunarG's [Vulkan SDK](https://vulkan.lunarg.com/sdk/home), or run
   `winget install KhronosGroup.VulkanSDK`. It has `vulkan-1.lib` to link with, `glslc` to compile shaders, and the validation
   layer. Open a new terminal afterwards so that `VULKAN_SDK` is set. Running a Vulkan program only needs a graphics driver.
