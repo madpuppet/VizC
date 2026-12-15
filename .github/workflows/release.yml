@@ -77,11 +77,15 @@ jobs:
           $marker = '<!-- vizc install notes -->'
           $notes = @"
           $marker
-          **To install:** unpack ``vizc-$version-windows-x64.zip``. ``vizcomp.exe`` needs Visual Studio's "C++ Clang Compiler for Windows" to build Windows programs.
+          ## Installing
 
-          To build for the Commodore 64 or the Amiga as well, run ``install_c64_toolchain.bat`` or ``install_amiga_toolchain.bat`` in the unpacked folder. They download the ``vizc-tools`` zips below; the README.txt in each says where its programs come from, their licences, and where their source is. The Amiga's needs git. To build Vulkan programs, run ``install_vulkan_toolchain.bat``, which installs LunarG's Vulkan SDK.
+          You don't need the **Source code** downloads: they're the repository, for building vizcomp yourself.
 
-          For syntax highlighting in VS Code, download the ``.vsix`` below. In VS Code, open the Extensions view, then its ``...`` menu, and choose **Install from VSIX...**.
+          1. Download ``vizc-$version-windows-x64.zip`` and unpack it wherever you want VizC, such as ``C:\``. It makes one folder, ``vizc``, with ``vizcomp.exe``, its runtime and libraries, the examples and the install scripts. Add that folder to your PATH if you want to run ``vizcomp`` from anywhere.
+          2. ``vizcomp.exe`` builds Windows programs with Visual Studio's "C++ Clang Compiler for Windows", so install that (in the Visual Studio Installer, under Individual components).
+          3. For the Commodore 64 or the Amiga, run ``install_c64_toolchain.bat`` or ``install_amiga_toolchain.bat`` in the ``vizc`` folder. Don't unpack the ``vizc-tools`` zips yourself: the scripts download them and put them in ``vizc\tools``, and the Amiga's also fetches its system headers, with git. The README.txt in each zip says where its programs come from, their licences, and where their source is.
+          4. For Vulkan programs, run ``install_vulkan_toolchain.bat``, which installs LunarG's Vulkan SDK. Open a new terminal afterwards so that ``VULKAN_SDK`` is set.
+          5. For syntax highlighting in VS Code, download the ``.vsix``. In VS Code, open the Extensions view, then its ``...`` menu, and choose **Install from VSIX...**.
           "@
           $notesFile = 'build/notes.md'
           $existing = gh release list --limit 1000 --json tagName --jq '.[].tagName'
