@@ -1,6 +1,6 @@
 # Plan 1: native debug info (PDB + natvis)
 
-**Status: built** (see the Debugging section of developer.md). How it turned out, where it differs from the plan below:
+**Status: built** (see the Debugging section of DEVELOPER.md). How it turned out, where it differs from the plan below:
 - `src/DebugInfo.cpp`. Locations come from marker lines that `emitStmt` writes into the function body
   (`  ;@dbg !N`); when a function is finished they're removed and every instruction gets the location of the marker
   before it, so no emitting code knows about debug info. Each `{ }` block is a `DILexicalBlock`.

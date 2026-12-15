@@ -4,7 +4,7 @@
 - `vizcomp --profile` (first a flag of its own, `--inspect`) starts an inspector thread before `main` that serves `\\.\pipe\vizc-<pid>-<program>`
   (`runtime/vizrt_inspect.c`). The protocol is plain tab-separated text lines rather than JSON, so a VIZC client
   can parse it without a JSON library: `status`, `threads`, `funcs`, `heat`, `profile`, `heap`, `values [depth]`,
-  `pause`, `resume`, `step` (the *Live inspector* section of developer.md has the details).
+  `pause`, `resume`, `step` (the *Live inspector* section of DEVELOPER.md has the details).
 - Globals come from the implicit `globals` struct (its members are references to each global), which `--profile`
   makes for the entry file. Values are walked through reflection like `dump()`, as a tree with depth, kind, name,
   type and value per node; reads are checked with `IsBadReadPtr`.

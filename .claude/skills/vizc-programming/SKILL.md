@@ -6,7 +6,7 @@ description: Write, fix and build VIZC (.vc) programs for the vizcomp compiler. 
 # Programming in VIZC
 
 VIZC is a small language with full reflection. `vizcomp` compiles `.vc` files to LLVM IR and links a Windows exe
-with no C runtime (only `kernel32.dll`). The repo is `madpuppet/VizC`. `developer.md` is the full reference,
+with no C runtime (only `kernel32.dll`). The repo is `madpuppet/VizC`. `DEVELOPER.md` is the full reference,
 and `tests/run/*.vc` are working examples. Check them when this skill doesn't cover something.
 
 ## Rules that catch people out
@@ -467,7 +467,7 @@ vizcomp app.vc --debug --run      # build, then run it if it built (exit code is
   `.lib`, `.ll`), `depends`, `libs`, `imports`, `flags`, `copy` (DLLs), `args`, `run_in`, and `command`/`inputs` for other tools. `: base`
   starts with another target's fields, `default = name;` is the target built when none is named, `NAME ?= value;` sets a variable, and
   `$(NAME)` is one or an environment variable. Paths are relative to the file. `--targets` lists them. See "Project files" in
-  `developer.md`, and `examples/examples.vzp`.
+  `DEVELOPER.md`, and `examples/examples.vzp`.
 - Errors look like `file(line,col): error: ...`.
 - At run time, a bad index, a bad loop step, an empty reference (debug builds only) or a call to an
   empty function value prints `vizc: ...` and exits with code 3.

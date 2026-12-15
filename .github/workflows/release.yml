@@ -1,6 +1,6 @@
 # Pushing a tag such as v0.1.0, or publishing a release on GitHub with a new tag of that kind, publishes a VizC release:
 #   vizc-0.1.0-windows-x64.zip   everything: vizcomp.exe, its runtime and libraries, the examples, the C64 and Amiga tools,
-#                                the VS Code extension's .vsix and the install_*.bat files. tools\setup_toolchains.ps1, in the
+#                                README.md, DEVELOPER.md and the VS Code extension's .vsix. tools\setup_toolchains.ps1, in the
 #                                repository, gets the C64 and Amiga tools from it.
 # If the release is already there (made with GitHub's "Draft a new release"), the zip is added to it and its notes are
 # kept, with the install notes after them.
@@ -12,7 +12,7 @@ on:
   push:
     tags: ['v[0-9]*']
     branches: [main]
-    paths: ['.github/workflows/release.yml', 'tools/*_toolchains.ps1', 'editors/vscode/**', 'install_*.bat']
+    paths: ['.github/workflows/release.yml', 'tools/*_toolchains.ps1', 'editors/vscode/**']
   workflow_dispatch:
     inputs:
       tag:
@@ -52,8 +52,7 @@ jobs:
           $name = if ($env:TAG) { $env:TAG.Substring(1) } else { 'test' }
           $root = 'build/stage/vizc'
           New-Item -ItemType Directory -Force $root/tools, $root/editors | Out-Null
-          Copy-Item bin/x64/Release/vizcomp.exe, README.md, LICENSE, runtime, lib, examples $root -Recurse
-          Copy-Item install_vulkan_toolchain.bat, install_vscode_extension.bat $root
+          Copy-Item bin/x64/Release/vizcomp.exe, README.md, DEVELOPER.md, LICENSE, runtime, lib, examples, media $root -Recurse
           Copy-Item tools/setup_toolchains.ps1 $root/tools
           Copy-Item build/release/*.vsix $root/editors
           foreach ($zip in Get-ChildItem build/release/vizc-tools-*.zip) {
@@ -91,15 +90,9 @@ jobs:
           $marker
           ## Installing
 
-          You only need ``vizc-$version-windows-x64.zip``. The **Source code** downloads are the repository, for building vizcomp yourself.
+          Download ``vizc-$version-windows-x64.zip`` and unpack it wherever you want VizC, such as ``C:\``. It makes one folder, ``vizc``, with everything in it: ``vizcomp.exe``, its runtime and libraries, the examples, the C64 and Amiga tools, and the VS Code extension in ``editors``. You don't need the **Source code** downloads unless you're building vizcomp yourself.
 
-          1. Unpack ``vizc-$version-windows-x64.zip`` wherever you want VizC, such as ``C:\``. It makes one folder, ``vizc``, with ``vizcomp.exe``, its runtime and libraries, the examples, and the C64 and Amiga tools in ``vizc\tools``. Add that folder to your PATH if you want to run ``vizcomp`` from anywhere.
-          2. ``vizcomp.exe`` builds Windows programs with Visual Studio's "C++ Clang Compiler for Windows", so install that (in the Visual Studio Installer, under Individual components).
-          3. Run the scripts in the ``vizc`` folder for what you want:
-             * ``install_vscode_extension.bat``: syntax highlighting for ``.vc`` files in VS Code.
-             * ``install_vulkan_toolchain.bat``: LunarG's Vulkan SDK, for Vulkan programs. Open a new terminal afterwards so that ``VULKAN_SDK`` is set.
-
-          ``--target c64`` and ``--target amiga`` need nothing more. The README.txt in ``vizc\tools\llvm-mos`` and ``vizc\tools\m68k-amiga-elf`` says where their programs come from, their licences, and where their source is.
+          The Installing section of ``README.md`` in that folder says what else to install: Visual Studio's clang for Windows programs, and the Vulkan SDK for Vulkan development.
           "@
           $notesFile = 'build/notes.md'
           $existing = gh release list --limit 1000 --json tagName --jq '.[].tagName'

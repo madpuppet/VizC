@@ -18,5 +18,22 @@ on functions to stop a thread and look at its call stack and parameters, and pau
 
 ![The live inspector attached to Emberdeep, a roguelike written in VIZC](media/inspector_emberdeep.png)
 
-See [developer.md](developer.md) for building vizcomp, its command-line options, project files, the targets, debugging, the
+## Installing
+
+Download `vizc-<version>-windows-x64.zip` from the [latest release](https://github.com/madpuppet/VizC/releases/latest) and unpack
+it wherever you want VizC, such as `C:\`. It makes one folder, `vizc`, with `vizcomp.exe`, its runtime and libraries, the
+examples, this README and DEVELOPER.md. Add that folder to your PATH to run `vizcomp` from anywhere. You don't need the
+release's **Source code** downloads unless you're building vizcomp yourself.
+
+* **Windows programs:** vizcomp uses clang, so install Visual Studio's "C++ Clang Compiler for Windows" (in the Visual Studio
+  Installer, under Individual components).
+* **Commodore 64 and Amiga programs:** nothing more to install. Their compilers and headers are in `vizc\tools`.
+* **Vulkan development:** install LunarG's [Vulkan SDK](https://vulkan.lunarg.com/sdk/home), or run
+  `winget install KhronosGroup.VulkanSDK`. It has `vulkan-1.lib` to link with, `glslc` to compile shaders, and the validation
+  layer. Open a new terminal afterwards so that `VULKAN_SDK` is set. Running a Vulkan program only needs a graphics driver.
+* **Visual Studio Code:** the `editors` folder has the VizC extension (`vizc-<version>.vsix`), with syntax highlighting for
+  `.vc` files. In VS Code, open the Extensions view, then its `...` menu, choose **Install from VSIX...** and pick it, or run
+  `code --install-extension editors\vizc-<version>.vsix`.
+
+See [DEVELOPER.md](DEVELOPER.md) for building vizcomp, its command-line options, project files, the targets, debugging, the
 standard library and the full language reference.

@@ -221,21 +221,21 @@ vizcomp app.vc build\mathlib.lib -o build\app.exe
 
 ### The C64 and Amiga tools
 
+The release's zip has the tools already, in its `tools` folder, so it needs nothing more. In the repository, run
+
 ```
-install_c64_toolchain.bat
-install_amiga_toolchain.bat
+powershell -ExecutionPolicy Bypass -File tools\setup_toolchains.ps1 c64 amiga
 ```
 
-The release's zip has the tools already, in its `tools` folder, so it needs neither. In the repository, these run
-`tools\setup_toolchains.ps1 c64` and `tools\setup_toolchains.ps1 amiga` (add `-Force` to replace what's there), which download the
-newest release's zip and unpack the tools from it as `tools\llvm-mos` (about 100 MB) and `tools\m68k-amiga-elf` (70 MB, with the
-AmigaOS headers), which git ignores. The environment variables `VIZC_MOS` and `VIZC_AMIGA` name the folders if they're somewhere
+(name just one if that's all you want, and add `-Force` to replace what's there). It downloads the newest release's zip and
+unpacks the tools from it as `tools\llvm-mos` (about 100 MB) and `tools\m68k-amiga-elf` (70 MB, with the AmigaOS headers), which
+git ignores. The environment variables `VIZC_MOS` and `VIZC_AMIGA` name the folders if they're somewhere
 else.
 
 `tools\package_toolchains.ps1` packs the tools into two zips, from the original downloads if the folders aren't there
 (`setup_toolchains.ps1 -From build\release` installs from those). Pushing a tag such as `v0.1.0`, or publishing a release with a
-new tag on GitHub (**Draft a new release**), builds vizcomp and attaches one zip to the release, with vizcomp, the tools, the VS Code
-extension's `.vsix` and `install_vscode_extension.bat` in it ([release.yml](.github/workflows/release.yml)). A release made on
+new tag on GitHub (**Draft a new release**), builds vizcomp and attaches one zip to the release, with vizcomp, README.md, DEVELOPER.md, the tools and the VS
+Code extension's `.vsix` in it ([release.yml](.github/workflows/release.yml)). A release made on
 GitHub keeps its notes, with the install notes added after them. If a release's run failed, run the workflow by hand
 (**Actions**, **VizC release**, **Run workflow**) with its tag to fill it in.
 
@@ -1621,7 +1621,7 @@ i32 useIt()
 * **Vulkan:** `lib/vulkan.vc` declares Vulkan 1.3 with its C names, plus the surface, swapchain, debug utils,
   robustness 2, extended dynamic state and mesh shader extensions. `import` it and link the Vulkan loader
   (`-lvulkan-1 -L%VULKAN_SDK%\Lib` on Windows). Building needs LunarG's Vulkan SDK, for `vulkan-1.lib`, `glslc.exe` for
-  shaders and the validation layer: `install_vulkan_toolchain.bat` installs it (with winget, if it's there). Running a
+  shaders and the validation layer (`winget install KhronosGroup.VulkanSDK`, or https://vulkan.lunarg.com). Running a
   Vulkan program needs only a graphics driver with Vulkan:
 
   ```c
