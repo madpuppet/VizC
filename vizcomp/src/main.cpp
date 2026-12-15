@@ -752,8 +752,8 @@ int main(int argc, char** argv) {
             return 2;
         }
         if (!fs::exists(tools / "opt" / "m68k-amiga-elf" / "sys-include" / "exec" / "types.h")) {
-            std::fprintf(stderr, "vizcomp: --target amiga needs the AmigaOS headers, and they aren't in %s; install_amiga_toolchain.bat (in VizC's "
-                                 "folder) downloads them\n", (tools / "opt" / "m68k-amiga-elf" / "sys-include").string().c_str());
+            std::fprintf(stderr, "vizcomp: --target amiga needs the AmigaOS headers, and they aren't in %s; VizC's release has them, "
+                                 "and install_amiga_toolchain.bat -Force in the repository gets them from it\n", (tools / "opt" / "m68k-amiga-elf" / "sys-include").string().c_str());
             return 2;
         }
         std::vector<std::string> cmd = {gcc.string(), "-m68000", optLevel, "-std=gnu17", "-w", "-ffreestanding", "-nostdlib",

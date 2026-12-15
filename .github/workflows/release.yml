@@ -1,10 +1,9 @@
 # Pushing a tag such as v0.1.0, or publishing a release on GitHub with a new tag of that kind, publishes a VizC release:
-#   vizc-0.1.0-windows-x64.zip         everything: vizcomp.exe, its runtime and libraries, the examples, the C64 and Amiga
-#                                      tools, the .vsix and the install_*.bat files
-#   vizc-tools-c64-windows-x64.zip     what --target c64 needs, for tools\setup_toolchains.ps1 in the repository
-#   vizc-tools-amiga-windows-x64.zip   what --target amiga needs, likewise
-#   vizc-<version>.vsix                the VS Code extension (its version is package.json's)
-# If the release is already there (made with GitHub's "Draft a new release"), the files are added to it and its notes are kept, with the install notes after them.
+#   vizc-0.1.0-windows-x64.zip   everything: vizcomp.exe, its runtime and libraries, the examples, the C64 and Amiga tools,
+#                                the VS Code extension's .vsix and the install_*.bat files. tools\setup_toolchains.ps1, in the
+#                                repository, gets the C64 and Amiga tools from it.
+# If the release is already there (made with GitHub's "Draft a new release"), the zip is added to it and its notes are
+# kept, with the install notes after them.
 # Running the workflow by hand with a tag builds the branch it's run on and publishes that under the tag, to fill in a
 # release whose run failed.
 # A change to these files on main does everything except publish, to check that they work.
@@ -76,6 +75,9 @@ jobs:
               if ($LASTEXITCODE) { throw "$example doesn't build" }
             }
           }
+          # The repository's tools\setup_toolchains.ps1 gets them from the zip
+          ./tools/setup_toolchains.ps1 -From build/release
+          foreach ($folder in 'llvm-mos', 'm68k-amiga-elf') { if (-not (Test-Path tools/$folder)) { throw "setup_toolchains.ps1 didn't install $folder" } }
           Get-ChildItem build/c64-*, build/amiga-*, build/release | Format-Table Name, Length
       - name: Publish
         if: env.TAG != ''
@@ -83,13 +85,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $version = $env:TAG.Substring(1)
-          $files = (Get-ChildItem build/release/*.zip, build/release/*.vsix).FullName
+          $files = "build/release/vizc-$version-windows-x64.zip"
           $marker = '<!-- vizc install notes -->'
           $notes = @"
           $marker
           ## Installing
 
-          You only need ``vizc-$version-windows-x64.zip``. The **Source code** downloads are the repository, for building vizcomp yourself, and the ``vizc-tools`` zips are already in the main zip.
+          You only need ``vizc-$version-windows-x64.zip``. The **Source code** downloads are the repository, for building vizcomp yourself.
 
           1. Unpack ``vizc-$version-windows-x64.zip`` wherever you want VizC, such as ``C:\``. It makes one folder, ``vizc``, with ``vizcomp.exe``, its runtime and libraries, the examples, and the C64 and Amiga tools in ``vizc\tools``. Add that folder to your PATH if you want to run ``vizcomp`` from anywhere.
           2. ``vizcomp.exe`` builds Windows programs with Visual Studio's "C++ Clang Compiler for Windows", so install that (in the Visual Studio Installer, under Individual components).
@@ -106,6 +108,9 @@ jobs:
             # Made on GitHub already: add the files, and the install notes after its own notes (once).
             gh release upload $env:TAG $files --clobber
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            # What earlier versions of this workflow attached, which the zip has now
+            $old = gh release view $env:TAG --json assets --jq '.assets[].name' | Where-Object { $_ -like 'vizc-tools-*.zip' -or $_ -like 'vizc-*.vsix' }
+            foreach ($name in $old) { gh release delete-asset $env:TAG $name --yes; if ($LASTEXITCODE) { exit $LASTEXITCODE } }
             $body = (gh release view $env:TAG --json body --jq .body) -join "`n"
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
             $at = $body.IndexOf($marker)

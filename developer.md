@@ -226,18 +226,18 @@ install_c64_toolchain.bat
 install_amiga_toolchain.bat
 ```
 
-In the repository, these run `tools\setup_toolchains.ps1 c64` and `tools\setup_toolchains.ps1 amiga` (add `-Force` to replace
-what's there), which download what `--target c64` and `--target amiga` need from [VizC's releases](https://github.com/madpuppet/VizC/releases)
-and unpack it as `tools\llvm-mos` (about 100 MB) and `tools\m68k-amiga-elf` (70 MB), which git ignores. The release's zip has both
-folders already, so there they aren't needed. The environment
-variables `VIZC_MOS` and `VIZC_AMIGA` name the folders if they're somewhere else.
+The release's zip has the tools already, in its `tools` folder, so it needs neither. In the repository, these run
+`tools\setup_toolchains.ps1 c64` and `tools\setup_toolchains.ps1 amiga` (add `-Force` to replace what's there), which download the
+newest release's zip and unpack the tools from it as `tools\llvm-mos` (about 100 MB) and `tools\m68k-amiga-elf` (70 MB, with the
+AmigaOS headers), which git ignores. The environment variables `VIZC_MOS` and `VIZC_AMIGA` name the folders if they're somewhere
+else.
 
-`tools\package_toolchains.ps1` makes the two zips, from the original downloads if the folders aren't there. Pushing a tag such as
-`v0.1.0`, or publishing a release with a new tag on GitHub (**Draft a new release**), builds vizcomp and attaches it, them and the
-VS Code extension's `.vsix` to the release, and puts the tools and the `.vsix` (with `install_vscode_extension.bat`) in
-vizcomp's zip ([release.yml](.github/workflows/release.yml)). A release made on GitHub keeps its notes,
-with the install notes added after them. If a release's run failed, run the workflow by hand (**Actions**, **VizC release**,
-**Run workflow**) with its tag to fill it in.
+`tools\package_toolchains.ps1` packs the tools into two zips, from the original downloads if the folders aren't there
+(`setup_toolchains.ps1 -From build\release` installs from those). Pushing a tag such as `v0.1.0`, or publishing a release with a
+new tag on GitHub (**Draft a new release**), builds vizcomp and attaches one zip to the release, with vizcomp, the tools, the VS Code
+extension's `.vsix` and `install_vscode_extension.bat` in it ([release.yml](.github/workflows/release.yml)). A release made on
+GitHub keeps its notes, with the install notes added after them. If a release's run failed, run the workflow by hand
+(**Actions**, **VizC release**, **Run workflow**) with its tag to fill it in.
 
 ### Commodore 64 (experimental)
 
