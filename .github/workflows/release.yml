@@ -1,10 +1,10 @@
 # Pushing a tag such as v0.1.0, or publishing a release on GitHub with a new tag of that kind, publishes a VizC release:
-#   vizc-0.1.0-windows-x64.zip         vizcomp.exe, its runtime and libraries, the examples and the install_*.bat files
-#   vizc-tools-c64-windows-x64.zip     what --target c64 needs
-#   vizc-tools-amiga-windows-x64.zip   what --target amiga needs
+#   vizc-0.1.0-windows-x64.zip         everything: vizcomp.exe, its runtime and libraries, the examples, the C64 and Amiga
+#                                      tools (without the Amiga's headers), the .vsix and the install_*.bat files
+#   vizc-tools-c64-windows-x64.zip     what --target c64 needs, for tools\setup_toolchains.ps1 in the repository
+#   vizc-tools-amiga-windows-x64.zip   what --target amiga needs, but its headers, likewise
 #   vizc-<version>.vsix                the VS Code extension (its version is package.json's)
-# tools\setup_toolchains.ps1 downloads and unpacks the tools zips. If the release is already there (made with GitHub's
-# "Draft a new release"), the files are added to it and its notes are kept, with the install notes after them.
+# If the release is already there (made with GitHub's "Draft a new release"), the files are added to it and its notes are kept, with the install notes after them.
 # Running the workflow by hand with a tag builds the branch it's run on and publishes that under the tag, to fill in a
 # release whose run failed.
 # A change to these files on main does everything except publish, to check that they work.
@@ -39,27 +39,40 @@ jobs:
           $msbuild = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -find 'MSBuild\**\Bin\MSBuild.exe' | Select-Object -First 1
           & $msbuild vizcomp.slnx -p:Configuration=Release -p:Platform=x64 -v:m -nologo
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Pack vizcomp
-        run: |
-          $name = if ($env:TAG) { $env:TAG.Substring(1) } else { 'test' }
-          $root = 'build/stage/vizc'
-          New-Item -ItemType Directory -Force $root/tools, build/release | Out-Null
-          Copy-Item bin/x64/Release/vizcomp.exe, README.md, LICENSE, runtime, lib, examples, install_*.bat $root -Recurse
-          Copy-Item tools/setup_toolchains.ps1 $root/tools
-          & "$env:SystemRoot\System32\tar.exe" -a -c -f "build/release/vizc-$name-windows-x64.zip" -C build/stage vizc
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Pack the VS Code extension
         run: |
           ./editors/vscode/install.ps1 -PackOnly
+          New-Item -ItemType Directory -Force build/release | Out-Null
           Move-Item build/vizc-*.vsix build/release
       - name: Pack the C64 and Amiga tools
         run: |
           try { ./tools/package_toolchains.ps1 2>&1 | Tee-Object -Variable log }
           catch { "::error::$_ $($log -join ' | ')"; exit 1 } # shown on the run's page
-      - name: Check that the zips work together
+      - name: Pack vizcomp, with the tools in it
         run: |
+          $name = if ($env:TAG) { $env:TAG.Substring(1) } else { 'test' }
           $root = 'build/stage/vizc'
-          & $root/tools/setup_toolchains.ps1 -From (Resolve-Path build/release)
+          New-Item -ItemType Directory -Force $root/tools, $root/editors | Out-Null
+          Copy-Item bin/x64/Release/vizcomp.exe, README.md, LICENSE, runtime, lib, examples $root -Recurse
+          # The C64's tools are all there; the Amiga's need their headers, which install_amiga_toolchain.bat gets.
+          Copy-Item install_amiga_toolchain.bat, install_vulkan_toolchain.bat, install_vscode_extension.bat $root
+          Copy-Item tools/setup_toolchains.ps1 $root/tools
+          Copy-Item build/release/*.vsix $root/editors
+          foreach ($zip in Get-ChildItem build/release/vizc-tools-*.zip) {
+            & "$env:SystemRoot\System32\tar.exe" -x -f $zip.FullName -C $root/tools
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          & "$env:SystemRoot\System32\tar.exe" -a -c -f "build/release/vizc-$name-windows-x64.zip" -C build/stage vizc
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Check that the zip works
+        run: |
+          $root = 'build/check/vizc'
+          New-Item -ItemType Directory build/check | Out-Null
+          & "$env:SystemRoot\System32\tar.exe" -x -f (Get-ChildItem build/release/vizc-*-windows-x64.zip).FullName -C build/check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $root/vizcomp.exe "$root/examples/amiga/$((Get-ChildItem $root/examples/amiga/*.vc)[0].Name)" --target amiga -o build/no-headers 2>&1 | Out-Null
+          if (-not $LASTEXITCODE) { throw 'an Amiga program built without the headers' }
+          & $root/tools/setup_toolchains.ps1 amiga # what install_amiga_toolchain.bat runs: only the headers, here
           foreach ($target in 'c64', 'amiga') {
             foreach ($example in Get-ChildItem "$root/examples/$target/*.vc") {
               & $root/vizcomp.exe $example --target $target -o "build/$target-$($example.BaseName)"
@@ -79,13 +92,16 @@ jobs:
           $marker
           ## Installing
 
-          You don't need the **Source code** downloads: they're the repository, for building vizcomp yourself.
+          You only need ``vizc-$version-windows-x64.zip``. The **Source code** downloads are the repository, for building vizcomp yourself, and the ``vizc-tools`` zips are already in the main zip.
 
-          1. Download ``vizc-$version-windows-x64.zip`` and unpack it wherever you want VizC, such as ``C:\``. It makes one folder, ``vizc``, with ``vizcomp.exe``, its runtime and libraries, the examples and the install scripts. Add that folder to your PATH if you want to run ``vizcomp`` from anywhere.
+          1. Unpack ``vizc-$version-windows-x64.zip`` wherever you want VizC, such as ``C:\``. It makes one folder, ``vizc``, with ``vizcomp.exe``, its runtime and libraries, the examples, and the C64 and Amiga tools in ``vizc\tools``. Add that folder to your PATH if you want to run ``vizcomp`` from anywhere.
           2. ``vizcomp.exe`` builds Windows programs with Visual Studio's "C++ Clang Compiler for Windows", so install that (in the Visual Studio Installer, under Individual components).
-          3. For the Commodore 64 or the Amiga, run ``install_c64_toolchain.bat`` or ``install_amiga_toolchain.bat`` in the ``vizc`` folder. Don't unpack the ``vizc-tools`` zips yourself: the scripts download them and put them in ``vizc\tools``, and the Amiga's also fetches its system headers, with git. The README.txt in each zip says where its programs come from, their licences, and where their source is.
-          4. For Vulkan programs, run ``install_vulkan_toolchain.bat``, which installs LunarG's Vulkan SDK. Open a new terminal afterwards so that ``VULKAN_SDK`` is set.
-          5. For syntax highlighting in VS Code, download the ``.vsix``. In VS Code, open the Extensions view, then its ``...`` menu, and choose **Install from VSIX...**.
+          3. Run the scripts in the ``vizc`` folder for what you want:
+             * ``install_vscode_extension.bat``: syntax highlighting for ``.vc`` files in VS Code.
+             * ``install_amiga_toolchain.bat``: the AmigaOS headers, which ``--target amiga`` needs. They aren't VizC's to pass on, so it downloads them, with git.
+             * ``install_vulkan_toolchain.bat``: LunarG's Vulkan SDK, for Vulkan programs. Open a new terminal afterwards so that ``VULKAN_SDK`` is set.
+
+          ``--target c64`` needs nothing more. The README.txt in ``vizc\tools\llvm-mos`` and ``vizc\tools\m68k-amiga-elf`` says where their programs come from, their licences, and where their source is.
           "@
           $notesFile = 'build/notes.md'
           $existing = gh release list --limit 1000 --json tagName --jq '.[].tagName'

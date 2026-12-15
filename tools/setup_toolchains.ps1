@@ -1,5 +1,6 @@
 # Gets the tools that --target c64 and --target amiga need, from VizC's releases, and unpacks them in this folder as llvm-mos
-# and m68k-amiga-elf, where vizcomp looks. The Amiga's headers come from vscode-amiga-debug, with git.
+# and m68k-amiga-elf, where vizcomp looks. The Amiga's headers come from vscode-amiga-debug, with git. The release's
+# vizc zip has both folders already, without the Amiga's headers, so there it only gets those.
 #
 # usage: powershell -ExecutionPolicy Bypass -File tools\setup_toolchains.ps1 [c64] [amiga] [-Force] [-From <folder>]
 #   c64, amiga   which ones (default: both)
@@ -50,20 +51,33 @@ function Install-Tools([string]$zip, [string]$folder, [scriptblock]$finish) {
 }
 
 if ($Targets -contains 'c64') { Install-Tools 'vizc-tools-c64-windows-x64.zip' 'llvm-mos' }
+# The AmigaOS headers aren't VizC's to pass on, so they come from vscode-amiga-debug, with git, into the tools' folder.
+function Install-AmigaHeaders([string]$folder) {
+    if (-not (Get-Command git -ErrorAction SilentlyContinue)) { throw "the Amiga's headers are downloaded with git, which isn't on PATH" }
+    Write-Host "Downloading the Amiga's headers..."
+    $repo = Join-Path $work 'headers'
+    if (Test-Path $repo) { Remove-Item $repo -Recurse -Force }
+    $headers = 'bin/win32/opt/m68k-amiga-elf/sys-include'
+    git init -q $repo
+    git -C $repo remote add origin https://github.com/BartmanAbyss/vscode-amiga-debug.git
+    git -C $repo sparse-checkout set --no-cone "/$headers/"
+    git -C $repo fetch -q --depth 1 --filter=blob:none origin $amigaCommit
+    if ($LASTEXITCODE) { throw 'git fetch failed' }
+    git -C $repo checkout -q FETCH_HEAD
+    if ($LASTEXITCODE) { throw 'git checkout failed' }
+    Move-Item (Join-Path $repo $headers) (Join-Path $folder 'opt\m68k-amiga-elf\sys-include')
+    Remove-Item $repo -Recurse -Force
+}
+
 if ($Targets -contains 'amiga') {
-    Install-Tools 'vizc-tools-amiga-windows-x64.zip' 'm68k-amiga-elf' {
-        param($folder)
-        if (-not (Get-Command git -ErrorAction SilentlyContinue)) { throw "the Amiga's headers are downloaded with git, which isn't on PATH" }
-        Write-Host "Downloading the Amiga's headers..."
-        $repo = Join-Path $work 'headers'
-        $headers = 'bin/win32/opt/m68k-amiga-elf/sys-include'
-        git init -q $repo
-        git -C $repo remote add origin https://github.com/BartmanAbyss/vscode-amiga-debug.git
-        git -C $repo sparse-checkout set --no-cone "/$headers/"
-        git -C $repo fetch -q --depth 1 --filter=blob:none origin $amigaCommit
-        if ($LASTEXITCODE) { throw 'git fetch failed' }
-        git -C $repo checkout -q FETCH_HEAD
-        if ($LASTEXITCODE) { throw 'git checkout failed' }
-        Move-Item (Join-Path $repo $headers) (Join-Path $folder 'opt\m68k-amiga-elf\sys-include')
+    # The release's zip has the tools already, without the headers: then only the headers are needed.
+    $dest = Join-Path $PSScriptRoot 'm68k-amiga-elf'
+    if ((Test-Path $dest) -and -not (Test-Path "$dest\opt\m68k-amiga-elf\sys-include") -and -not $Force) {
+        New-Item -ItemType Directory -Force $work | Out-Null
+        Install-AmigaHeaders $dest
+        Remove-Item $work -Recurse -Force
+        Write-Host "Installed the Amiga's headers in $dest"
+    } else {
+        Install-Tools 'vizc-tools-amiga-windows-x64.zip' 'm68k-amiga-elf' { param($folder) Install-AmigaHeaders $folder }
     }
 }
