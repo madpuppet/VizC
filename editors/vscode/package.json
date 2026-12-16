@@ -1,24 +1,64 @@
 {
   "name": "vizc",
   "displayName": "VizC",
-  "description": "Syntax highlighting for the VizC language (.vc files)",
-  "version": "0.1.0",
+  "description": "VizC language support (.vc files): syntax highlighting and Go to Definition on imports",
+  "version": "0.2.0",
   "publisher": "madpuppet",
   "license": "MIT",
-  "repository": { "type": "git", "url": "https://github.com/madpuppet/vizc.git", "directory": "editors/vscode" },
-  "engines": { "vscode": "^1.75.0" },
-  "categories": ["Programming Languages"],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/madpuppet/vizc.git",
+    "directory": "editors/vscode"
+  },
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onLanguage:vizc"
+  ],
   "contributes": {
     "languages": [
       {
         "id": "vizc",
-        "aliases": ["VizC", "VIZC", "vizc"],
-        "extensions": [".vc"],
+        "aliases": [
+          "VizC",
+          "VIZC",
+          "vizc"
+        ],
+        "extensions": [
+          ".vc"
+        ],
         "configuration": "./language-configuration.json"
       }
     ],
     "grammars": [
-      { "language": "vizc", "scopeName": "source.vizc", "path": "./syntaxes/vizc.tmLanguage.json" }
-    ]
+      {
+        "language": "vizc",
+        "scopeName": "source.vizc",
+        "path": "./syntaxes/vizc.tmLanguage.json"
+      }
+    ],
+    "configuration": {
+      "title": "VizC",
+      "properties": {
+        "vizc.importPaths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "More folders where import \"file.vc\"; looks, like vizcomp's -I, after the importing file's own folder and the imports of .vzp files at or above it. Relative paths are from the workspace folder."
+        },
+        "vizc.root": {
+          "type": "string",
+          "default": "",
+          "description": "VizC's folder, the one with runtime and lib, for imports such as \"std/math.vc\". Empty: a folder at or above the file that holds runtime\\vizrt.c, or the one vizcomp on the PATH belongs to."
+        }
+      }
+    }
   }
 }
