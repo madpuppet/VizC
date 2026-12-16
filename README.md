@@ -38,7 +38,7 @@ release's **Source code** downloads unless you're building vizcomp yourself.
   `winget install KhronosGroup.VulkanSDK`. It has `vulkan-1.lib` to link with, `glslc` to compile shaders, and the validation
   layer. Open a new terminal afterwards so that `VULKAN_SDK` is set. Running a Vulkan program only needs a graphics driver.
 * **Visual Studio Code:** the `editors` folder has the VizC extension (`vizc-<version>.vsix`), with syntax highlighting for
-  `.vc` files. In VS Code, open the Extensions view, then its `...` menu, choose **Install from VSIX...** and pick it, or run
+  `.vc` files and Go to Definition on imports. In VS Code, open the Extensions view, then its `...` menu, choose **Install from VSIX...** and pick it, or run
   `code --install-extension editors\vizc-<version>.vsix`.
 
 See [DEVELOPER.md](DEVELOPER.md) for building vizcomp, its command-line options, project files, the targets, debugging, the

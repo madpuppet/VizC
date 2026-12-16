@@ -235,7 +235,7 @@ else.
 `tools\package_toolchains.ps1` packs the tools into two zips, from the original downloads if the folders aren't there
 (`setup_toolchains.ps1 -From build\release` installs from those). Pushing a tag such as `v0.1.0`, or publishing a release with a
 new tag on GitHub (**Draft a new release**), builds vizcomp and attaches one zip to the release, with vizcomp, README.md, DEVELOPER.md, the tools and the VS
-Code extension's `.vsix` in it ([release.yml](.github/workflows/release.yml)). A release made on
+Code extension's `.vsix` in it, with the release's version ([release.yml](.github/workflows/release.yml)). A release made on
 GitHub keeps its notes, with the install notes added after them. If a release's run failed, run the workflow by hand
 (**Actions**, **VizC release**, **Run workflow**) with its tag to fill it in.
 
@@ -1654,7 +1654,7 @@ programs, with a complete example in `.claude/skills/vizc-programming/example.vc
 
 ## Editing in VS Code
 
-`editors\vscode\install.ps1` installs syntax highlighting for `.vc` files in Visual Studio Code. Run it again after
+`editors\vscode\install.ps1` installs the VizC extension in Visual Studio Code: syntax highlighting for `.vc` files, and Go to Definition on `import "file.vc";`. Run it again after
 changing the grammar, then reload VS Code. See [editors/vscode](editors/vscode/README.md).
 
 ## Tests
@@ -1707,6 +1707,6 @@ It stops when the program ends (exit code 0), after that many frames (2), or whe
 | `lib/inspect_client.vc` | A client for the live inspector's pipe, to `import` |
 | `lib/vulkan.vc`, `lib/vulkan_ext.c` | The Vulkan bindings, to `import`, and the extension functions to compile with them (both generated) |
 | `tools/vkgen/vkgen.py` | Generates the Vulkan bindings from the Vulkan SDK's `vk.xml` (needs Python 3) |
-| `editors/vscode/` | The VS Code extension: syntax highlighting for `.vc` files, and its `install.ps1` |
+| `editors/vscode/` | The VS Code extension: syntax highlighting for `.vc` files, Go to Definition on imports, and its `install.ps1` |
 | `examples/inspector/` | The live inspector, a VIZC + SDL3 program |
 | `examples/` | Example programs, such as `print_vc_files.vc` (prints every .vc file in the current folder), and `examples.vzp`, which builds them |

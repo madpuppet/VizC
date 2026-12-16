@@ -40,7 +40,9 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Pack the VS Code extension
         run: |
-          ./editors/vscode/install.ps1 -PackOnly
+          # The extension has the release's version, so each VizC release's .vsix installs over the last one
+          if ($env:TAG) { ./editors/vscode/install.ps1 -PackOnly -Version $env:TAG.Substring(1) } else { ./editors/vscode/install.ps1 -PackOnly }
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force build/release | Out-Null
           Move-Item build/vizc-*.vsix build/release
       - name: Pack the C64 and Amiga tools

@@ -1,9 +1,15 @@
 # Packs this folder into build\vizc-<version>.vsix and installs it in Visual Studio Code.
-param([switch]$PackOnly)
+# -Version stamps another version on it (the VizC release's, from release.yml) instead of package.json's.
+param([switch]$PackOnly, [string]$Version)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 
-$package = Get-Content "$PSScriptRoot\package.json" -Raw | ConvertFrom-Json
+$packageText = Get-Content "$PSScriptRoot\package.json" -Raw
+$package = $packageText | ConvertFrom-Json
+if ($Version) {
+    $package.version = $Version
+    $packageText = $packageText -replace '("version"\s*:\s*)"[^"]*"', "`$1`"$Version`""
+}
 $build = Join-Path (Resolve-Path "$PSScriptRoot\..\..") 'build'
 $vsix = Join-Path $build "vizc-$($package.version).vsix"
 New-Item -ItemType Directory -Force $build | Out-Null
@@ -49,7 +55,10 @@ try {
         $writer.Write($entry[1])
         $writer.Dispose()
     }
-    foreach ($file in 'package.json', 'extension.js', 'language-configuration.json', 'README.md', 'syntaxes/vizc.tmLanguage.json') {
+    $writer = [System.IO.StreamWriter]::new($zip.CreateEntry('extension/package.json').Open())
+    $writer.Write($packageText)
+    $writer.Dispose()
+    foreach ($file in 'extension.js', 'language-configuration.json', 'README.md', 'syntaxes/vizc.tmLanguage.json') {
         [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, "$PSScriptRoot\$file", "extension/$file") | Out-Null
     }
     [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, (Resolve-Path "$PSScriptRoot\..\..\LICENSE"), 'extension/LICENSE.txt') | Out-Null

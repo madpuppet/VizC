@@ -2,7 +2,7 @@
   "name": "vizc",
   "displayName": "VizC",
   "description": "VizC language support (.vc files): syntax highlighting and Go to Definition on imports",
-  "version": "0.2.0",
+  "version": "1.0.0",
   "publisher": "madpuppet",
   "license": "MIT",
   "repository": {
