@@ -1,0 +1,617 @@
+// Spellkeep | VizC for Commodore 64 | joystick port 2
+import "c64.vc";
+import "art_astra.vc";
+
+// VIC bank 3. Keep the upper part of $C800-$CFFF free for the CPU's software stack.
+volatile array<u8,1000> &tiles := cast<rawptr>(0xC000);
+volatile array<u8,8> &frames := cast<rawptr>(0xC3F8);
+volatile array<u8,960> &images := cast<rawptr>(0xC400);
+volatile array<u8,704> &font := cast<rawptr>(0xC800);
+
+u8 room;
+u8 magic;
+u8 tick;
+u8 previous;
+u8 grace;
+u8 state; // 0 title, 1 running, 2 fallen, 3 rescued
+u8 hint;
+u8 spawn;
+bool repaired;
+bool smashed;
+array<u8,7> cleared;
+array<colour,7> tint = {colour.orange,colour.light_red,colour.light_blue,colour.light_green,colour.cyan,colour.purple,colour.yellow};
+array<colour,4> potInk = {colour.light_red,colour.cyan,colour.light_green,colour.purple};
+array<u8,4> bits = {1,2,4,8};
+array<u8,7> prize = {1,0,4,2,3,4,4};
+array<u8,7> potX = {5,8,0,31,29,0,0};
+array<u8,7> potY = {13,16,0,10,9,0,0};
+
+u16 x; // horizontal centre and feet in pixels
+u8 y;
+i8 speed;
+bool left;
+bool climbing;
+bool grounded;
+
+struct Missile
+{
+    bool live;
+    bool west;
+    u16 px;
+    u8 py;
+};
+Missile bolt;
+Missile arrow;
+u16 gobX;
+u8 gobY;
+u16 wingX;
+u8 wingY;
+bool west;
+u8 timer;
+array<u8,7> guardColumn = {12,3,0,22,30,15,28};
+array<u8,7> guardFloor = {22,22,0,22,22,22,22};
+array<u8,7> flight = {15,0,0,12,11,19,15};
+array<u8,16> wave = {0,1,3,5,7,9,11,12,12,11,9,7,5,3,1,0};
+
+void tile(u8 c,u8 r,u8 glyph,colour ink)
+{
+    u16 i = cast<u16>(r)*40+cast<u16>(c);
+    tiles[i] = glyph;
+    colour_ram[i] = ink;
+};
+
+void label(u8 c,u8 r,u8 id,colour ink)
+{
+    u16 i = offsets[id];
+    while (words[i]!=0)
+    {
+        tile(c,r,words[i],ink);
+        i+=1;
+        c+=1;
+    };
+};
+
+void blank()
+{
+    vic.sprite_enable=0;
+    countup<u16 i> 0..999 { tiles[i]=32; colour_ram[i]=colour.grey; };
+};
+
+void message(u8 id)
+{
+    hint=id;
+    countup<u8 i> 0..39 { tile(i,24,32,colour.black); };
+    label(1,24,id,colour.white);
+};
+
+void hud()
+{
+    label(1,0,room,tint[room]);
+    countup<u8 i> 0..3
+    {
+        colour ink=colour.dark_grey;
+        if ((magic & bits[i])!=0) { ink=potInk[i]; };
+        label(15+i*6,0,21+i,ink);
+    };
+};
+
+void ledge(u8 start,u8 end,u8 r)
+{
+    countup<u8 c> start..end
+    {
+        tile(c,r,27,tint[room]);
+        if ((c&3)==1) { tile(c,r+1,28,colour.dark_grey); };
+    };
+};
+
+void pot(u8 c,u8 r,colour ink)
+{
+    tile(c,r-2,36,colour.yellow);
+    tile(c+1,r-2,37,colour.yellow);
+    tile(c,r-1,38,ink);
+    tile(c+1,r-1,39,ink);
+};
+
+void door(u8 c,u8 r,colour ink)
+{
+    tile(c,r-4,40,ink);
+    tile(c+1,r-4,41,ink);
+    countup<u8 i> 1..3
+    {
+        tile(c,r-i,42,ink);
+        tile(c+1,r-i,43,ink);
+    };
+};
+
+void ladder()
+{
+    countup<u8 i> 9..21
+    {
+        if (repaired) { tile(20,i,29,colour.yellow); }
+        else { tile(20,i,30,colour.brown); };
+    };
+};
+
+void wall()
+{
+    countup<u8 i> 4..21
+    {
+        if (smashed)
+        {
+            tile(24,i,32,colour.black);
+            tile(25,i,32,colour.black);
+        }
+        else
+        {
+            tile(24,i,44,colour.purple);
+            tile(25,i,28,colour.grey);
+        };
+    };
+};
+
+void scenery()
+{
+    blank();
+    countup<u8 i> 0..39
+    {
+        tile(i,1,47,colour.dark_grey);
+        tile(i,23,28,colour.grey);
+        tile(i,22,27,tint[room]);
+        if ((i&3)==0) { tile(i,3+((i*3+room)&7),31,colour.grey); };
+    };
+    countup<u8 n> 0..3
+    {
+        u8 c=4+n*10;
+        tile(c,5,33,colour.dark_grey);
+        tile(c+1,5,34,colour.dark_grey);
+        tile(c,6,35,colour.dark_grey);
+        tile(c+1,6,35,colour.dark_grey);
+        tile(c,7,47,colour.grey);
+        tile(c+1,7,47,colour.grey);
+        tile(c+4,2,45,colour.brown);
+        tile(c+4,3,45,colour.brown);
+        tile(c+4,4,46,tint[room]);
+    };
+    // Distant battlements. Only the bright caps (glyph 27) support the wizard.
+    countup<u8 i> 0..7
+    {
+        u8 tower=i*5;
+        u8 roof=17+((room+i*3)&3);
+        tile(tower,roof,48,colour.dark_grey);
+        tile(tower+1,roof,48,colour.dark_grey);
+        countup<u8 r> roof+1..21
+        {
+            tile(tower,r,49,colour.dark_grey);
+            tile(tower+1,r,49,colour.dark_grey);
+        };
+        tile(tower+2,21,28,colour.dark_grey);
+        tile(tower+3,21,28,colour.dark_grey);
+        tile(tower+4,21,28,colour.dark_grey);
+    };
+    if (room==0)
+    {
+        ledge(24,34,19); ledge(14,23,16); ledge(2,13,13);
+    };
+    if (room==1)
+    {
+        ledge(17,25,19); ledge(5,15,16); ledge(28,33,13);
+    };
+    if (room==2)
+    {
+        ledge(1,9,19); ledge(13,26,16); ledge(30,38,19);
+        label(3,12,30,colour.light_red);
+        label(32,12,31,colour.light_green);
+        countup<u8 i> 0..3
+        {
+            colour ink=colour.grey;
+            if ((magic&bits[i])!=0) { ink=potInk[i]; };
+            tile(15+i*3,14,46,ink);
+        };
+    };
+    if (room==3)
+    {
+        ledge(5,15,16); ledge(17,35,10);
+    };
+    if (room==4)
+    {
+        ledge(18,33,9); ladder();
+    };
+    if (room==5)
+    {
+        ledge(4,11,19); ledge(14,21,16);
+        wall();
+        if (magic==15) { door(35,22,colour.yellow); }
+        else
+        {
+            door(35,22,colour.grey);
+            countup<u8 i> 0..3 { tile(35,16-i,46,potInk[i]); };
+        };
+    };
+    if (room==6)
+    {
+        ledge(3,13,17); ledge(16,25,12); ledge(27,39,7);
+        door(36,7,colour.yellow);
+    };
+    u8 k=prize[room];
+    if (k<4)
+    {
+        if ((magic & bits[k])==0) { pot(potX[room],potY[room],potInk[k]); };
+    };
+    hud();
+    u8 tip=7;
+    if ((magic&1)!=0) { tip=8; };
+    if ((magic&2)!=0) { tip=9; };
+    if ((magic&4)!=0) { tip=10; };
+    if ((magic&8)!=0) { tip=11; };
+    if (room==4 && !repaired && (magic&4)!=0) { tip=25; };
+    if (room==5 && smashed) { tip=12; if (magic==15) { tip=27; }; };
+    if (room==6) { tip=13; };
+    message(tip);
+};
+
+void enter(u8 dest,u8 start)
+{
+    room=dest;
+    spawn=start;
+    x=cast<u16>(start)*8;
+    y=176;
+    speed=0;
+    grounded=true;
+    climbing=false;
+    bolt.live=false;
+    arrow.live=false;
+    grace=48;
+    timer=70;
+    gobX=cast<u16>(guardColumn[room])*8;
+    gobY=guardFloor[room]*8;
+    wingX=188;
+    west=true;
+    wingY=flight[room]*8;
+    tick=0;
+    scenery();
+};
+
+bool nearX(u16 a,u16 b,u8 range)
+{
+    return a+cast<u16>(range)>=b && b+cast<u16>(range)>=a;
+};
+
+bool nearY(u8 a,u8 b,u8 range)
+{
+    return a+range>=b && b+range>=a;
+};
+
+bool stone(u16 px)
+{
+    return room==5 && !smashed && px>=192 && px<208;
+};
+
+bool platform(u8 r)
+{
+    if (r==22) { return true; };
+    if (room==4 && repaired && r==9 && nearX(x,164,5)) { return true; };
+    return tiles[cast<u16>(r)*40+(x>>3)]==27;
+};
+
+void moveWizard(u8 j,u8 pressed)
+{
+    u16 nx=x;
+    if ((j&4)!=0) { nx-=2; left=true; };
+    if ((j&8)!=0) { nx+=2; left=false; };
+    if (!stone(nx+6) && !stone(nx-6)) { x=nx; };
+    if (x<9)
+    {
+        x=9;
+        if (room>0 && room<6) { enter(room-1,37); return; };
+    };
+    if (x>311)
+    {
+        x=311;
+        if (room<5) { enter(room+1,3); return; };
+    };
+    if (room==4 && nearX(x,164,8) && (j&3)!=0 && y>=72)
+    {
+        if (!repaired && (magic&4)!=0)
+        {
+            repaired=true;
+            ladder();
+            sid_play(1,16000,waveform.triangle);
+        };
+        if (repaired && (((j&1)!=0 && y>72) || ((j&2)!=0 && y<176)))
+        {
+            climbing=true; grounded=false;
+            x=164;
+            speed=0;
+        };
+    };
+    if (climbing)
+    {
+        if ((j&12)!=0) { climbing=false; }
+        else
+        {
+            if ((j&1)!=0) { y-=2; };
+            if ((j&2)!=0) { y+=2; };
+            if (y<=72 || y>=176)
+            {
+                if (y<=72) { y=72; } else { y=176; };
+                climbing=false; grounded=true;
+            };
+            return;
+        };
+    };
+    if (grounded && (pressed&1)!=0)
+    {
+        speed=-7;
+        if ((magic&2)!=0) { speed=-10; };
+        sid_play(0,8500,waveform.triangle);
+    };
+    grounded=false;
+    if (speed<0)
+    {
+        y-=cast<u8>(-speed);
+        speed+=1;
+    }
+    else
+    {
+        u8 row=(y+7)>>3;
+        if (y+cast<u8>(speed)>=row*8 && platform(row))
+        {
+            y=row*8;
+            speed=0;
+            grounded=true;
+        }
+        else
+        {
+            y+=cast<u8>(speed);
+            if (speed<6) { speed+=1; };
+        };
+    };
+};
+
+void collect()
+{
+    u8 k=prize[room];
+    if (k>=4) { return; };
+    if ((magic&bits[k])!=0) { return; };
+    u8 c=potX[room];
+    u8 r=potY[room];
+    if (nearX(x,cast<u16>(c)*8+8,13) && nearY(y,r*8,14))
+    {
+        magic |= bits[k];
+        pot(c,r,colour.black);
+        hud();
+        message(8+k);
+        sid_play(1,20000,waveform.pulse);
+        sid_play(2,30000,waveform.triangle);
+    };
+};
+
+bool goblin() { return gobY!=0 && (cleared[room]&1)==0; };
+bool dragon() { return flight[room]!=0 && (cleared[room]&2)==0; };
+
+void travel(Missile &m,u8 step)
+{
+    if (!m.live) { return; };
+    if (m.west) { m.px-=cast<u16>(step); } else { m.px+=cast<u16>(step); };
+    if (m.px<7 || m.px>313) { m.live=false; };
+};
+
+void enemies(u8 j)
+{
+    if (dragon())
+    {
+        if (west) { wingX-=2; } else { wingX+=2; };
+        if (wingX<=24) { west=false; };
+        if (wingX>=296) { west=true; };
+        wingY=flight[room]*8+wave[(tick>>2)&15];
+    };
+    if (goblin())
+    {
+        if (timer>0) { timer-=1; }
+        else
+        {
+            if (!arrow.live)
+            {
+                arrow.live=true;
+                arrow.px=gobX;
+                arrow.py=gobY-10;
+                arrow.west=x<gobX;
+                timer=95;
+                sid_play(2,2600,waveform.noise);
+            };
+        };
+    };
+    travel(arrow,3);
+    if (stone(arrow.px)) { arrow.live=false; };
+    if ((j&16)!=0 && (magic&1)!=0 && !bolt.live)
+    {
+        bolt.live=true;
+        bolt.west=left;
+        bolt.px=x;
+        bolt.py=y-10;
+        sid_play(0,5600,waveform.sawtooth);
+    };
+    travel(bolt,5);
+    if (bolt.live && stone(bolt.px))
+    {
+        bolt.live=false;
+        if ((magic&8)!=0)
+        {
+            smashed=true;
+            wall();
+            message(26);
+            sid_play(1,2300,waveform.noise);
+        };
+    };
+    if (bolt.live && goblin() && nearX(bolt.px,gobX,12) && nearY(bolt.py,gobY-10,10))
+    {
+        cleared[room] |= 1;
+        bolt.live=false;
+        sid_play(1,4200,waveform.noise);
+    };
+    if (bolt.live && dragon() && nearX(bolt.px,wingX,13) && nearY(bolt.py,wingY-9,10))
+    {
+        cleared[room] |= 2;
+        bolt.live=false;
+        sid_play(1,3200,waveform.noise);
+    };
+    if (grace>0) { grace-=1; return; };
+    bool hurt=arrow.live && nearX(x,arrow.px,13) && nearY(y-10,arrow.py,10);
+    if (goblin() && nearX(x,gobX,13) && nearY(y,gobY,16)) { hurt=true; };
+    if (dragon() && nearX(x,wingX,15) && nearY(y,wingY,15)) { hurt=true; };
+    if (hurt)
+    {
+        state=2;
+        sid_play(1,1200,waveform.sawtooth);
+        label(9,11,29,colour.light_red);
+        message(28);
+    };
+};
+
+// Direct sprite pointers for the relocated screen. px,py are the sprite centre and feet.
+void show(u8 n,u8 block,u16 px,u8 py,colour ink)
+{
+    frames[n]=block;
+    sprite_move(n,px+12,py+29);
+    vic.sprite_colours[n]=ink;
+    vic.sprite_enable |= sprite_bits[n];
+};
+
+void render(u8 j)
+{
+    vic.sprite_enable=0;
+    u8 pose=16;
+    if (left) { pose+=1; };
+    if ((!grounded || (j&12)!=0 || climbing) && (tick&4)!=0) { pose+=2; };
+    if (state!=2 && (grace&4)==0) { show(0,pose,x,y,colour.light_blue); };
+    if (goblin())
+    {
+        u8 b=20;
+        if (x<gobX) { b=21; };
+        show(1,b,gobX,gobY,colour.light_green);
+    };
+    if (dragon())
+    {
+        u8 b=22;
+        if (west) { b+=1; };
+        if ((tick&8)!=0) { b+=2; };
+        show(2,b,wingX,wingY+3,colour.light_red);
+    };
+    if (bolt.live)
+    {
+        u8 b=26;
+        if (bolt.west) { b+=1; };
+        show(3,b,bolt.px,bolt.py+18,colour.red);
+    };
+    if (arrow.live)
+    {
+        u8 b=28;
+        if (arrow.west) { b+=1; };
+        show(4,b,arrow.px,arrow.py+19,colour.white);
+    };
+    if (room==6) { show(5,30,268,56,colour.purple); };
+};
+
+void panel(bool won)
+{
+    blank();
+    room=2;
+    ledge(5,34,14);
+    countup<u8 i> 0..8
+    {
+        u8 c=11+i*2;
+        u8 g=52+i*4;
+        tile(c,4,g,colour.yellow);
+        tile(c+1,4,g+1,colour.yellow);
+        tile(c,5,g+2,colour.orange);
+        tile(c+1,5,g+3,colour.orange);
+    };
+    show(0,16,88,112,colour.light_blue);
+    if (won)
+    {
+        show(5,30,226,112,colour.purple);
+        label(11,9,19,colour.white);
+        label(11,19,20,colour.yellow);
+    }
+    else
+    {
+        show(2,23,244,112,colour.light_red);
+        label(8,8,18,colour.white);
+        label(9,17,16,colour.light_blue);
+        label(10,20,15,colour.yellow);
+    };
+    countup<u8 i> 0..3 { pot(14+i*3,14,potInk[i]); };
+    countup<u8 n> 0..9
+    {
+        tile(2+n*4,2+(n&1),31,colour.grey);
+        tile(2+n*4,22+(n&1),31,colour.grey);
+    };
+};
+
+void beginGame()
+{
+    magic=0;
+    repaired=false;
+    smashed=false;
+    left=true;
+    countup<u8 i> 0..6 { cleared[i]=0; };
+    state=1;
+    enter(2,20);
+};
+
+i32 main()
+{
+    vic.border=colour.black;
+    vic.background=colour.black;
+    vic.sprite_enable=0;
+    countup<u16 i> 0..415 { font[i]=glyphs[i]; };
+    countup<u16 i> 0..959 { images[i]=shapes[i]; };
+    countup<u16 i> 0..287 { font[416+i]=masthead[i]; };
+    cia2.port_a &= 252;
+    vic.memory=2;
+    vic.control2=8;
+    vic.sprite_multicolour=255;
+    vic.sprite_shared_colours[0]=colour.white;
+    vic.sprite_shared_colours[1]=colour.yellow;
+    sid_start(12);
+    sid_envelope(0,0,5,0,1);
+    sid_envelope(1,0,9,0,2);
+    sid_envelope(2,0,6,0,1);
+    panel(false);
+    while (true)
+    {
+        wait_frame();
+        u8 j=cast<u8>(joystick(2));
+        u8 pressed=j & ~previous;
+        previous=j;
+        if (state!=1)
+        {
+            if ((pressed&16)!=0)
+            {
+                if (state==2) { state=1; enter(room,spawn); }
+                else { beginGame(); };
+            };
+        }
+        else
+        {
+            tick+=1;
+            moveWizard(j,pressed);
+            collect();
+            enemies(j);
+            render(j);
+            if (state==1 && room==5 && x>=280 && y==176 && magic==15 && smashed)
+            {
+                enter(6,3);
+            };
+            if (state==1 && room==6 && x>=286 && y==56)
+            {
+                state=3;
+                sid_play(0,8800,waveform.pulse);
+                sid_play(1,11088,waveform.pulse);
+                sid_play(2,13200,waveform.triangle);
+                panel(true);
+            };
+        };
+    };
+    return 0;
+};
