@@ -100,10 +100,16 @@ private:
     void emitNonZeroDefaults(const std::string& dst, const Type* t);
     std::string dropFn(const Type* t);  // "null", a runtime function or a generated @vizc.drop.N
     std::string cloneFn(const Type* t); // "null", a runtime function or a generated @vizc.clone.N
+    // new(type) and delete through a pointer: a reflect_type's hidden $init and $drop (see emitReflection).
+    std::string initFn(const Type* t);  // "null" if new(type) can't make one, @vizc.init.zero or a generated @vizc.init.N
+    std::string typedDropFn(const Type* t); // dropFn, for the types new(type) can make; otherwise "null"
+    bool usesInitZero_ = false;
+    const Module* module_ = nullptr;   // the module being generated        // @vizc.init.zero, the $init of every type whose default is all zeros
     void emitHelpers();
-    struct Helper { const Type* type; bool clone; std::string name; };
+    enum class HelperKind { Drop, Clone, Init };
+    struct Helper { const Type* type; HelperKind kind; std::string name; };
     std::vector<Helper> helpers_;
-    std::unordered_map<const Type*, std::string> dropNames_, cloneNames_;
+    std::unordered_map<const Type*, std::string> dropNames_, cloneNames_, initNames_;
     std::string bytePtr(const std::string& base, int offset);
     void releaseScopes(size_t downTo);
     void emitStringInto(const Expr& e, const std::string& dst);
@@ -163,6 +169,8 @@ private:
     std::string message(const std::string& text); // a constant C string (@.refmsg.N) for the runtime
     std::string where(const SourceLoc& loc);      // "file.vc(line,col)"
     std::string emitNew(const NewExpr& n);         // new T: the new object's address
+    std::string emitTypedNew(const NewExpr& n);    // new(type): the address of a slot holding the new pointer
+    std::string emitPointerMethod(const MethodCallExpr& c); // p.member(i), p.item(i): the address of a slot holding it
     void emitDelete(const DeleteStmt& d);
     std::string emitSyncMethod(const MethodCallExpr& c); // atomics, mutex, semaphore and thread methods
     bool usesSync_ = false;

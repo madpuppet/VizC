@@ -1,0 +1,98 @@
+// new(type), p.member(i) and p.item(i): objects and fields of types known only when the program runs.
+struct Vec { f32 x = 1.0; f32 y = 2.0; };
+struct Block
+{
+    i32 count = 7;
+    string label;
+    Vec at;
+    array<i32, 3> slots = { 10, 20, 30 };
+    array<string> names;
+    Vec &target;
+};
+union Bits { f32 f; u32 u; };
+
+reflect_type &find(string &name)
+{
+    reflect_type &none;
+    iterate<i, t&> reflect_types() { if (t.name == name) { return t; }; };
+    return none;
+};
+
+void run()
+{
+    string want = "Block";
+    reflect_type &t := find(want);
+    pointer p := new(t);
+    print("{} {} valid {}\n", p.type.name, p.type.size > 0, p.valid);
+    Block &b := p;
+    print("defaults: {} {} {} {} {}\n", b.count, b.label, b.at.y, b.slots[2], b.names.size());
+    b.names.append("one");
+    b.names.append("two");
+
+    // fields by index, as reflection lists them
+    iterate<i, m&> t.members
+    {
+        pointer f := p.member(i);
+        if (f.valid) { print("{} {}: {}\n", i, m.name, f.type.name); } else { print("{} {}: empty\n", i, m.name); };
+    };
+    i32 &count := p.member(0);
+    count = 99;
+    string &label := p.member(1);
+    label += "!";
+    Vec &at := p.member(2);
+    at.x = 5.0;
+    pointer slots := p.member(3);
+    i32 &s1 := slots.item(1);
+    s1 = 21;
+    print("item 3: {}, item -1: {}\n", slots.item(3).valid, slots.item(-1).valid);
+    pointer names := p.member(4);
+    string &second := names.item(1);
+    print("names item 1: {}, item 2: {}\n", second, names.item(2).valid);
+    print("member 9: {}, item of a struct: {}\n", p.member(9).valid, p.item(0).valid);
+    pointer y := p.member(2).member(1);
+    f32 &yy := y;
+    print("after: {} {} {} {} {}\n", b.count, b.label, b.at.x, yy, b.slots[1]);
+    i32 &wrong := p.member(1);
+    print("i32 bound to a string field: {}\n", wrong.valid);
+
+    // a reference field: what it refers to, or empty
+    print("empty reference field: {}\n", p.member(5).valid);
+    Vec v = { 8.0, 9.0 };
+    b.target := v;
+    Vec &tv := p.member(5);
+    print("reference field: {} {}\n", tv.valid, tv.x);
+
+    delete p;
+    print("deleted: {}\n", p.valid);
+
+    // plain types, unions and enums
+    i32 k;
+    pointer n := new(k.reflect);
+    i32 &ni := n;
+    ni = 5;
+    print("{} {}\n", n.type.name, ni);
+    delete n;
+    pointer u := new(Bits.reflect);
+    f32 &uf := u.member(0);
+    uf = 1.0;
+    u32 &uu := u.member(1);
+    print("union: {}\n", uu);
+    delete u;
+
+    // what can't be made gives an empty pointer
+    reflect_type &none;
+    pointer e := new(none);
+    pointer v2 := new(reflect_types()[0]);
+    pointer r := new(reflect_type.reflect);
+    print("empty: {} {} {}\n", e.valid, v2.valid, r.valid);
+    print("member of empty: {}\n", e.member(0).valid);
+    delete e;
+};
+
+i32 main()
+{
+    i32 base = heapAllocations();
+    run();
+    print("leaked blocks: {}\n", heapAllocations() - base);   // the strings and array in the Block were freed by delete
+    return 0;
+};

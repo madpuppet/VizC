@@ -1,0 +1,2 @@
+// expect: cannot convert string to i32 in the index of '.item()'
+i32 main() { pointer p; pointer q := p.item("one"); return 0; };

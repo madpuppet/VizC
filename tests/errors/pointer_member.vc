@@ -1,2 +1,2 @@
-// expect: pointers have no '.size'; use .valid or .type
+// expect: pointers have no '.size'; use .valid, .type, .member(i) or .item(i)
 i32 main() { pointer p; return p.size; };

@@ -1,0 +1,2 @@
+// expect: new(type) takes a reflect_type&, such as MyStruct.reflect or m.type, not a i32
+i32 main() { i32 n = 4; pointer p := new(n); return 0; };

@@ -1,0 +1,3 @@
+// expect: new(type) makes an object held by a pointer, which would be lost if it isn't a Item
+struct Item { i32 n; };
+i32 main() { reflect_type &t := Item.reflect; Item &i := new(t); return 0; };

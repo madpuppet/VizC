@@ -223,6 +223,11 @@ if (!f.valid) { print("not an f64\n"); };
 - `=` only copies another pointer. A pointer can't point at a temporary, and it can't be compared, printed
   or used in arithmetic.
 - It doesn't keep its object alive, just like a reference.
+- `pointer p := new(t);` makes an object of a type known only at run time, from a `reflect_type& t`, at its default
+  value (empty if t is empty or can't be made); `delete p;` frees it. It can only be bound to a pointer.
+- `p.member(i)` is a pointer to field i of p's struct (in `p.type.members` order, a reference field gives its target),
+  and `p.item(i)` a pointer to item i of p's array; each is empty if there's no such field or item. Use these with
+  `new(t)` to read and fill objects through reflection instead of `rawptr` and byte offsets, which are for C.
 
 ## Interfaces
 

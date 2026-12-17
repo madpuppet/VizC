@@ -1,0 +1,22 @@
+Block true valid true
+defaults: 7  2.0 30 0
+0 count: i32
+1 label: string
+2 at: Vec
+3 slots: array<i32,3>
+4 names: array<string>
+5 target: empty
+item 3: false, item -1: false
+names item 1: two, item 2: false
+member 9: false, item of a struct: false
+after: 99 ! 5.0 2.0 21
+i32 bound to a string field: false
+empty reference field: false
+reference field: true 8.0
+deleted: false
+i32 5
+union: 1065353216
+empty: false false false
+member of empty: false
+leaked blocks: 1
+vizc: leaked i32 made with new(type) at new_type_debug.vc(71,18)

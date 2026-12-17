@@ -954,8 +954,24 @@ i32 useIt()
   and `print("{}", new i32)` are errors.
   * `delete r;` takes a reference variable, a reference field (`delete n.next;`) or a `pointer`. It frees
     what the object owns (strings, arrays, ...), then the object, then empties `r`. Through a pointer it frees
-    by the type the pointer records. Deleting an empty one does nothing. Other references to the object are
+    by the type the pointer records (with that `reflect_type`'s own drop function, so a pointer made in another
+    file of the program is freed right too). Deleting an empty one does nothing. Other references to the object are
     not emptied, so don't use them afterwards.
+  * **new(type)** makes an object of a type that's only known when the program runs, from its `reflect_type&`, and
+    gives a `pointer` to it. It starts at the type's default value, like `new T`, and `delete p;` frees it:
+    ```c
+    reflect_type &t := find_struct(name);  // e.g. a struct named in a data file, found in reflect_types()
+    pointer p := new(t);                   // a t, with its field defaults
+    UBO_Material &u := p;                  // checked as with any pointer: empty if t isn't UBO_Material
+    delete p;
+    ```
+    * It can only be bound to a pointer (`pointer p := new(t);`, `h.values := new(t);`). Binding it straight to a
+      reference is an error, as the object would be lost when the type didn't match.
+    * `type` can be any `reflect_type&` the program has: `MyStruct.reflect`, `x.reflect`, `m.type`, `p.type`, an item
+      of `reflect_types()`. An empty one, `void`, a function type, the reflection structs and `globals` can't be made,
+      and give an empty pointer.
+    * With `--debug` it gets the same header as `new T`, and the leak report names it by its type:
+      `vizc: leaked Block made with new(type) at file.vc(line,col)`. `tests/run/new_type.vc` uses it.
   * Release builds do only that. Debug builds (`--debug`) put a header before each new object: `delete`
     of an object already deleted, or of one `new` didn't make (a local, a field), prints
     `vizc: delete at file.vc(line,col): ...` and exits with code 3; deleted memory is filled with `0xDD`; and
@@ -1030,6 +1046,20 @@ i32 useIt()
     `p := x;` also works on a pointer field or element (`h.target := dog;`). A global pointer starts empty.
   * Like a reference, a pointer doesn't keep its object alive: don't use it after the object's block ends,
     or after the array or hashtable holding the object grows or removes it.
+  * **Fields and items through a pointer:** `p.member(i)` is a pointer to field `i` of p's struct or union, in the order
+    `p.type.members` lists them, typed as that field. A reference field gives the object it refers to. `p.item(i)` is a
+    pointer to item `i` of p's static or dynamic array, typed as its items. Either one is empty if p is empty, isn't a
+    struct (or an array), or has no such field or item, so they're safe to use with indexes from reflection or a file:
+    ```c
+    pointer p := new(t);
+    iterate<i, m&> t.members
+    {
+        f32 &f := p.member(i);         // empty unless field i is an f32
+        if (f.valid) { f = 1.0; };
+    };
+    i32 &third := p.member(2).item(3); // item 3 of field 2, if it's an array of i32s with 4 or more items
+    ```
+    Together with `new(type)` they let a program fill in an object of any struct without a `rawptr`.
 * **Interfaces:** an `interface` is a named set of method signatures. A struct implements one by listing it after its
   name, and an interface value refers to any object whose struct does, calling its methods through a table
   (a vtable). Structs keep their own layout: nothing is added to them.
@@ -1343,6 +1373,10 @@ i32 useIt()
   iterate<i, m&> t.members { print("{}: {}\n", m.name, m.type.name); };
   if (t.type == ReflectionType.struct) { ... };
   ```
+  * A `reflect_type` also holds two function pointers that programs can't see (reflection doesn't list them): the one
+    that gives a new object of the type its default value, for `new(type)`, and the one that frees what an object owns,
+    for `delete` through a pointer. So `reflect_type.reflect.size` is 16 bytes more than its listed fields come to (8 on
+    the Amiga).
   * Reflection data is read-only: it can't be assigned to or changed with array methods, and
     the `reflect_...` structs are only used by reference (`reflect_type &t`, `iterate<i, m&>`).
     `print` and the built-in functions can read its strings; to pass one to your own `string&`

@@ -1,0 +1,2 @@
+// expect: '.member()' expects 1 argument (the field's index in p.type.members), got 0
+i32 main() { pointer p; pointer q := p.member(); return 0; };

@@ -478,6 +478,8 @@ typedef struct vizc_reflect_type {
     vizc_arr_view params;
     u8 itemIsRef;
     vizc_arr_view methods;
+    void (*init)(void* p); /* hidden: gives a zeroed object its default value (null: new(type) can't make one) */
+    void (*drop)(void* p); /* hidden: frees what an object owns (null: nothing) */
 } vizc_reflect_type;
 typedef struct vizc_reflect_member {
     vizc_str name;
@@ -1331,10 +1333,21 @@ void vizc_delete_dbg(void* p) {
 }
 
 /* At exit from main: the new objects never deleted. */
+static int rt_starts(const char* s, const char* prefix) {
+    while (*prefix)
+        if (*s++ != *prefix++) return 0;
+    return 1;
+}
+
 void vizc_new_report(void) {
     AcquireSRWLockExclusive(&rt_new_lock);
     for (vizc_new_hdr* h = rt_new_live; h; h = h->next) {
         rt_say("vizc: leaked ");
+        if (h->type && rt_starts(h->what, "made with new(type)")) { /* named by its type, which only the header knows */
+            const vizc_reflect_type* t = (const vizc_reflect_type*)h->type;
+            rt_write(t->name.data, (usize)t->name.size);
+            rt_say(" ");
+        }
         rt_say(h->what);
         rt_say("\n");
     }
@@ -1461,6 +1474,56 @@ typedef struct vizc_pointer {
     void* object;
     const void* type;
 } vizc_pointer;
+
+/* new(type): a new object of a type known only when the program runs, zeroed and then given its default value by the
+   reflect_type's $init, as a pointer typed `type`. Empty if `type` is empty or can't be made. `header`: made like new T
+   in --debug and --profile builds (vizc_new_dbg), with the type recorded for the leak report and the inspector. */
+void vizc_new_typed(vizc_pointer* out, const vizc_reflect_type* type, const char* what, i32 header) {
+    out->object = 0;
+    out->type = 0;
+    if (!type || !type->init) return;
+    u64 size = type->size > 0 ? (u64)type->size : 1;
+    void* p = header ? vizc_new_dbg(size, what, type) : vizc_new(size);
+    type->init(p);
+    out->object = p;
+    out->type = type;
+}
+
+/* p.member(i): a pointer to field i of p's struct (or union), as p.type.members lists them, typed as the field. A
+   reference field gives what it refers to. Empty if p is empty, isn't a struct, or has no field i. */
+void vizc_ptr_member(vizc_pointer* out, const vizc_pointer* p, i32 i) {
+    const vizc_reflect_type* t = (const vizc_reflect_type*)p->type;
+    out->object = 0;
+    out->type = 0;
+    if (!p->object || !t || (t->type != 5 && t->type != 23) || i < 0 || i >= t->members.size) return;
+    const vizc_reflect_member* m = (const vizc_reflect_member*)t->members.data + i;
+    u8* at = (u8*)p->object + m->offset;
+    if (m->isRef) at = *(u8**)at;
+    if (!at) return;
+    out->object = at;
+    out->type = m->type;
+}
+
+/* p.item(i): a pointer to item i of p's static or dynamic array, typed as its items. Empty if p is empty, isn't an
+   array, or i is out of range. */
+void vizc_ptr_item(vizc_pointer* out, const vizc_pointer* p, i32 i) {
+    const vizc_reflect_type* t = (const vizc_reflect_type*)p->type;
+    out->object = 0;
+    out->type = 0;
+    if (!p->object || !t || !t->itemType || i < 0) return;
+    u8* items;
+    if (t->type == 8) { /* array<T,N> */
+        if (i >= t->count) return;
+        items = (u8*)p->object;
+    } else if (t->type == 16) { /* array<T> */
+        const vizc_arr_view* a = (const vizc_arr_view*)p->object;
+        if (i >= a->size) return;
+        items = (u8*)a->data;
+    } else
+        return;
+    out->object = items + (usize)i * (usize)t->itemType->size;
+    out->type = t->itemType;
+}
 
 #define VIZC_STACK_MAX 128
 
