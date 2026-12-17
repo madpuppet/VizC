@@ -93,9 +93,11 @@ struct NullPtrExpr : Expr {
 };
 
 // new T, or new T { ... }: a new object on the heap, held by a reference or pointer until delete frees it.
+// new(type), with a reflect_type& for the type: an object of a type known only when the program runs, as a pointer.
 struct NewExpr : Expr {
     TypeRef target;
     ExprPtr init; // a { ... } list, or null for T's default value
+    ExprPtr typeExpr; // new(type): the reflect_type& (target and init are unused)
     NewExpr(SourceLoc l, TypeRef t, ExprPtr i) : Expr(ExprKind::New, l), target(std::move(t)), init(std::move(i)) {}
 };
 
@@ -263,6 +265,9 @@ struct MethodCallExpr : Expr {
         Signal, Wait,                                                        // semaphore (wait(ms) too)
         Start, Join, Running                                                 // thread (join(ms) too)
     } syncMethod = SyncMethod::None;
+    // A pointer's built-in method: p.member(i), a pointer to field i of its struct (as reflection lists them), and
+    // p.item(i), a pointer to item i of its array; each empty if there's no such field or item.
+    enum class PointerMethod { None, Member, Item } pointerMethod = PointerMethod::None;
     FuncDecl* startMethod = nullptr; // t.start(w.run): run, a method of w's struct (args[0] is the MemberExpr w.run)
     MethodCallExpr(SourceLoc l, ExprPtr o, std::string m)
         : Expr(ExprKind::MethodCall, l), object(std::move(o)), method(std::move(m)) {}
@@ -596,6 +601,8 @@ struct Module {
     std::vector<StringLitExpr*> strings; // filled in by Sema
     bool usesStrings = false;
     bool usesNew = false; // new or delete appear, so the runtime's vizc_new / vizc_delete are declared
+    bool usesTypedNew = false; // new(type) appears, so the runtime's vizc_new_typed is declared
+    bool usesPointerMethods = false; // p.member(i) or p.item(i) appear, so vizc_ptr_member / vizc_ptr_item are declared
     bool usesThreads = false; // the words thread, thread_context or thread_function appear (set by the parser)
     bool usesSync = false;    // threads, mutexes, semaphores or atomics are used, so their runtime functions are declared
     bool usesArrays = false;

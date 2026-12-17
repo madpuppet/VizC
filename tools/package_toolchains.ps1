@@ -110,7 +110,8 @@ if ($Targets -contains 'amiga') {
     $gcc = 'opt\libexec\gcc\m68k-amiga-elf\' + (Get-ChildItem "$from\opt\libexec\gcc\m68k-amiga-elf" -Directory | Select-Object -First 1).Name
     Copy-Parts $from $to @('vasmm68k_mot.exe', 'vasm-LICENSE', 'elf2hunk.exe', 'opt\bin\m68k-amiga-elf-gcc.exe',
                            'opt\bin\m68k-amiga-elf-objdump.exe', 'opt\lib', $gcc, 'opt\m68k-amiga-elf\bin\as.exe',
-                           'opt\m68k-amiga-elf\bin\ld.exe', 'opt\m68k-amiga-elf\include', 'opt\m68k-amiga-elf\lib')
+                           'opt\m68k-amiga-elf\bin\ld.exe', 'opt\m68k-amiga-elf\include', 'opt\m68k-amiga-elf\lib',
+                           'opt\m68k-amiga-elf\sys-include')
     Remove-Item "$to\$gcc\lto1.exe" # for -flto, which vizcomp doesn't use
 
     Invoke-Retry { Invoke-WebRequest "https://raw.githubusercontent.com/BartmanAbyss/vscode-amiga-debug/$amigaCommit/LICENSE" -OutFile "$to\COPYING.txt" -UseBasicParsing }
@@ -119,8 +120,7 @@ What VizC's --target amiga needs: GCC 15.2 and binutils for the Amiga, vasm and 
 tools\m68k-amiga-elf. The programs are unchanged from bin/win32 of Bartman/Abyss's vscode-amiga-debug,
 https://github.com/BartmanAbyss/vscode-amiga-debug, at commit $amigaCommit.
 
-The AmigaOS headers (NDK 3.9) aren't in this zip, as they're copyright Amiga, Inc. and don't say they can be passed on. vizcomp
-needs them in opt\m68k-amiga-elf\sys-include; VizC's tools\setup_toolchains.ps1 gets them from that repository.
+The AmigaOS headers in opt\m68k-amiga-elf\sys-include (NDK 3.9, copyright Amiga, Inc.) are from the same repository.
 
 GCC and binutils are free software under the GNU General Public License, version 3 or later (COPYING.txt). Their source:
   GCC 15.2.0: https://ftp.gnu.org/gnu/gcc/gcc-15.2.0/gcc-15.2.0.tar.xz, with the changes in

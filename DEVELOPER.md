@@ -221,18 +221,23 @@ vizcomp app.vc build\mathlib.lib -o build\app.exe
 
 ### The C64 and Amiga tools
 
+The release's zip has the tools already, in its `tools` folder, so it needs nothing more. In the repository, run
+
 ```
 powershell -ExecutionPolicy Bypass -File tools\setup_toolchains.ps1 c64 amiga
 ```
 
-This downloads what `--target c64` and `--target amiga` need from [VizC's releases](https://github.com/madpuppet/VizC/releases), and
-unpacks it as `tools\llvm-mos` (about 100 MB) and `tools\m68k-amiga-elf` (70 MB), which git ignores. Name just one if that's all you
-want. The Amiga's system headers aren't VizC's to pass on, so the script gets those from vscode-amiga-debug, with git. The environment
-variables `VIZC_MOS` and `VIZC_AMIGA` name the folders if they're somewhere else.
+(name just one if that's all you want, and add `-Force` to replace what's there). It downloads the newest release's zip and
+unpacks the tools from it as `tools\llvm-mos` (about 100 MB) and `tools\m68k-amiga-elf` (70 MB, with the AmigaOS headers), which
+git ignores. The environment variables `VIZC_MOS` and `VIZC_AMIGA` name the folders if they're somewhere
+else.
 
-`tools\package_toolchains.ps1` makes the two zips, from the original downloads if the folders aren't there. Pushing a tag such as
-`v0.1.0` builds vizcomp and publishes a release with it and them
-([release.yml](.github/workflows/release.yml)).
+`tools\package_toolchains.ps1` packs the tools into two zips, from the original downloads if the folders aren't there
+(`setup_toolchains.ps1 -From build\release` installs from those). Pushing a tag such as `v0.1.0`, or publishing a release with a
+new tag on GitHub (**Draft a new release**), builds vizcomp and attaches one zip to the release, with vizcomp, README.md, DEVELOPER.md, the tools and the VS
+Code extension's `.vsix` in it, with the release's version ([release.yml](.github/workflows/release.yml)). A release made on
+GitHub keeps its notes, with the install notes added after them. If a release's run failed, run the workflow by hand
+(**Actions**, **VizC release**, **Run workflow**) with its tag to fill it in.
 
 ### Commodore 64 (experimental)
 
@@ -949,8 +954,24 @@ i32 useIt()
   and `print("{}", new i32)` are errors.
   * `delete r;` takes a reference variable, a reference field (`delete n.next;`) or a `pointer`. It frees
     what the object owns (strings, arrays, ...), then the object, then empties `r`. Through a pointer it frees
-    by the type the pointer records. Deleting an empty one does nothing. Other references to the object are
+    by the type the pointer records (with that `reflect_type`'s own drop function, so a pointer made in another
+    file of the program is freed right too). Deleting an empty one does nothing. Other references to the object are
     not emptied, so don't use them afterwards.
+  * **new(type)** makes an object of a type that's only known when the program runs, from its `reflect_type&`, and
+    gives a `pointer` to it. It starts at the type's default value, like `new T`, and `delete p;` frees it:
+    ```c
+    reflect_type &t := find_struct(name);  // e.g. a struct named in a data file, found in reflect_types()
+    pointer p := new(t);                   // a t, with its field defaults
+    UBO_Material &u := p;                  // checked as with any pointer: empty if t isn't UBO_Material
+    delete p;
+    ```
+    * It can only be bound to a pointer (`pointer p := new(t);`, `h.values := new(t);`). Binding it straight to a
+      reference is an error, as the object would be lost when the type didn't match.
+    * `type` can be any `reflect_type&` the program has: `MyStruct.reflect`, `x.reflect`, `m.type`, `p.type`, an item
+      of `reflect_types()`. An empty one, `void`, a function type, the reflection structs and `globals` can't be made,
+      and give an empty pointer.
+    * With `--debug` it gets the same header as `new T`, and the leak report names it by its type:
+      `vizc: leaked Block made with new(type) at file.vc(line,col)`. `tests/run/new_type.vc` uses it.
   * Release builds do only that. Debug builds (`--debug`) put a header before each new object: `delete`
     of an object already deleted, or of one `new` didn't make (a local, a field), prints
     `vizc: delete at file.vc(line,col): ...` and exits with code 3; deleted memory is filled with `0xDD`; and
@@ -1025,6 +1046,20 @@ i32 useIt()
     `p := x;` also works on a pointer field or element (`h.target := dog;`). A global pointer starts empty.
   * Like a reference, a pointer doesn't keep its object alive: don't use it after the object's block ends,
     or after the array or hashtable holding the object grows or removes it.
+  * **Fields and items through a pointer:** `p.member(i)` is a pointer to field `i` of p's struct or union, in the order
+    `p.type.members` lists them, typed as that field. A reference field gives the object it refers to. `p.item(i)` is a
+    pointer to item `i` of p's static or dynamic array, typed as its items. Either one is empty if p is empty, isn't a
+    struct (or an array), or has no such field or item, so they're safe to use with indexes from reflection or a file:
+    ```c
+    pointer p := new(t);
+    iterate<i, m&> t.members
+    {
+        f32 &f := p.member(i);         // empty unless field i is an f32
+        if (f.valid) { f = 1.0; };
+    };
+    i32 &third := p.member(2).item(3); // item 3 of field 2, if it's an array of i32s with 4 or more items
+    ```
+    Together with `new(type)` they let a program fill in an object of any struct without a `rawptr`.
 * **Interfaces:** an `interface` is a named set of method signatures. A struct implements one by listing it after its
   name, and an interface value refers to any object whose struct does, calling its methods through a table
   (a vtable). Structs keep their own layout: nothing is added to them.
@@ -1338,6 +1373,10 @@ i32 useIt()
   iterate<i, m&> t.members { print("{}: {}\n", m.name, m.type.name); };
   if (t.type == ReflectionType.struct) { ... };
   ```
+  * A `reflect_type` also holds two function pointers that programs can't see (reflection doesn't list them): the one
+    that gives a new object of the type its default value, for `new(type)`, and the one that frees what an object owns,
+    for `delete` through a pointer. So `reflect_type.reflect.size` is 16 bytes more than its listed fields come to (8 on
+    the Amiga).
   * Reflection data is read-only: it can't be assigned to or changed with array methods, and
     the `reflect_...` structs are only used by reference (`reflect_type &t`, `iterate<i, m&>`).
     `print` and the built-in functions can read its strings; to pass one to your own `string&`
@@ -1615,7 +1654,9 @@ i32 useIt()
   nests groups.
 * **Vulkan:** `lib/vulkan.vc` declares Vulkan 1.3 with its C names, plus the surface, swapchain, debug utils,
   robustness 2, extended dynamic state and mesh shader extensions. `import` it and link the Vulkan loader
-  (`-lvulkan-1 -L%VULKAN_SDK%\Lib` on Windows):
+  (`-lvulkan-1 -L%VULKAN_SDK%\Lib` on Windows). Building needs LunarG's Vulkan SDK, for `vulkan-1.lib`, `glslc.exe` for
+  shaders and the validation layer (`winget install KhronosGroup.VulkanSDK`, or https://vulkan.lunarg.com). Running a
+  Vulkan program needs only a graphics driver with Vulkan:
 
   ```c
   VkApplicationInfo app;                          // sType is already right, in every struct
@@ -1647,7 +1688,7 @@ programs, with a complete example in `.claude/skills/vizc-programming/example.vc
 
 ## Editing in VS Code
 
-`editors\vscode\install.ps1` installs syntax highlighting for `.vc` files in Visual Studio Code. Run it again after
+`editors\vscode\install.ps1` installs the VizC extension in Visual Studio Code: syntax highlighting for `.vc` files, and Go to Definition on `import "file.vc";`. Run it again after
 changing the grammar, then reload VS Code. See [editors/vscode](editors/vscode/README.md).
 
 ## Tests
@@ -1700,6 +1741,6 @@ It stops when the program ends (exit code 0), after that many frames (2), or whe
 | `lib/inspect_client.vc` | A client for the live inspector's pipe, to `import` |
 | `lib/vulkan.vc`, `lib/vulkan_ext.c` | The Vulkan bindings, to `import`, and the extension functions to compile with them (both generated) |
 | `tools/vkgen/vkgen.py` | Generates the Vulkan bindings from the Vulkan SDK's `vk.xml` (needs Python 3) |
-| `editors/vscode/` | The VS Code extension: syntax highlighting for `.vc` files, and its `install.ps1` |
+| `editors/vscode/` | The VS Code extension: syntax highlighting for `.vc` files, Go to Definition on imports, and its `install.ps1` |
 | `examples/inspector/` | The live inspector, a VIZC + SDL3 program |
 | `examples/` | Example programs, such as `print_vc_files.vc` (prints every .vc file in the current folder), and `examples.vzp`, which builds them |

@@ -751,6 +751,11 @@ int main(int argc, char** argv) {
                                  "VIZC_AMIGA to its folder\n", tools.string().c_str());
             return 2;
         }
+        if (!fs::exists(tools / "opt" / "m68k-amiga-elf" / "sys-include" / "exec" / "types.h")) {
+            std::fprintf(stderr, "vizcomp: --target amiga needs the AmigaOS headers, and they aren't in %s; VizC's release has them, "
+                                 "and tools\\setup_toolchains.ps1 amiga -Force in the repository gets them from it\n", (tools / "opt" / "m68k-amiga-elf" / "sys-include").string().c_str());
+            return 2;
+        }
         std::vector<std::string> cmd = {gcc.string(), "-m68000", optLevel, "-std=gnu17", "-w", "-ffreestanding", "-nostdlib",
                                         "-fomit-frame-pointer", "-ffunction-sections", "-fdata-sections",
                                         // what VIZC code may do that C code may not

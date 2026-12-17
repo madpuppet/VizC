@@ -931,8 +931,15 @@ ExprPtr Parser::parsePrimary() {
     case Tok::KwNullptr:
         advance();
         return std::make_unique<NullPtrExpr>(t.loc);
-    case Tok::KwNew: { // new T, or new T { ... }
+    case Tok::KwNew: { // new T, or new T { ... }; new(type) with a reflect_type&
         advance();
+        if (check(Tok::LParen)) {
+            advance();
+            auto n = std::make_unique<NewExpr>(t.loc, TypeRef{}, nullptr);
+            n->typeExpr = parseExpr();
+            expect(Tok::RParen, "to close new(type)");
+            return n;
+        }
         TypeRef target = parseType();
         if (target.isVolatile) fail(target.loc, "new can't make a volatile object; put volatile on its fields or on the reference");
         ExprPtr init;

@@ -625,6 +625,11 @@ void Sema::makeReflectionTypes(Module& m) {
     field(rt, "params", Type::array(&rp->type, 0, true));
     field(rt, "itemIsRef", Type::boolean());
     field(rt, "methods", Type::array(&rf->type, 0, true));
+    // Hidden (no program can name a field that starts with '$', and reflection doesn't list them): the functions that
+    // give a new object of the type its default value and free what one owns, for new(type) and delete through a pointer.
+    // Null when there's nothing to do (or, for $init, when new(type) can't make one).
+    field(rt, "$init", Type::rawptr());
+    field(rt, "$drop", Type::rawptr());
     field(rf, "name", Type::string());
     field(rf, "id", Type::i32());
     field(rf, "returnType", reflectType_, true);
@@ -2851,6 +2856,11 @@ bool Sema::bindReference(ExprPtr& e, const Type* to, const std::string& context,
                                       "object, so use one directly: " + to->name + " s := ...;");
         return false;
     }
+    if (e->type->isPointer() && to && !to->isPointer() && e->kind == ExprKind::New) {
+        diag_.error(e->loc, "new(type) makes an object held by a pointer, which would be lost if it isn't a " + to->name +
+                                ": bind it to a pointer first (pointer p := new(type);), then " + to->name + " &r := p;");
+        return false;
+    }
     if (e->type->isPointer() && to && !to->isPointer()) {
         // T &r := p; is checked when it runs: r refers to p's object if p points at a T, and is empty otherwise.
         seeType(to);
@@ -3046,6 +3056,24 @@ void Sema::checkExprKind(ExprPtr& e) {
             diag_.error(n.loc, "new isn't available with --target c64: there's no heap");
             break;
         }
+        if (n.typeExpr) { // new(type): a type that's known only when the program runs, so the object is held by a pointer
+            checkExpr(n.typeExpr);
+            if (!n.typeExpr->type) break;
+            if (n.typeExpr->type != reflectType_) {
+                diag_.error(n.typeExpr->loc, "new(type) takes a reflect_type&, such as MyStruct.reflect or m.type, not a " +
+                                                 n.typeExpr->type->name + "; to make a " + n.typeExpr->type->name +
+                                                 " write new " + n.typeExpr->type->name);
+                break;
+            }
+            if (!isLValue(*n.typeExpr)) {
+                diag_.error(n.typeExpr->loc, "new(type) needs a reflect_type& that's already there, not a temporary value");
+                break;
+            }
+            module_->usesNew = module_->usesTypedNew = true;
+            module_->usesReflection = module_->usesStrings = module_->usesArrays = true;
+            n.type = Type::pointer();
+            break;
+        }
         if (n.target.isRef) {
             diag_.error(n.loc, "new makes an object, not a reference: write new " + n.target.name);
             break;
@@ -3167,7 +3195,7 @@ void Sema::checkExprKind(ExprPtr& e) {
         }
         if (m.object->type->isPointer()) { // p.type: the reflect_type& of what p points at (empty if p is)
             if (m.member != "type") {
-                diag_.error(m.loc, "pointers have no '." + m.member + "'; use .valid or .type, or bind a reference: " +
+                diag_.error(m.loc, "pointers have no '." + m.member + "'; use .valid, .type, .member(i) or .item(i), or bind a reference: " +
                                        "MyType &r := p;");
                 break;
             }
@@ -3549,6 +3577,23 @@ void Sema::checkExprKind(ExprPtr& e) {
         }
         if (c.object->type && c.object->type->isSync()) {
             checkSyncMethod(e);
+            break;
+        }
+        if (c.object->type && c.object->type->isPointer() && (c.method == "member" || c.method == "item")) {
+            // p.member(i), p.item(i): a pointer to a field or item of p's object, typed as reflection says (empty if
+            // there's no such field or item, or p is empty)
+            for (auto& a : c.args) checkExpr(a);
+            if (c.args.size() != 1) {
+                diag_.error(c.loc, "'." + c.method + "()' expects 1 argument (the " +
+                                       (c.method == "member" ? "field's index in p.type.members" : "item's index") +
+                                       "), got " + std::to_string(c.args.size()));
+                break;
+            }
+            if (!c.args[0]->type || !coerce(c.args[0], Type::i32(), "the index of '." + c.method + "()'")) break;
+            c.pointerMethod = c.method == "member" ? MethodCallExpr::PointerMethod::Member : MethodCallExpr::PointerMethod::Item;
+            module_->usesPointerMethods = true;
+            module_->usesReflection = module_->usesStrings = module_->usesArrays = true;
+            c.type = Type::pointer();
             break;
         }
         if (!c.object->type) {
