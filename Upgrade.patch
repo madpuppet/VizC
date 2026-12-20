@@ -1,0 +1,1007 @@
+From f7c0c45da85c2757f1f7a8e3af843f564000519f Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sun, 20 Dec 2026 22:16:11 +1000
+Subject: [PATCH] Combine static calls with live edge heat and add source-file
+ navigation to the inspector
+
+---
+ DEVELOPER.md                    |  26 ++-
+ examples/inspector/graph.vc     | 307 +++++++++++++++++++++++++++-----
+ examples/inspector/inspector.vc |  54 +++---
+ lib/inspect_client.vc           |   8 +-
+ runtime/vizrt.c                 |  12 +-
+ runtime/vizrt_inspect.c         |  39 +++-
+ tests/run/inspect.expected      |   1 +
+ tests/run/inspect.vc            |  24 +++
+ vizcomp/src/IrGen.cpp           |  23 ++-
+ vizcomp/src/IrGen.h             |  12 +-
+ vizcomp/src/main.cpp            |  30 +++-
+ 11 files changed, 444 insertions(+), 92 deletions(-)
+
+diff --git a/DEVELOPER.md b/DEVELOPER.md
+index 12fcdbd..377727e 100644
+--- a/DEVELOPER.md
++++ b/DEVELOPER.md
+@@ -374,15 +374,22 @@ built with `--profile` and shows, while it runs:
+   outside structs share the quad called `(functions)`. Pointing at a struct lists its methods on the right, and pointing at a method also picks it out of the list. The list stays when the mouse leaves the quads, and the
+   wheel scrolls it. A left click locks what's under the mouse, so it stays while the mouse moves (its outline turns blue);
+   another left click locks onto something else, and Escape or a middle click unlocks it. **Overview** (or h) goes back.
+-* **Graph** (G) shows direct method calls observed since the program started. Pick a struct from the alphabetical
+-  list or press G over a selected heat map group. Callers are on the left and the structs it calls are on the right.
+-  Click a neighbour to follow a link. Double-click a struct to see its heat map. The coloured bar shows the heat of
+-  its hottest method. The lower panel lists each distinct method pair behind the links. Double-click either method
+-  to open its source or right-click to toggle a breakpoint.
+-  The runtime records a pair once across all threads, including calls through interfaces to the concrete method.
+-  The graph omits calls within a struct, free functions, unexecuted paths and calls whose caller is beyond the
+-  profiler's 128 stored stack entries. The inspector requests the pairs only when the graph is open and the
+-  number of pairs changes. Rebuild older targets with the updated runtime and `--profile` to enable this view.
++* **Graph** (G) combines compile-time dependencies and observed calls. Callers appear on the left and callees on
++  the right. Click a neighbour to follow an arrow, or press G from the heat map to focus the selected struct.
++  **Show files** groups by full source path and includes free functions. **Show structs** returns to the struct
++  view. Each view hides calls within a single node. Only calls create links. Imports, field types and field reads
++  alone do not. Right-click a node to open its declaration or file in VS Code. Double-click a struct with
++  methods to open its heat map. The lower panel lists function pairs. Double-click a method to open its source
++  or right-click to toggle a breakpoint.
++  * **STATIC** (grey) means the compiler resolved a direct call before LLVM optimisation, and the profiler has
++    not seen it yet. **LIVE** means observed only, including dynamic dispatch. **BOTH** means both sources agree.
++  * Each observed pair stays in the graph for the session. Its colour fades from red to green over 255 calls to
++    `vizc_frame()` since that particular pair last ran. An arrow shows the hottest pair in that direction.
++    The bar on a node shows the hottest function in it.
++  * The compiler embeds the function catalogue, struct declaration locations and direct calls across all inputs
++    in `--profile` builds. Interface and function-value calls acquire concrete targets when executed. The profiler
++    uses the nearest named profiled caller, with up to 128 stored stack entries per thread. Rebuild vizcomp,
++    the inspector and the profiled target together. A target with the earlier graph protocol shows observed links only.
+ * **Functions**: each function's heat bar (as `heat_map`), its time per frame in
+   microseconds and its calls per frame (from `call_map`), averaged over half a second, slowest first, and its longest
+   frame so far in microseconds (from `spike_map`). **Clear spikes** starts the longest frames again, for every function.
+@@ -408,6 +415,7 @@ built with `--profile` and shows, while it runs:
+ vizcomp examples\examples.vzp run_bouncing_quad -- 600   # bouncing_quad for 10 minutes
+ vizcomp examples\examples.vzp run_inspector              # in another console
+ build\examples\inspector.exe 1234          # attach to process 1234 (default: the first one found)
++build\examples\inspector.exe --files       # start with the file call graph
+ build\examples\inspector.exe --graph       # start with the struct call graph
+ build\examples\inspector.exe --heatmap     # start with the heat map
+ build\examples\inspector.exe --dump        # one snapshot of every view, as text, and exit
+diff --git a/examples/inspector/graph.vc b/examples/inspector/graph.vc
+index ff76f52..b987f6a 100644
+--- a/examples/inspector/graph.vc
++++ b/examples/inspector/graph.vc
+@@ -1,50 +1,185 @@
+-// Direct calls accumulated by the profiled process. Group ids refer to the sorted heat map.
++// Both graph levels share function indices. Static and live pairs are merged before grouping.
+ struct GraphNode
+ {
+-    i32 group;
++    i32 group = -1;
+     string name;
++    string path;
++    i32 line;
++    array<i32> funcs;
+     array<i32> callers;
+     array<i32> callees;
++    i32 inHeat = -1;
++    i32 outHeat = -1;
++};
++struct MethodLink
++{
++    i32 src;
++    i32 dst;
++    bool known;                      // resolved at compile time
++    i32 observed = -1;               // row of the "edges" reply, or -1
+ };
+-struct MethodLink { i32 src; i32 dst; };
+ struct CallGraph
+ {
+     array<GraphNode> nodes;
+-    array<i32> owner;                 // function index -> node, -1 for free functions
++    array<i32> owner;
+     array<MethodLink> links;
+     array<MethodLink> visible;
++    array<string> declarations;
++    array<string> compiled;
++    array<string> live;
++    array<u8> heat;
++    bool files;
++    bool loaded;
++    bool combined;
+     i32 focus = -1;
+     i64 revision = -1;
+     i32 pairs;
+ };
+ 
+-void resetGraph(State &s, Data &d)
++void resetGraph(State &s)
+ {
+     CallGraph &g := s.graph;
++    g.loaded = false;
++    g.combined = false;
++    g.revision = -1;
++    g.focus = -1;
++    g.pairs = 0;
+     g.nodes.clear();
+     g.links.clear();
+     g.visible.clear();
++    g.declarations.clear();
++    g.compiled.clear();
++    g.live.clear();
++    g.heat.clear();
++};
++
++// Keep the complete path as identity, including when two source directories share a basename.
++void addGraphNode(CallGraph &g, hashtable<i32> &found, string &name, string &path, i32 line)
++{
++    i64 key = name.hash();
++    if (g.files) { key = path.hash(); };
++    if (found.contains(key)) { return; };
++    GraphNode n;
++    n.name = name;
++    n.path = path;
++    n.line = line;
++    if (g.files)
++    {
++        if (path.size() == 0) { return; };
++        i32 start = 0;
++        iterate<i, b> path { if (b == 47 || b == 92) { start = i + 1; }; };
++        slice_text(path, start, path.size(), n.name);
++        n.line = 1;
++    };
++    found.insert(key, g.nodes.size());
++    g.nodes.append(n);
++};
++
++void graphNodes(State &s, Data &d)
++{
++    CallGraph &g := s.graph;
++    g.nodes.clear();
+     g.focus = -1;
+-    g.revision = -1;
+-    g.pairs = 0;
+     g.owner.set_size(d.funcs.size());
+     iterate<i, item&> g.owner { item = -1; };
++    hashtable<i32> found;
++    array<string> fields;
++    iterate<i, row&> g.declarations
++    {
++        split_text(row, 9, fields);
++        if (fields.size() == 3) { addGraphNode(g, found, fields[0], fields[1], cast<i32>(parse_i64(fields[2]))); };
++    };
++    // Old runtimes expose only methods. Files also include standalone functions.
+     iterate<i, group&> s.groups
+     {
+-        if (group.name.hash() == "(functions)".hash()) { continue; };
+-        GraphNode n;
+-        n.group = i;
+-        n.name = group.name;
+-        g.nodes.append(n);
++        if (!g.files && group.name.hash() == "(functions)".hash()) { continue; };
++        iterate<j, f> group.funcs { addGraphNode(g, found, group.name, d.funcs[f].file, d.funcs[f].line); };
++    };
++    g.nodes.sort([] (GraphNode &a, GraphNode &b)
++    {
++        i32 order = compareNames(a.name, b.name);
++        if (order == 0) { return compareNames(a.path, b.path) < 0; };
++        return order < 0;
++    });
++    // Adjacent equal basenames are sorted by path. Include the directory so they are distinguishable.
++    if (g.files)
++    {
++        i32 first = 0;
++        while (first < g.nodes.size())
++        {
++            i32 end = first + 1;
++            while (end < g.nodes.size() && compareNames(g.nodes[first].name, g.nodes[end].name) == 0) { end += 1; };
++            if (end > first + 1)
++            {
++                i32 common = 0;
++                string &a := g.nodes[first].path;
++                string &b := g.nodes[end - 1].path;
++                i32 pos = 0;
++                while (pos < a.size() && pos < b.size() && a[pos] == b[pos])
++                {
++                    if (a[pos] == 47 || a[pos] == 92) { common = pos + 1; };
++                    pos += 1;
++                };
++                i32 j = first;
++                while (j < end)
++                {
++                    GraphNode &entry := g.nodes[j];
++                    slice_text(entry.path, common, entry.path.size(), entry.name);
++                    j += 1;
++                };
++            };
++            first = end;
++        };
+     };
+-    g.nodes.sort([] (GraphNode &a, GraphNode &b) { return compareNames(a.name, b.name) < 0; });
++    hashtable<i32> indices;
+     iterate<i, n&> g.nodes
+     {
+-        iterate<j, f> s.groups[n.group].funcs { g.owner[f] = i; };
++        if (g.files) { indices.insert(n.path.hash(), i); } else { indices.insert(n.name.hash(), i); };
++    };
++    iterate<i, group&> s.groups
++    {
++        iterate<j, f> group.funcs
++        {
++            i64 key = group.name.hash();
++            if (g.files) { key = d.funcs[f].file.hash(); };
++            if (!indices.contains(key)) { continue; };
++            i32 node = indices.find(key);
++            g.owner[f] = node;
++            g.nodes[node].funcs.append(f);
++            if (!g.files) { g.nodes[node].group = i; };
++        };
+     };
+     s.scroll.panes[cast<i32>(Pane.structs)].first = 0;
+ };
+ 
++i32 linkHeat(CallGraph &g, MethodLink &link)
++{
++    if (link.observed < 0) { return -1; };
++    if (link.observed >= g.heat.size()) { return 0; };
++    return cast<i32>(g.heat[link.observed]);
++};
++
++SDL_Color edgeColour(i32 heat)
++{
++    if (heat < 0) { return rgb(121, 132, 153); };
++    return heatColour(cast<u8>(heat));
++};
++
++// The brightest observed method pair determines each directed arrow independently.
++void colourLinks(CallGraph &g)
++{
++    if (g.focus < 0) { return; };
++    iterate<i, n&> g.nodes { n.inHeat = -1; n.outHeat = -1; };
++    iterate<i, link&> g.visible
++    {
++        i32 h = linkHeat(g, link);
++        GraphNode &src := g.nodes[g.owner[link.src]];
++        GraphNode &dst := g.nodes[g.owner[link.dst]];
++        if (h > src.inHeat) { src.inHeat = h; };
++        if (h > dst.outHeat) { dst.outHeat = h; };
++    };
++};
++
+ void focusGraph(State &s, i32 index)
+ {
+     CallGraph &g := s.graph;
+@@ -61,15 +196,12 @@ void focusGraph(State &s, i32 index)
+     {
+         if (g.owner[link.src] == index || g.owner[link.dst] == index) { g.visible.append(link); };
+     };
++    colourLinks(g);
+ };
+ 
+-void parseGraph(State &s, array<string> &lines)
++void mergeLinks(State &s, array<string> &lines, bool known, hashtable<i32> &seen)
+ {
+     CallGraph &g := s.graph;
+-    g.links.clear();
+-    g.pairs = 0;
+-    iterate<i, n&> g.nodes { n.callers.clear(); n.callees.clear(); };
+-    hashtable<bool> seen;
+     array<string> parts;
+     iterate<i, line&> lines
+     {
+@@ -77,11 +209,31 @@ void parseGraph(State &s, array<string> &lines)
+         if (parts.size() != 2) { continue; };
+         i32 src = funcIndex(s, parse_i64(parts[0]));
+         i32 dst = funcIndex(s, parse_i64(parts[1]));
+-        if (src < 0 || dst < 0) { continue; };
+-        i32 a = g.owner[src];
+-        i32 b = g.owner[dst];
+-        if (a < 0 || b < 0 || a == b) { continue; };
+-        g.links.append({ src, dst });
++        if (src < 0 || dst < 0 || g.owner[src] < 0 || g.owner[dst] < 0 || g.owner[src] == g.owner[dst]) { continue; };
++        i64 key = cast<i64>(src) * cast<i64>(g.owner.size()) + cast<i64>(dst);
++        if (!seen.contains(key))
++        {
++            seen.insert(key, g.links.size());
++            g.links.append({ src, dst, known, -1 });
++        };
++        if (!known) { g.links[seen.find(key)].observed = i; };
++    };
++};
++
++void parseGraph(State &s)
++{
++    CallGraph &g := s.graph;
++    g.links.clear();
++    g.pairs = 0;
++    iterate<i, n&> g.nodes { n.callers.clear(); n.callees.clear(); };
++    hashtable<i32> methods;
++    mergeLinks(s, g.compiled, true, methods);
++    mergeLinks(s, g.live, false, methods);
++    hashtable<bool> seen;
++    iterate<i, link&> g.links
++    {
++        i32 a = g.owner[link.src];
++        i32 b = g.owner[link.dst];
+         i64 key = cast<i64>(a) * cast<i64>(g.nodes.size()) + cast<i64>(b);
+         if (seen.contains(key)) { continue; };
+         seen.insert(key, true);
+@@ -101,11 +253,58 @@ void parseGraph(State &s, array<string> &lines)
+     focusGraph(s, pick);
+ };
+ 
++bool refreshGraph(State &s, Data &d, i64 version, i64 revision)
++{
++    CallGraph &g := s.graph;
++    array<string> lines;
++    bool first = !g.loaded;
++    if (first)
++    {
++        g.combined = version >= 2;
++        if (g.combined)
++        {
++            if (!s.client.request("structs", g.declarations) || !s.client.request("static_edges", g.compiled)) { return false; };
++        };
++        graphNodes(s, d);
++        g.loaded = true;
++    };
++    if (first || revision != g.revision)
++    {
++        if (revision >= 0 && !s.client.request("edges", g.live)) { return false; };
++        g.revision = revision;
++        parseGraph(s);
++        if (first && s.group >= 0 && s.groups[s.group].funcs.size() > 0)
++        {
++            focusGraph(s, g.owner[s.groups[s.group].funcs[0]]);
++        };
++    };
++    if (g.combined && revision > 0)
++    {
++        if (!s.client.request("edge_heat", lines)) { return false; };
++        inspect_parse_heat(lines, g.heat);
++        // Edges are append-only. If an insertion raced this snapshot, wait for the next topology refresh.
++        if (g.heat.size() != g.live.size()) { g.heat.clear(); };
++        colourLinks(g);
++    };
++    return true;
++};
++
++void switchGraphLevel(State &s, Data &d)
++{
++    CallGraph &g := s.graph;
++    i32 f = -1;
++    if (g.focus >= 0 && g.nodes[g.focus].funcs.size() > 0) { f = g.nodes[g.focus].funcs[0]; };
++    g.files = !g.files;
++    graphNodes(s, d);
++    parseGraph(s);
++    if (f >= 0) { focusGraph(s, g.owner[f]); };
++};
++
+ void toggleGraph(State &s)
+ {
+-    if (!s.graphView && s.heatView && s.group >= 0)
++    if (!s.graphView && s.heatView && s.group >= 0 && s.graph.loaded && s.groups[s.group].funcs.size() > 0)
+     {
+-        iterate<i, n&> s.graph.nodes { if (n.group == s.group) { focusGraph(s, i); break; }; };
++        focusGraph(s, s.graph.owner[s.groups[s.group].funcs[0]]);
+     };
+     s.graphView = !s.graphView;
+     s.heatView = false;
+@@ -137,7 +336,7 @@ void graphCard(Ui &ui, State &s, Data &d, i32 index, f32 x, f32 y, f32 w, f32 h,
+     fill(ui, x, y, w, h, bg);
+     outline(ui, x, y, w, h, ink);
+     u8 hottest = 0;
+-    iterate<j, f> s.groups[n.group].funcs
++    iterate<j, f> n.funcs
+     {
+         i32 id = d.funcs[f].id;
+         if (id >= 0 && id < d.heat.size() && d.heat[id] > hottest) { hottest = d.heat[id]; };
+@@ -161,7 +360,7 @@ void graphSide(Ui &ui, State &s, Data &d, array<i32> &ids, bool incoming, f32 x,
+     f32 mid = (top + y + h) * 0.5;
+     f32 step = ui.rowH;
+     if (count * 2 <= list.fit) { step *= 2.0; };
+-    if (count == 0) { text(ui, "None observed", x + 10.0, mid, rgb(127, 136, 169), 0); };
++    if (count == 0) { text(ui, "No links", x + 10.0, mid, rgb(127, 136, 169), 0); };
+     i32 r = 0;
+     while (r < count)
+     {
+@@ -169,6 +368,9 @@ void graphSide(Ui &ui, State &s, Data &d, array<i32> &ids, bool incoming, f32 x,
+         f32 cy = mid + dy * step;
+         f32 port = mid + dy * 34.0 / cast<f32>(count);
+         f32 rowH = step - 2.0;
++        GraphNode &other := s.graph.nodes[ids[list.first + r]];
++        ink = edgeColour(other.outHeat);
++        if (incoming) { ink = edgeColour(other.inHeat); };
+         if (incoming) { graphArrow(ui, x + w - 14.0, cy, anchor, port, ink); }
+         else { graphArrow(ui, anchor, port, x + 4.0, cy, ink); };
+         graphCard(ui, s, d, ids[list.first + r], x + 4.0, cy - rowH * 0.5, w - 18.0, rowH, ink);
+@@ -179,17 +381,23 @@ void graphSide(Ui &ui, State &s, Data &d, array<i32> &ids, bool incoming, f32 x,
+ void drawGraph(Ui &ui, State &s, Data &d, f32 x, f32 y, f32 w, f32 h)
+ {
+     CallGraph &g := s.graph;
+-    string note = string.format("{} structs   {} links    Click to focus   Double-click for heat map", g.nodes.size(), g.pairs);
+-    f32 top = panel(ui, "Struct calls", note, x, y, w, h);
++    string heading = "Struct calls";
++    string all = "All structs";
++    string mode = "Show files";
++    if (g.files) { heading = "File calls"; all = "All files"; mode = "Show structs"; };
++    string note = string.format("{} links   Grey: static only   Green to red: observed, cold to hot", g.pairs);
++    if (!g.combined) { note = "Runtime only. Rebuild with the new compiler and --profile for static calls and heat."; };
++    f32 top = panel(ui, heading, note, x, y, w - 154.0, 30.0);
++    button(ui, d.hits, mode, HitKind.graphLevel, x + w - 148.0, y + 1.0, 144.0);
+     string why;
+-    if (g.revision == -1) { why = "Rebuild the target with the updated runtime and --profile to see struct calls."; }
++    if (g.revision == -1) { why = "Rebuild the target with the updated runtime and --profile to see calls."; }
+     elif (g.revision < 0) { why = "The target could not allocate its call graph."; }
+-    elif (g.focus < 0) { why = "This program has no profiled struct methods."; }
++    elif (g.focus < 0) { why = "No nodes at this level. Try switching views."; }
+     elif (w < 760.0 || h < 300.0) { why = "Enlarge the window to see the graph."; };
+     if (why.size() > 0) { text(ui, why, x + 12.0, top + 12.0, rgb(235, 189, 120), 0); return; };
+ 
+     f32 side = w * 0.2;
+-    f32 start = panel(ui, "All structs", "", x, top, side, h - 30.0);
++    f32 start = panel(ui, all, string.format("{}", g.nodes.size()), x, top, side, h - 30.0);
+     Scroller &list := scrollList(ui, s.scroll, Pane.structs, g.nodes.size(), start, x, top, side, h - 30.0);
+     iterate<i, n&> g.nodes
+     {
+@@ -216,20 +424,37 @@ void drawGraph(Ui &ui, State &s, Data &d, f32 x, f32 y, f32 w, f32 h)
+ 
+     f32 bottom = top + gh + 6.0;
+     f32 bh = y + h - bottom;
+-    f32 rows = panel(ui, "Direct method calls", focus.name, gx, bottom, gw, bh);
++    string location = focus.path;
++    if (!g.files) { location += string.format("  line {}", focus.line); };
++    i32 limit = cast<i32>((gw - 155.0) / ui.charW);
++    if (location.size() > limit)
++    {
++        string tail;
++        slice_text(location, location.size() - limit + 3, location.size(), tail);
++        location = "..." + tail;
++    };
++    f32 rows = panel(ui, "Direct calls", location, gx, bottom, gw, bh);
+     Scroller &methods := scrollList(ui, s.scroll, Pane.links, g.visible.size(), rows, gx, bottom, gw, bh);
+-    if (g.visible.size() == 0) { text(ui, "No cross-struct calls observed yet", gx + 10.0, rows, rgb(145, 154, 188), 0); };
++    if (g.visible.size() == 0) { text(ui, "No calls across this boundary", gx + 10.0, rows, rgb(145, 154, 188), 0); };
+     iterate<i, link&> g.visible
+     {
+         i32 r = i - methods.first;
+         if (r < 0 || r >= methods.fit) { continue; };
+         f32 ry = rows + cast<f32>(r) * ui.rowH;
+-        f32 half = (gw - 60.0) * 0.5;
++        string tag = "STATIC";
++        if (link.observed >= 0)
++        {
++            tag = "LIVE";
++            if (link.known) { tag = "BOTH"; };
++        };
++        SDL_Color tint = edgeColour(linkHeat(g, link));
++        text(ui, tag, gx + 8.0, ry, tint, 0);
++        f32 half = (gw - 124.0) * 0.5;
+         i32 chars = cast<i32>(half / ui.charW);
+-        text(ui, d.funcs[link.src].name, gx + 10.0, ry, rgb(153, 177, 255), chars);
+-        text(ui, "->", gx + half + 14.0, ry, rgb(201, 207, 230), 0);
+-        text(ui, d.funcs[link.dst].name, gx + half + 42.0, ry, rgb(105, 221, 203), chars);
+-        d.hits.append({ HitKind.func, link.src, gx + 10.0, ry, half, ui.rowH });
+-        d.hits.append({ HitKind.func, link.dst, gx + half + 42.0, ry, half, ui.rowH });
++        text(ui, d.funcs[link.src].name, gx + 74.0, ry, rgb(153, 177, 255), chars);
++        text(ui, "->", gx + half + 78.0, ry, tint, 0);
++        text(ui, d.funcs[link.dst].name, gx + half + 106.0, ry, rgb(105, 221, 203), chars);
++        d.hits.append({ HitKind.func, link.src, gx + 74.0, ry, half, ui.rowH });
++        d.hits.append({ HitKind.func, link.dst, gx + half + 106.0, ry, half, ui.rowH });
+     };
+ };
+diff --git a/examples/inspector/inspector.vc b/examples/inspector/inspector.vc
+index 9338477..3bbfe69 100644
+--- a/examples/inspector/inspector.vc
++++ b/examples/inspector/inspector.vc
+@@ -4,7 +4,7 @@
+ //   - its values as a tree: every global, every value it passed to inspect(x), and its new objects by type;
+ //     click a + to open a struct, array or hashtable, right-click a value to pin it in the watches;
+ //   - its new objects counted by type;
+-//   - its graph (g): pick a struct to see direct callers and callees observed since startup;
++//   - its graph (g): pick a struct or file to see static and observed direct calls;
+ //   - its heat map, with the Heat map button or h: the whole window as a quad for each struct, with a quad
+ //     for each of its methods inside, from green (cold) to red (hot). Pointing at one lists the struct's methods on the
+ //     right, which the wheel scrolls. A left click locks
+@@ -20,6 +20,7 @@
+ // program, Escape unlocks the heat map.
+ //
+ //   inspector [pid]          attach to that program (default: the first one found), and follow the next if it ends
++//   inspector --files [pid]    start with the file call graph
+ //   inspector --graph [pid]    start with the struct call graph
+ //   inspector --heatmap [pid]  start with the heat map
+ //   inspector --dump [pid]   print one snapshot of every view to the console and exit (no window)
+@@ -134,7 +135,7 @@ void padLeft(string &s, i32 width, string &out)
+ 
+ // ------------------------------------------------------------------ clicks
+ 
+-enum HitKind { node, pause, step, next, watch, view, spikes, sort, map, mapMethod, func, cont, local, graphView, graphNode };
++enum HitKind { node, pause, step, next, watch, view, spikes, sort, map, mapMethod, func, cont, local, graphView, graphNode, graphLevel };
+ 
+ // Somewhere the last frame drew that a click does something.
+ struct Hit
+@@ -432,7 +433,7 @@ bool attach(State &s, Data &d)
+     s.client.request("funcs", d.lines);
+     inspect_parse_funcs(d.lines, d.funcs);
+     groupFuncs(s, d);
+-    resetGraph(s, d);
++    resetGraph(s);
+     d.tickSums.clear();
+     d.micros.clear();
+     d.callSums.clear();
+@@ -486,20 +487,7 @@ void toggleBreak(State &s, Data &d, i32 f)
+ bool refresh(State &s, Data &d, u64 now)
+ {
+     if (!s.client.request("status", d.lines)) { return false; };
+-    if (s.graphView)
+-    {
+-        i64 revision = inspect_status_number(d.lines, "edges");
+-        if (revision != s.graph.revision)
+-        {
+-            if (revision >= 0)
+-            {
+-                array<string> edges;
+-                if (!s.client.request("edges", edges)) { return false; };
+-                parseGraph(s, edges);
+-            };
+-            s.graph.revision = revision;
+-        };
+-    };
++    if (s.graphView && !refreshGraph(s, d, inspect_status_number(d.lines, "graph"), inspect_status_number(d.lines, "edges"))) { return false; };
+     s.frame = inspect_status_number(d.lines, "frame");
+     s.paused = inspect_status_number(d.lines, "paused") == 1;
+     s.tps = inspect_status_number(d.lines, "tps");
+@@ -1306,12 +1294,18 @@ void lockOn(State &s, i32 group, i32 method)
+ void openSource(Data &d, i32 f)
+ {
+     if (f < 0 || f >= d.funcs.size() || d.funcs[f].file.size() == 0) { return; };
++    openLocation(d.funcs[f].file, d.funcs[f].line);
++};
++
++void openLocation(string &fileName, i32 lineNumber)
++{
++    if (fileName.size() == 0) { return; };
+     string path;
+-    iterate<i, c> d.funcs[f].file
++    iterate<i, c> fileName
+     {
+         if (c == '\\') { path.append('/'); } elif (c == ' ') { path += "%20"; } else { path.append(c); };
+     };
+-    string url = string.format("vscode://file/{}:{}", path, d.funcs[f].line);
++    string url = string.format("vscode://file/{}:{}", path, lineNumber);
+     SDL_OpenURL(url.cstr());
+ };
+ 
+@@ -1331,8 +1325,9 @@ void click(State &s, Data &d, f32 px, f32 py, u8 which, u8 clicks)
+     if (which == 1 && clicks == 2 && s.graphView && s.graph.focus >= 0 &&
+         (kind == HitKind.graphNode || (index < 0 && py >= 58.0)))
+     {
+-        toggleHeat(s);
+-        lockOn(s, s.graph.nodes[s.graph.focus].group, -1);
++        GraphNode &node := s.graph.nodes[s.graph.focus];
++        if (node.group >= 0) { toggleHeat(s); lockOn(s, node.group, -1); }
++        else { openLocation(node.path, node.line); };
+         return;
+     };
+     if (index < 0) { return; };
+@@ -1354,7 +1349,12 @@ void click(State &s, Data &d, f32 px, f32 py, u8 which, u8 clicks)
+     elif ((kind == HitKind.mapMethod || kind == HitKind.func) && which == 3) { toggleBreak(s, d, index); }
+     elif (kind == HitKind.cont) { s.client.request("continue", d.lines); }
+     elif (kind == HitKind.view) { toggleHeat(s); }
++    elif (kind == HitKind.graphLevel) { switchGraphLevel(s, d); }
+     elif (kind == HitKind.graphView) { toggleGraph(s); }
++    elif (kind == HitKind.graphNode && which == 3 && index < s.graph.nodes.size())
++    {
++        openLocation(s.graph.nodes[index].path, s.graph.nodes[index].line);
++    }
+     elif (kind == HitKind.graphNode && which == 1 && index < s.graph.nodes.size())
+     {
+         focusGraph(s, index);
+@@ -1409,11 +1409,14 @@ i32 dump(State &s, Data &d)
+         if (f.id < d.spikes.size()) { spike = d.spikes[f.id]; };
+         print("  {:>3} {:>10} {:>6} {:>10} {}\n", heat, ticks, calls, spike, f.name);
+     };
+-    if (s.client.request("edges", d.lines) && (d.lines.size() == 0 || !starts_with(d.lines[0], "error")))
++    if (s.client.request("status", d.lines) && inspect_status_number(d.lines, "edges") >= 0 &&
++        refreshGraph(s, d, inspect_status_number(d.lines, "graph"), inspect_status_number(d.lines, "edges")))
+     {
+-        parseGraph(s, d.lines);
+-        print("direct calls between structs:\n");
+-        iterate<i, link&> s.graph.links { print("  {} -> {}\n", d.funcs[link.src].name, d.funcs[link.dst].name); };
++        print("direct calls (static, observed):\n");
++        iterate<i, link&> s.graph.links
++        {
++            print("  {} -> {} ({}, {})\n", d.funcs[link.src].name, d.funcs[link.dst].name, link.known, link.observed >= 0);
++        };
+     };
+     print("values:\n");
+     iterate<i, n&> d.nodes
+@@ -1475,6 +1478,7 @@ i32 main(array<string> args)
+         if (i > 0)
+         {
+             if (a.hash() == "--dump".hash()) { dumpOnly = true; } elif (a.hash() == "--heatmap".hash()) { s.heatView = true; s.graphView = false; }
++            elif (a.hash() == "--files".hash()) { s.graphView = true; s.graph.files = true; s.heatView = false; }
+             elif (a.hash() == "--graph".hash()) { s.graphView = true; s.heatView = false; } else { s.wantPid = parse_i64(a); };
+         };
+     };
+diff --git a/lib/inspect_client.vc b/lib/inspect_client.vc
+index fb4bdb2..6af98ba 100644
+--- a/lib/inspect_client.vc
++++ b/lib/inspect_client.vc
+@@ -2,9 +2,13 @@
+ // (runtime/vizrt_inspect.c); this finds such programs, sends requests and splits the replies. Requests are single
+ // lines; a reply is lines of tab-separated fields, ended by a line holding only ".":
+ //
+-//   status          "key value" lines: program, pid, frame, paused, threads, heap, heat, profile, calls, tps
++//   status          "key value" lines: program, pid, frame, paused, threads, heap, heat, profile, calls, edges, graph, tps
+ //   threads         index, os id, state, name
+-//   funcs           id, name: every function and method with a heat_map / profile_map id
++//   funcs           id, name, file, line for each function and method
++//   structs         struct name, declaration file and line (graph version 2)
++//   static_edges    direct caller/callee ids known at compile time
++//   edges           observed caller/callee ids since startup
++//   edge_heat       heat bytes as hex, in edges order (refresh edges if the length changes)
+ //   heat            one line, two hex digits per function (heat_map by id)
+ //   profile         one line, profile_map by id, in ticks, separated by spaces
+ //   calls           one line, call_map by id (calls in the last frame), separated by spaces
+diff --git a/runtime/vizrt.c b/runtime/vizrt.c
+index fbadc86..3472a19 100644
+--- a/runtime/vizrt.c
++++ b/runtime/vizrt.c
+@@ -1840,23 +1840,31 @@ vizc_arr vizc_spike_map;
+ u8* vizc_break_map;
+ static void rt_break_hit(vizc_thread_ctx* c, i32 id);
+ 
+-/* One immutable list per caller. Publish a new pair once across all threads. Entries live
++u64 vizc_frames;
++
++/* One append-only list per caller. Publish a new pair once across all threads. Entries live
+    until process exit, so reading a snapshot needs no lock, even at a breakpoint. */
+ typedef struct rt_call_edge {
+     struct rt_call_edge* next;
+     i32 callee;
++    u64 last_frame;
+ } rt_call_edge;
+ static rt_call_edge** rt_edges;
+ static i32 rt_edge_count;
+ static i32 rt_edge_failed;
+ 
+ static void rt_record_edge(i32 caller, i32 callee) {
++    u64 frame = __atomic_load_n(&vizc_frames, __ATOMIC_RELAXED);
+     rt_call_edge** slot = &rt_edges[caller];
+     rt_call_edge* head = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
+     rt_call_edge* fresh = 0;
+     for (;;) {
+         for (rt_call_edge* e = head; e; e = e->next) {
+             if (e->callee == callee) {
++                // Only the first call per frame needs to write. A late worker cannot move time backwards.
++                u64 prev = __atomic_load_n(&e->last_frame, __ATOMIC_RELAXED);
++                while (prev < frame && !__atomic_compare_exchange_n(&e->last_frame, &prev, frame, 0,
++                                                                   __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
+                 if (fresh) HeapFree(GetProcessHeap(), 0, fresh);
+                 return;
+             }
+@@ -1868,6 +1876,7 @@ static void rt_record_edge(i32 caller, i32 callee) {
+                 return;
+             }
+             fresh->callee = callee;
++            fresh->last_frame = frame;
+         }
+         fresh->next = head;
+         if (__atomic_compare_exchange_n(slot, &head, fresh, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+@@ -1938,7 +1947,6 @@ void clear_spikes(void) {
+ }
+ 
+ /* The frame count, and the live inspector's pause: while paused, vizc_frame() waits (see vizrt_inspect.c). */
+-u64 vizc_frames;
+ i32 vizc_inspect_pause;
+ static void rt_inspect_paused(void);
+ 
+diff --git a/runtime/vizrt_inspect.c b/runtime/vizrt_inspect.c
+index c57af08..138ee74 100644
+--- a/runtime/vizrt_inspect.c
++++ b/runtime/vizrt_inspect.c
+@@ -9,6 +9,9 @@
+  *   status          "key value" lines: program, pid, frame, paused, threads, heap, heat, profile, calls, edges, tps
+  *   threads         index  os_id  state  name          (state: running, finished, sleep, mutex ..., paused)
+  *   funcs           id  name                           (every function and method with a heat_map/profile_map id)
++ *   structs         struct name  file  line
++ *   static_edges    caller id  callee id               (resolved direct calls from all input files)
++ *   edge_heat       two hex digits per observed pair, in edges order
+  *   edges           caller id  callee id               (distinct direct calls since startup)
+  *   heat            one line: two hex digits per function, heat_map by id
+  *   profile         one line: profile_map by id, in ticks, separated by spaces
+@@ -453,6 +456,14 @@ static void insp_node(i32 depth, i32 maxDepth, const char* name, i32 nameLen, co
+ 
+ /* ------------------------------------------------------------------ the requests */
+ 
++// Compile-time metadata lives in the profiled executable. Older compilers leave these null.
++static const char *insp_catalog, *insp_structs, *insp_static_edges;
++void vizc_graph_init(const char* catalog, const char* structs, const char* edges) {
++    insp_catalog = catalog;
++    insp_structs = structs;
++    insp_static_edges = edges;
++}
++
+ static void insp_status(void) {
+     out_text("program ");
+     out_text(insp_program);
+@@ -480,6 +491,7 @@ static void insp_status(void) {
+     out_int(vizc_profile_map.size);
+     out_text("\ncalls ");
+     out_int(vizc_call_map.size);
++    if (insp_catalog) out_text("\ngraph 2");
+     out_text("\nedges ");
+     out_int(rt_edges && !__atomic_load_n(&rt_edge_failed, __ATOMIC_RELAXED)
+                 ? __atomic_load_n(&rt_edge_count, __ATOMIC_ACQUIRE) : -2);
+@@ -522,19 +534,31 @@ static void insp_threads(void) {
+     ReleaseSRWLockExclusive(&rt_ctx_lock);
+ }
+ 
+-static void insp_edges(void) {
++static void insp_edges(int heat) {
++    static const char hex[] = "0123456789abcdef";
+     if (!rt_edges) return;
++    u64 now = __atomic_load_n(&vizc_frames, __ATOMIC_RELAXED);
+     for (i32 i = 0; i < vizc_profile_map.size; ++i) {
+         for (rt_call_edge* e = __atomic_load_n(&rt_edges[i], __ATOMIC_ACQUIRE); e; e = e->next) {
+-            out_int(i);
+-            out_tab();
+-            out_int(e->callee);
+-            out_nl();
++            if (heat) {
++                u64 last = __atomic_load_n(&e->last_frame, __ATOMIC_RELAXED);
++                u64 age = now > last ? now - last : 0;
++                unsigned h = age >= 255 ? 0 : 255 - (unsigned)age;
++                char two[2] = {hex[h >> 4], hex[h & 15]};
++                out_bytes(two, 2);
++            } else {
++                out_int(i);
++                out_tab();
++                out_int(e->callee);
++                out_nl();
++            }
+         }
+     }
++    if (heat) out_nl();
+ }
+ 
+ static void insp_funcs(void) {
++    if (insp_catalog) { out_text(insp_catalog); return; }
+     if (!insp_types) return;
+     const vizc_reflect_type* types = (const vizc_reflect_type*)insp_types->data;
+     for (i32 i = 0; i < insp_types->size; ++i) {
+@@ -832,7 +856,10 @@ static void insp_request(const char* line, i32 n) {
+     if (word_is(line, n, "status")) insp_status();
+     else if (word_is(line, n, "threads")) insp_threads();
+     else if (word_is(line, n, "funcs")) insp_funcs();
+-    else if (word_is(line, n, "edges")) insp_edges();
++    else if (word_is(line, n, "edges")) insp_edges(0);
++    else if (word_is(line, n, "edge_heat")) insp_edges(1);
++    else if (word_is(line, n, "structs") && insp_structs) out_text(insp_structs);
++    else if (word_is(line, n, "static_edges") && insp_static_edges) out_text(insp_static_edges);
+     else if (word_is(line, n, "heat")) insp_heat();
+     else if (word_is(line, n, "profile")) insp_ticks(&vizc_profile_map);
+     else if (word_is(line, n, "spikes")) insp_ticks(&vizc_spike_map);
+diff --git a/tests/run/inspect.expected b/tests/run/inspect.expected
+index b3b83cf..b63797e 100644
+--- a/tests/run/inspect.expected
++++ b/tests/run/inspect.expected
+@@ -2,6 +2,7 @@ found inspect
+ status: program inspect, paused 0, heat true
+ funcs: tick true, Checker.run true
+ edges: unique Checker.run to Vec2.nudge true
++graph: static only true, both true, declaration true
+ heat: a byte per function true
+ spikes: one per function true, cleared true, counting again true
+ values:
+diff --git a/tests/run/inspect.vc b/tests/run/inspect.vc
+index 0987906..4abc2eb 100644
+--- a/tests/run/inspect.vc
++++ b/tests/run/inspect.vc
+@@ -14,6 +14,7 @@ struct Vec2
+     f32 y;
+ 
+     void nudge(f32 by, string &why) { x += by; };
++    void unused() { x = 0.0; };
+ };
+ 
+ struct Node
+@@ -82,24 +83,47 @@ struct Checker
+         bool sawRun = false;
+         i32 runId = -1;
+         i32 targetId = -1;
++        i32 unusedId = -1;
+         iterate<i, f&> funcs
+         {
+             if (f.name.hash() == "tick".hash()) { sawTick = true; };
+             if (f.name.hash() == "Checker.run".hash()) { sawRun = true; runId = f.id; };
+             if (f.name.hash() == "Vec2.nudge".hash()) { targetId = f.id; };
++            if (f.name.hash() == "Vec2.unused".hash()) { unusedId = f.id; };
+         };
+         print("funcs: tick {}, Checker.run {}\n", sawTick, sawRun);
+         // Two calls from this thread must yield one directed method pair, even as main calls nudge too.
+         Vec2 sample;
++        if (gStop.load() != 0) { sample.unused(); }; // present at compile time, never run
+         sample.nudge(1.0, "first");
+         sample.nudge(2.0, "again");
+         c.request("status", lines);
+         bool hasEdges = inspect_status_number(lines, "edges") > 0;
+         c.request("edges", lines);
+         i32 matches = 0;
++        string unusedEdge = string.format("{}\t{}", runId, unusedId);
++        bool executed = false;
++        iterate<i, row&> lines { if (row.hash() == unusedEdge.hash()) { executed = true; }; };
+         string edge = string.format("{}\t{}", runId, targetId);
+         iterate<i, line&> lines { if (line.hash() == edge.hash()) { matches += 1; }; };
+         print("edges: unique Checker.run to Vec2.nudge {}\n", hasEdges && matches == 1);
++        c.request("static_edges", lines);
++        bool foundUnused = false;
++        bool foundBoth = false;
++        iterate<i, row&> lines
++        {
++            if (row.hash() == unusedEdge.hash()) { foundUnused = true; };
++            if (row.hash() == edge.hash()) { foundBoth = true; };
++        };
++        c.request("structs", lines);
++        bool located = false;
++        array<string> fields;
++        iterate<i, row&> lines
++        {
++            split_text(row, 9, fields);
++            if (fields.size() == 3 && fields[0].hash() == "Vec2".hash() && fields[1].ends_with("inspect.vc") && parse_i64(fields[2]) == 11) { located = true; };
++        };
++        print("graph: static only {}, both {}, declaration {}\n", foundUnused && !executed, foundBoth && matches == 1, located);
+         c.request("heat", lines);
+         array<u8> heat;
+         inspect_parse_heat(lines, heat);
+diff --git a/vizcomp/src/IrGen.cpp b/vizcomp/src/IrGen.cpp
+index f37a291..41eb68a 100644
+--- a/vizcomp/src/IrGen.cpp
++++ b/vizcomp/src/IrGen.cpp
+@@ -221,13 +221,25 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
+ 
+     // --profile: an id for every function and method (lambdas aren't named, so they have none).
+     if (heatIds_) {
++        auto location = [&](SourceLoc loc) {
++            std::error_code ec;
++            return fs::absolute(diag_.fileName(loc.file), ec).lexically_normal().string() + "\t" + std::to_string(loc.line) + "\n";
++        };
+         auto give = [&](const FuncDecl& fn) {
+             if (fn.isExtern || fn.isLambda) return;
+-            heatIds_->emplace(fn.irName, static_cast<int>(heatIds_->size()));
++            int id = static_cast<int>(heatIds_->size());
++            if (heatIds_->emplace(fn.irName, id).second) {
++                std::string name = fn.owner ? fn.owner->name + "." + fn.name : fn.name;
++                graph_->functions += std::to_string(id) + "\t" + name + "\t" + location(fn.loc);
++            }
+         };
+         for (auto& fn : m.funcs) give(*fn);
+-        for (auto& s : m.structs)
++        for (auto& s : m.structs) {
++            if (s->isInterface) continue; // signatures have no bodies or runtime ids
++            if (graph_->declarations.insert(s->name).second)
++                graph_->structs += s->name + "\t" + location(s->loc);
+             for (auto& meth : s->methods) give(*meth);
++        }
+     }
+ 
+     for (auto& s : m.structs) emitStructType(*s);
+@@ -431,6 +443,7 @@ void IrGen::emitEntryPoint(bool takesArgs) {
+     if (takesArgs) out_ << "declare void @vizc_args_init(ptr)\ndeclare void @vizc_args_free(ptr)\n";
+     if (profile_) out_ << "declare void @vizc_heat_init(i32)\n";
+     if (profile_) out_ << "declare void @vizc_profile_init(i32)\n";
++    if (profile_) out_ << "declare void @vizc_graph_init(ptr, ptr, ptr)\n";
+     if (profile_) out_ << "declare void @vizc_inspect_start(ptr, ptr, ptr)\n";
+     out_ << "\n";
+     out_ << "define dso_local void @mainCRTStartup() noreturn nounwind {\n"
+@@ -439,6 +452,7 @@ void IrGen::emitEntryPoint(bool takesArgs) {
+     if (usesSync_) out_ << "  call void @vizc_threads_init()\n"; // the TLS slot and the main thread's context
+     if (profile_) out_ << "  call void @vizc_heat_init(i32 " << kHeatCountPlaceholder << ")\n"; // one byte per function
+     if (profile_) out_ << "  call void @vizc_profile_init(i32 " << kHeatCountPlaceholder << ")\n"; // one i64 per function
++    if (profile_) out_ << "  call void @vizc_graph_init(ptr @vizc.catalog, ptr @vizc.structs, ptr @vizc.edges)\n";
+     if (profile_ && globalsType_) // the live inspector's thread, serving \\.\pipe\vizc-<pid>-<program>
+         out_ << "  call void @vizc_inspect_start(ptr @vizc.globals, ptr " << reflectName(globalsType_)
+              << ", ptr @vizc.reflect_types)\n";
+@@ -845,6 +859,7 @@ void IrGen::emitFunction(const FuncDecl& fn) {
+         }
+     }
+     profileStart_.clear();
++    profileId_ = -1;
+     if (int id = heatId(fn); id >= 0 && profile_) { // --profile: counts the call, puts it on the thread's call
+         profileStart_ = tmp();                         // stack, stops at a breakpoint, and gives the time at entry
+         body_ << "  " << profileStart_ << " = call i64 @vizc_profile_enter(i32 " << id << ")\n";
+@@ -1970,6 +1985,10 @@ std::string IrGen::emitCast(const std::string& v, const Type* from, const Type*
+ std::string IrGen::emitCall(const FuncDecl& fn, const std::string* thisPtr, const std::vector<ExprPtr>& args,
+                              const std::string* dst, const std::string* callee) {
+     std::vector<std::string> vals, temps, ops;
++    // Direct calls only, before LLVM can inline or eliminate them. An interface or
++    // function value contributes its concrete destination at run time.
++    if (graph_ && profileId_ >= 0 && !callee && !fn.isRuntime)
++        graph_->calls.emplace(profileId_, fn.irName);
+     const bool reads = fn.isRuntime && fn.name.rfind(".str_", 0) == 0;
+     for (size_t i = 0; i < args.size(); ++i)
+         vals.push_back(reads && args[i]->kind == ExprKind::StringLit ? literalString(static_cast<const StringLitExpr&>(*args[i]))
+diff --git a/vizcomp/src/IrGen.h b/vizcomp/src/IrGen.h
+index 12f34a5..658c723 100644
+--- a/vizcomp/src/IrGen.h
++++ b/vizcomp/src/IrGen.h
+@@ -27,8 +27,15 @@ public:
+     // entry to its exit to the current frame's profile entry. The entry point sizes both with kHeatCountPlaceholder,
+     // which vizcomp replaces with the final count once every file is compiled. New objects record their
+     // reflect_type, and the entry point starts the live inspector's thread.
+-    void setProfile(std::unordered_map<std::string, int>* ids) {
+-        heatIds_ = ids;
++    struct Profile {
++        std::unordered_map<std::string, int> ids;
++        std::string functions, structs;
++        std::set<std::pair<int, std::string>> calls; // target symbol may be defined in a later input
++        std::set<std::string> declarations;
++    };
++    void setProfile(Profile* data) {
++        graph_ = data;
++        heatIds_ = &data->ids;
+         profile_ = true;
+     }
+     static constexpr const char* kHeatCountPlaceholder = "@@VIZC_HEAT_COUNT@@";
+@@ -43,6 +50,7 @@ private:
+     void emitDeclaration(const FuncDecl& fn);
+     void emitEntryPoint(bool takesArgs);
+     std::unordered_map<std::string, int>* heatIds_ = nullptr;
++    Profile* graph_ = nullptr;
+     bool profile_ = false;
+     const Type* globalsType_ = nullptr; // the implicit globals struct, if the file has one (for the live inspector)
+     int profileId_ = -1;
+diff --git a/vizcomp/src/main.cpp b/vizcomp/src/main.cpp
+index 0e3f3c5..5f94e8c 100644
+--- a/vizcomp/src/main.cpp
++++ b/vizcomp/src/main.cpp
+@@ -190,7 +190,7 @@ static bool gOptimized = true;
+ // time to profile_map[id], and the program serves the live inspector on \\.\pipe\vizc-<pid>-<program>.
+ static std::string gTarget = kTriple;
+ static bool gProfile = false;
+-static std::unordered_map<std::string, int> gHeatIds;
++static IrGen::Profile gProfileData;
+ static std::vector<fs::path> gImportDirs; // -I<dir>: where import "x.vc" looks after the importing file's folder
+ static fs::path gLibDir;                  // VizC's own lib folder (std/math.vc, jobs.vc, ...), where it looks last
+ 
+@@ -292,7 +292,31 @@ static void loadImports(Module& root, const std::string& rootPath, Diagnostics&
+ // --profile: the entry point sizes heat_map to the number of functions in the whole build.
+ static void fillHeatCount(std::string& ir) {
+     const std::string mark = IrGen::kHeatCountPlaceholder;
+-    for (size_t at; (at = ir.find(mark)) != std::string::npos;) ir.replace(at, mark.size(), std::to_string(gHeatIds.size()));
++    for (size_t at; (at = ir.find(mark)) != std::string::npos;) ir.replace(at, mark.size(), std::to_string(gProfileData.ids.size()));
++    if (!gProfile || ir.find("call void @vizc_graph_init(") == std::string::npos) return;
++    // Emit one immutable catalogue in the entry module, covering all compilation units.
++    auto emit = [&](const std::string& symbol, const std::string& data) {
++        ir += "\n@vizc." + symbol + " = private constant [" + std::to_string(data.size() + 1) + " x i8] c\"";
++        const char* hex = "0123456789ABCDEF";
++        for (unsigned char c : data) {
++            if (c >= 32 && c < 127 && c != '"' && c != '\\') ir += static_cast<char>(c);
++            else {
++                ir += '\\';
++                ir += hex[c >> 4];
++                ir += hex[c & 15];
++            }
++        }
++        ir += "\\00\"\n";
++    };
++    std::string edges;
++    for (const auto& call : gProfileData.calls) {
++        auto it = gProfileData.ids.find(call.second);
++        if (it != gProfileData.ids.end())
++            edges += std::to_string(call.first) + "\t" + std::to_string(it->second) + "\n";
++    }
++    emit("catalog", gProfileData.functions);
++    emit("structs", gProfileData.structs);
++    emit("edges", edges);
+ }
+ 
+ static bool compileToIr(const std::string& input, std::string& ir) {
+@@ -316,7 +340,7 @@ static bool compileToIr(const std::string& input, std::string& ir) {
+         return false;
+     }
+     IrGen gen(diag, gDebug, gDebugInfo, gOptimized);
+-    if (gProfile) gen.setProfile(&gHeatIds);
++    if (gProfile) gen.setProfile(&gProfileData);
+     ir = t.time(IrGen_, [&] { return gen.generate(module, fs::path(input).filename().string(), gTarget); });
+     if (diag.errorCount()) { // --target c64: something IrGen can't do there
+         std::fprintf(stderr, "%d error(s)\n", diag.errorCount());
+-- 
+2.56.1
+
