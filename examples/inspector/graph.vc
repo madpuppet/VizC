@@ -1,0 +1,235 @@
+// Direct calls accumulated by the profiled process. Group ids refer to the sorted heat map.
+struct GraphNode
+{
+    i32 group;
+    string name;
+    array<i32> callers;
+    array<i32> callees;
+};
+struct MethodLink { i32 src; i32 dst; };
+struct CallGraph
+{
+    array<GraphNode> nodes;
+    array<i32> owner;                 // function index -> node, -1 for free functions
+    array<MethodLink> links;
+    array<MethodLink> visible;
+    i32 focus = -1;
+    i64 revision = -1;
+    i32 pairs;
+};
+
+void resetGraph(State &s, Data &d)
+{
+    CallGraph &g := s.graph;
+    g.nodes.clear();
+    g.links.clear();
+    g.visible.clear();
+    g.focus = -1;
+    g.revision = -1;
+    g.pairs = 0;
+    g.owner.set_size(d.funcs.size());
+    iterate<i, item&> g.owner { item = -1; };
+    iterate<i, group&> s.groups
+    {
+        if (group.name.hash() == "(functions)".hash()) { continue; };
+        GraphNode n;
+        n.group = i;
+        n.name = group.name;
+        g.nodes.append(n);
+    };
+    g.nodes.sort([] (GraphNode &a, GraphNode &b) { return compareNames(a.name, b.name) < 0; });
+    iterate<i, n&> g.nodes
+    {
+        iterate<j, f> s.groups[n.group].funcs { g.owner[f] = i; };
+    };
+    s.scroll.panes[cast<i32>(Pane.structs)].first = 0;
+};
+
+void focusGraph(State &s, i32 index)
+{
+    CallGraph &g := s.graph;
+    if (index < 0 || index >= g.nodes.size()) { return; };
+    if (index != g.focus)
+    {
+        s.scroll.panes[cast<i32>(Pane.incoming)].first = 0;
+        s.scroll.panes[cast<i32>(Pane.outgoing)].first = 0;
+        s.scroll.panes[cast<i32>(Pane.links)].first = 0;
+    };
+    g.focus = index;
+    g.visible.clear();
+    iterate<i, link&> g.links
+    {
+        if (g.owner[link.src] == index || g.owner[link.dst] == index) { g.visible.append(link); };
+    };
+};
+
+void parseGraph(State &s, array<string> &lines)
+{
+    CallGraph &g := s.graph;
+    g.links.clear();
+    g.pairs = 0;
+    iterate<i, n&> g.nodes { n.callers.clear(); n.callees.clear(); };
+    hashtable<bool> seen;
+    array<string> parts;
+    iterate<i, line&> lines
+    {
+        split_text(line, 9, parts);
+        if (parts.size() != 2) { continue; };
+        i32 src = funcIndex(s, parse_i64(parts[0]));
+        i32 dst = funcIndex(s, parse_i64(parts[1]));
+        if (src < 0 || dst < 0) { continue; };
+        i32 a = g.owner[src];
+        i32 b = g.owner[dst];
+        if (a < 0 || b < 0 || a == b) { continue; };
+        g.links.append({ src, dst });
+        i64 key = cast<i64>(a) * cast<i64>(g.nodes.size()) + cast<i64>(b);
+        if (seen.contains(key)) { continue; };
+        seen.insert(key, true);
+        g.pairs += 1;
+        g.nodes[a].callees.append(b);
+        g.nodes[b].callers.append(a);
+    };
+    i32 pick = g.focus;
+    i32 best = -1;
+    iterate<i, n&> g.nodes
+    {
+        n.callers.sort([] (i32 a, i32 b) { return a < b; });
+        n.callees.sort([] (i32 a, i32 b) { return a < b; });
+        i32 size = n.callers.size() + n.callees.size();
+        if (g.focus < 0 && size > best) { best = size; pick = i; };
+    };
+    focusGraph(s, pick);
+};
+
+void toggleGraph(State &s)
+{
+    if (!s.graphView && s.heatView && s.group >= 0)
+    {
+        iterate<i, n&> s.graph.nodes { if (n.group == s.group) { focusGraph(s, i); break; }; };
+    };
+    s.graphView = !s.graphView;
+    s.heatView = false;
+};
+
+void toggleHeat(State &s)
+{
+    s.graphView = false;
+    s.heatView = !s.heatView;
+};
+
+// An arrow at the receiving end, with a horizontal lead at both ends.
+void graphArrow(Ui &ui, f32 x, f32 y, f32 endX, f32 endY, SDL_Color c)
+{
+    SDL_SetRenderDrawColor(ui.renderer, c.r, c.g, c.b, 255);
+    SDL_RenderLine(ui.renderer, x, y, x + 9.0, y);
+    SDL_RenderLine(ui.renderer, x + 9.0, y, endX - 12.0, endY);
+    SDL_RenderLine(ui.renderer, endX - 12.0, endY, endX, endY);
+    SDL_RenderLine(ui.renderer, endX - 6.0, endY - 4.0, endX, endY);
+    SDL_RenderLine(ui.renderer, endX - 6.0, endY + 4.0, endX, endY);
+};
+
+void graphCard(Ui &ui, State &s, Data &d, i32 index, f32 x, f32 y, f32 w, f32 h, SDL_Color ink)
+{
+    GraphNode &n := s.graph.nodes[index];
+    SDL_Color bg = rgb(29, 34, 54);
+    if (inside(ui.mouseX, ui.mouseY, x, y, w, h)) { bg = rgb(55, 65, 95); };
+    if (index == s.graph.focus) { bg = rgb(49, 54, 91); };
+    fill(ui, x, y, w, h, bg);
+    outline(ui, x, y, w, h, ink);
+    u8 hottest = 0;
+    iterate<j, f> s.groups[n.group].funcs
+    {
+        i32 id = d.funcs[f].id;
+        if (id >= 0 && id < d.heat.size() && d.heat[id] > hottest) { hottest = d.heat[id]; };
+    };
+    fill(ui, x + 4.0, y + 4.0, 3.0, h - 8.0, heatColour(hottest));
+    text(ui, n.name, x + 12.0, y + (h - ui.rowH) / 2.0 + 1.0, rgb(232, 236, 255), cast<i32>((w - 16.0) / ui.charW));
+    d.hits.append({ HitKind.graphNode, index, x, y, w, h });
+};
+
+// One column on either side of the selected node. Keep rows aligned with the shared scrollbar code.
+void graphSide(Ui &ui, State &s, Data &d, array<i32> &ids, bool incoming, f32 x, f32 y, f32 w, f32 h, f32 anchor)
+{
+    Pane pane = Pane.outgoing;
+    string heading = "Calls";
+    SDL_Color ink = rgb(75, 203, 187);
+    if (incoming) { pane = Pane.incoming; heading = "Called by"; ink = rgb(135, 159, 255); };
+    f32 top = panel(ui, heading, string.format("{}", ids.size()), x, y, w, h);
+    Scroller &list := scrollList(ui, s.scroll, pane, ids.size(), top, x, y, w, h);
+    i32 count = ids.size();
+    if (count > list.fit) { count = list.fit; };
+    f32 mid = (top + y + h) * 0.5;
+    f32 step = ui.rowH;
+    if (count * 2 <= list.fit) { step *= 2.0; };
+    if (count == 0) { text(ui, "None observed", x + 10.0, mid, rgb(127, 136, 169), 0); };
+    i32 r = 0;
+    while (r < count)
+    {
+        f32 dy = cast<f32>(r) + 0.5 - cast<f32>(count) * 0.5;
+        f32 cy = mid + dy * step;
+        f32 port = mid + dy * 34.0 / cast<f32>(count);
+        f32 rowH = step - 2.0;
+        if (incoming) { graphArrow(ui, x + w - 14.0, cy, anchor, port, ink); }
+        else { graphArrow(ui, anchor, port, x + 4.0, cy, ink); };
+        graphCard(ui, s, d, ids[list.first + r], x + 4.0, cy - rowH * 0.5, w - 18.0, rowH, ink);
+        r += 1;
+    };
+};
+
+void drawGraph(Ui &ui, State &s, Data &d, f32 x, f32 y, f32 w, f32 h)
+{
+    CallGraph &g := s.graph;
+    string note = string.format("{} structs   {} links    Click to focus   Double-click for heat map", g.nodes.size(), g.pairs);
+    f32 top = panel(ui, "Struct calls", note, x, y, w, h);
+    string why;
+    if (g.revision == -1) { why = "Rebuild the target with the updated runtime and --profile to see struct calls."; }
+    elif (g.revision < 0) { why = "The target could not allocate its call graph."; }
+    elif (g.focus < 0) { why = "This program has no profiled struct methods."; }
+    elif (w < 760.0 || h < 300.0) { why = "Enlarge the window to see the graph."; };
+    if (why.size() > 0) { text(ui, why, x + 12.0, top + 12.0, rgb(235, 189, 120), 0); return; };
+
+    f32 side = w * 0.2;
+    f32 start = panel(ui, "All structs", "", x, top, side, h - 30.0);
+    Scroller &list := scrollList(ui, s.scroll, Pane.structs, g.nodes.size(), start, x, top, side, h - 30.0);
+    iterate<i, n&> g.nodes
+    {
+        i32 r = i - list.first;
+        if (r < 0 || r >= list.fit) { continue; };
+        f32 ry = start + cast<f32>(r) * ui.rowH;
+        if (i == g.focus || inside(ui.mouseX, ui.mouseY, x, ry, side, ui.rowH))
+        {
+            fill(ui, x + 2.0, ry, side - 16.0, ui.rowH, rgb(53, 61, 98));
+        };
+        text(ui, n.name, x + 8.0, ry, rgb(202, 211, 239), cast<i32>((side - 24.0) / ui.charW));
+        d.hits.append({ HitKind.graphNode, i, x, ry, side - 14.0, ui.rowH });
+    };
+    GraphNode &focus := g.nodes[g.focus];
+    f32 gx = x + side + 8.0;
+    f32 gw = w - side - 12.0;
+    f32 gh = (h - 40.0) * 0.68;
+    f32 col = gw * 0.27;
+    f32 cx = gx + (gw - col) * 0.5;
+    f32 cy = top + (gh + 30.0) * 0.5;
+    graphSide(ui, s, d, focus.callers, true, gx, top, col, gh, cx);
+    graphSide(ui, s, d, focus.callees, false, gx + gw - col, top, col, gh, cx + col);
+    graphCard(ui, s, d, g.focus, cx, cy - 24.0, col, 48.0, rgb(224, 188, 105));
+
+    f32 bottom = top + gh + 6.0;
+    f32 bh = y + h - bottom;
+    f32 rows = panel(ui, "Direct method calls", focus.name, gx, bottom, gw, bh);
+    Scroller &methods := scrollList(ui, s.scroll, Pane.links, g.visible.size(), rows, gx, bottom, gw, bh);
+    if (g.visible.size() == 0) { text(ui, "No cross-struct calls observed yet", gx + 10.0, rows, rgb(145, 154, 188), 0); };
+    iterate<i, link&> g.visible
+    {
+        i32 r = i - methods.first;
+        if (r < 0 || r >= methods.fit) { continue; };
+        f32 ry = rows + cast<f32>(r) * ui.rowH;
+        f32 half = (gw - 60.0) * 0.5;
+        i32 chars = cast<i32>(half / ui.charW);
+        text(ui, d.funcs[link.src].name, gx + 10.0, ry, rgb(153, 177, 255), chars);
+        text(ui, "->", gx + half + 14.0, ry, rgb(201, 207, 230), 0);
+        text(ui, d.funcs[link.dst].name, gx + half + 42.0, ry, rgb(105, 221, 203), chars);
+        d.hits.append({ HitKind.func, link.src, gx + 10.0, ry, half, ui.rowH });
+        d.hits.append({ HitKind.func, link.dst, gx + half + 42.0, ry, half, ui.rowH });
+    };
+};

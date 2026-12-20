@@ -1840,6 +1840,43 @@ vizc_arr vizc_spike_map;
 u8* vizc_break_map;
 static void rt_break_hit(vizc_thread_ctx* c, i32 id);
 
+/* One immutable list per caller. Publish a new pair once across all threads. Entries live
+   until process exit, so reading a snapshot needs no lock, even at a breakpoint. */
+typedef struct rt_call_edge {
+    struct rt_call_edge* next;
+    i32 callee;
+} rt_call_edge;
+static rt_call_edge** rt_edges;
+static i32 rt_edge_count;
+static i32 rt_edge_failed;
+
+static void rt_record_edge(i32 caller, i32 callee) {
+    rt_call_edge** slot = &rt_edges[caller];
+    rt_call_edge* head = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
+    rt_call_edge* fresh = 0;
+    for (;;) {
+        for (rt_call_edge* e = head; e; e = e->next) {
+            if (e->callee == callee) {
+                if (fresh) HeapFree(GetProcessHeap(), 0, fresh);
+                return;
+            }
+        }
+        if (!fresh) {
+            fresh = (rt_call_edge*)HeapAlloc(GetProcessHeap(), 0, sizeof(rt_call_edge));
+            if (!fresh) {
+                __atomic_store_n(&rt_edge_failed, 1, __ATOMIC_RELAXED);
+                return;
+            }
+            fresh->callee = callee;
+        }
+        fresh->next = head;
+        if (__atomic_compare_exchange_n(slot, &head, fresh, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            __atomic_fetch_add(&rt_edge_count, 1, __ATOMIC_RELEASE);
+            return;
+        }
+    }
+}
+
 /* Before main, with --profile: count zeroed entries in each. */
 void vizc_profile_init(i32 count) {
     if (count <= 0) return;
@@ -1851,6 +1888,7 @@ void vizc_profile_init(i32 count) {
     void* callsShown = HeapAlloc(GetProcessHeap(), 8, (usize)count * 4);
     void* spikes = HeapAlloc(GetProcessHeap(), 8, (usize)count * 8);
     if (!work || !shown || !calls || !callsShown || !spikes) return;
+    rt_edges = (rt_call_edge**)HeapAlloc(GetProcessHeap(), 8, (usize)count * sizeof(*rt_edges));
     vizc_profile_map.data = shown;
     vizc_profile_map.size = vizc_profile_map.capacity = count;
     vizc_profile_work = work;
@@ -1868,6 +1906,8 @@ i64 vizc_timer_now(void);
 i64 vizc_profile_enter(i32 id) {
     if (vizc_call_work) __atomic_fetch_add(&vizc_call_work[id], 1, __ATOMIC_RELAXED);
     vizc_thread_ctx* c = vizc_thread_current();
+    if (rt_edges && c->depth > 0 && c->depth <= VIZC_STACK_MAX)
+        rt_record_edge(c->stack[c->depth - 1], id);
     if (c->depth >= 0 && c->depth < VIZC_STACK_MAX) c->stack[c->depth] = id;
     ++c->depth;
     return vizc_timer_now();

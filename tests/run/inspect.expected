@@ -1,6 +1,7 @@
 found inspect
 status: program inspect, paused 0, heat true
 funcs: tick true, Checker.run true
+edges: unique Checker.run to Vec2.nudge true
 heat: a byte per function true
 spikes: one per function true, cleared true, counting again true
 values:

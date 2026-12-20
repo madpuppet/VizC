@@ -6,9 +6,10 @@
  * \\.\pipe\vizc-<pid>-<program>, to one client at a time (examples/inspector is one, written in VIZC). Requests are
  * single lines; every reply is lines ending with a line holding only ".". Fields are separated by tabs.
  *
- *   status          "key value" lines: program, pid, frame, paused, threads, heap, heat, profile, calls, tps
+ *   status          "key value" lines: program, pid, frame, paused, threads, heap, heat, profile, calls, edges, tps
  *   threads         index  os_id  state  name          (state: running, finished, sleep, mutex ..., paused)
  *   funcs           id  name                           (every function and method with a heat_map/profile_map id)
+ *   edges           caller id  callee id               (distinct direct calls since startup)
  *   heat            one line: two hex digits per function, heat_map by id
  *   profile         one line: profile_map by id, in ticks, separated by spaces
  *   calls           one line: call_map by id (calls in the last frame), separated by spaces
@@ -479,6 +480,9 @@ static void insp_status(void) {
     out_int(vizc_profile_map.size);
     out_text("\ncalls ");
     out_int(vizc_call_map.size);
+    out_text("\nedges ");
+    out_int(rt_edges && !__atomic_load_n(&rt_edge_failed, __ATOMIC_RELAXED)
+                ? __atomic_load_n(&rt_edge_count, __ATOMIC_ACQUIRE) : -2);
     out_text("\ntps ");
     out_int(timer_ticks_per_second());
     out_nl();
@@ -516,6 +520,18 @@ static void insp_threads(void) {
         out_nl();
     }
     ReleaseSRWLockExclusive(&rt_ctx_lock);
+}
+
+static void insp_edges(void) {
+    if (!rt_edges) return;
+    for (i32 i = 0; i < vizc_profile_map.size; ++i) {
+        for (rt_call_edge* e = __atomic_load_n(&rt_edges[i], __ATOMIC_ACQUIRE); e; e = e->next) {
+            out_int(i);
+            out_tab();
+            out_int(e->callee);
+            out_nl();
+        }
+    }
 }
 
 static void insp_funcs(void) {
@@ -816,6 +832,7 @@ static void insp_request(const char* line, i32 n) {
     if (word_is(line, n, "status")) insp_status();
     else if (word_is(line, n, "threads")) insp_threads();
     else if (word_is(line, n, "funcs")) insp_funcs();
+    else if (word_is(line, n, "edges")) insp_edges();
     else if (word_is(line, n, "heat")) insp_heat();
     else if (word_is(line, n, "profile")) insp_ticks(&vizc_profile_map);
     else if (word_is(line, n, "spikes")) insp_ticks(&vizc_spike_map);

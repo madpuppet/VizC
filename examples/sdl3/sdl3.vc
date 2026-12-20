@@ -86,6 +86,7 @@ enum SDL_Keycode : u32
     c = 0x63,
     d = 0x64,
     e = 0x65,
+    g = 0x67,
     h = 0x68,
     n = 0x6e,
     p = 0x70,

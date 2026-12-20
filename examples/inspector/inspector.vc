@@ -4,6 +4,7 @@
 //   - its values as a tree: every global, every value it passed to inspect(x), and its new objects by type;
 //     click a + to open a struct, array or hashtable, right-click a value to pin it in the watches;
 //   - its new objects counted by type;
+//   - its graph (g): pick a struct to see direct callers and callees observed since startup;
 //   - its heat map, with the Heat map button or h: the whole window as a quad for each struct, with a quad
 //     for each of its methods inside, from green (cold) to red (hot). Pointing at one lists the struct's methods on the
 //     right, which the wheel scrolls. A left click locks
@@ -19,6 +20,7 @@
 // program, Escape unlocks the heat map.
 //
 //   inspector [pid]          attach to that program (default: the first one found), and follow the next if it ends
+//   inspector --graph [pid]    start with the struct call graph
 //   inspector --heatmap [pid]  start with the heat map
 //   inspector --dump [pid]   print one snapshot of every view to the console and exit (no window)
 //
@@ -26,6 +28,7 @@
 import "../sdl3/sdl3.vc";
 import "../sdl3/sdl3_ttf.vc";
 import "../../lib/inspect_client.vc";
+import "graph.vc";
 
 // ------------------------------------------------------------------ drawing
 
@@ -131,7 +134,7 @@ void padLeft(string &s, i32 width, string &out)
 
 // ------------------------------------------------------------------ clicks
 
-enum HitKind { node, pause, step, next, watch, view, spikes, sort, map, mapMethod, func, cont, local };
+enum HitKind { node, pause, step, next, watch, view, spikes, sort, map, mapMethod, func, cont, local, graphView, graphNode };
 
 // Somewhere the last frame drew that a click does something.
 struct Hit
@@ -174,7 +177,7 @@ f32 panel(Ui &ui, string &heading, string &note, f32 x, f32 y, f32 w, f32 h)
 
 // ------------------------------------------------------------------ scrolling
 
-enum Pane { threads, heap, values, watches, functions, methods, stack, locals };
+enum Pane { threads, heap, values, watches, functions, methods, stack, locals, structs, incoming, outgoing, links };
 
 // A list's scrolling, and where it was last drawn.
 struct Scroller
@@ -194,7 +197,7 @@ struct Scroller
 
 struct Scrolling
 {
-    array<Scroller, 8> panes;            // by Pane
+    array<Scroller, 12> panes;            // by Pane
     i32 dragging = -1;                   // the one whose scrollbar is held
     f32 grabbed;                         // how far down the thumb it's held
 };
@@ -327,6 +330,8 @@ struct State
     i32 targetIndex;                     // which found program to try next
     Scrolling scroll;
     SortBy sort;
+    CallGraph graph;
+    bool graphView;
     bool heatView;                       // the heat map has the window
     array<HeatGroup> groups;             // the ones with the most methods first
     i32 group;                           // what's highlighted there, and stays so until something else is (-1: none)
@@ -427,6 +432,7 @@ bool attach(State &s, Data &d)
     s.client.request("funcs", d.lines);
     inspect_parse_funcs(d.lines, d.funcs);
     groupFuncs(s, d);
+    resetGraph(s, d);
     d.tickSums.clear();
     d.micros.clear();
     d.callSums.clear();
@@ -480,6 +486,20 @@ void toggleBreak(State &s, Data &d, i32 f)
 bool refresh(State &s, Data &d, u64 now)
 {
     if (!s.client.request("status", d.lines)) { return false; };
+    if (s.graphView)
+    {
+        i64 revision = inspect_status_number(d.lines, "edges");
+        if (revision != s.graph.revision)
+        {
+            if (revision >= 0)
+            {
+                array<string> edges;
+                if (!s.client.request("edges", edges)) { return false; };
+                parseGraph(s, edges);
+            };
+            s.graph.revision = revision;
+        };
+    };
     s.frame = inspect_status_number(d.lines, "frame");
     s.paused = inspect_status_number(d.lines, "paused") == 1;
     s.tps = inspect_status_number(d.lines, "tps");
@@ -544,7 +564,7 @@ bool refresh(State &s, Data &d, u64 now)
         s.profileSamples = 0;
         s.profileTime = now;
     };
-    if (s.heatView) { return true; };                            // the rest isn't shown there
+    if (s.heatView || s.graphView) { return true; };                            // the rest isn't shown there
     if (!s.client.request("heap", d.lines)) { return false; };
     inspect_parse_heap(d.lines, d.heap);
     if (!s.client.request("values 8", d.lines)) { return false; };
@@ -599,17 +619,23 @@ void drawHeader(Ui &ui, State &s, Data &d, f32 width)
         line = string.format("{}   pid {}   frame {}   {:.0f} fps   {}", s.program, s.pid, s.frame, s.fps, state);
         if (s.halts.size() > 0) { line = string.format("{}   {}", s.program, state); };   // room for where
     };
-    f32 buttons = 630.0;
-    if (s.halts.size() > 0) { buttons = 760.0; };
-    text(ui, line, 200.0, 15.0, stateColour, cast<i32>((width - buttons - 200.0) / ui.charW));     // up to the buttons
+    f32 buttons = 730.0;
+    if (s.halts.size() > 0) { buttons = 860.0; };
+    if (width > buttons + 220.0)
+    {
+        text(ui, line, 200.0, 15.0, stateColour, cast<i32>((width - buttons - 200.0) / ui.charW));
+    };
     if (s.client.connected())
     {
         f32 x = width - 14.0 - 110.0 - 110.0 - 140.0;
         string viewLabel = "Heat map";
         if (s.heatView) { viewLabel = "Overview"; };
         button(ui, d.hits, viewLabel, HitKind.view, x - 110.0, 11.0, 100.0);
-        if (s.profileCount > 0) { button(ui, d.hits, "Clear spikes", HitKind.spikes, x - 240.0, 11.0, 120.0); };
-        if (s.halts.size() > 0) { button(ui, d.hits, "Continue", HitKind.cont, x - 370.0, 11.0, 120.0); };
+        string graphLabel = "Graph";
+        if (s.graphView) { graphLabel = "Overview"; };
+        button(ui, d.hits, graphLabel, HitKind.graphView, x - 210.0, 11.0, 90.0);
+        if (s.profileCount > 0) { button(ui, d.hits, "Clear spikes", HitKind.spikes, x - 340.0, 11.0, 120.0); };
+        if (s.halts.size() > 0) { button(ui, d.hits, "Continue", HitKind.cont, x - 470.0, 11.0, 120.0); };
         string pauseLabel = "Pause";
         if (s.paused) { pauseLabel = "Resume"; };
         button(ui, d.hits, pauseLabel, HitKind.pause, x, 11.0, 100.0);
@@ -1301,6 +1327,14 @@ void click(State &s, Data &d, f32 px, f32 py, u8 which, u8 clicks)
     {
         if (inside(px, py, h.x, h.y, h.w, h.h)) { kind = h.kind; index = h.index; };
     };
+    // The first click re-centres the graph. The same point can now contain a different neighbour.
+    if (which == 1 && clicks == 2 && s.graphView && s.graph.focus >= 0 &&
+        (kind == HitKind.graphNode || (index < 0 && py >= 58.0)))
+    {
+        toggleHeat(s);
+        lockOn(s, s.graph.nodes[s.graph.focus].group, -1);
+        return;
+    };
     if (index < 0) { return; };
     if (kind == HitKind.pause)
     {
@@ -1319,7 +1353,12 @@ void click(State &s, Data &d, f32 px, f32 py, u8 which, u8 clicks)
     elif ((kind == HitKind.mapMethod || kind == HitKind.func) && which == 1) { lockOn(s, -1, index); }
     elif ((kind == HitKind.mapMethod || kind == HitKind.func) && which == 3) { toggleBreak(s, d, index); }
     elif (kind == HitKind.cont) { s.client.request("continue", d.lines); }
-    elif (kind == HitKind.view) { s.heatView = !s.heatView; }
+    elif (kind == HitKind.view) { toggleHeat(s); }
+    elif (kind == HitKind.graphView) { toggleGraph(s); }
+    elif (kind == HitKind.graphNode && which == 1 && index < s.graph.nodes.size())
+    {
+        focusGraph(s, index);
+    }
     elif (kind == HitKind.next)
     {
         s.client.close();
@@ -1349,6 +1388,8 @@ void click(State &s, Data &d, f32 px, f32 py, u8 which, u8 clicks)
 i32 dump(State &s, Data &d)
 {
     if (!attach(s, d)) { print("no program built with --profile is running\n"); return 1; };
+    s.heatView = false;
+    s.graphView = false;
     refresh(s, d, 0);
     print("{} (pid {}), frame {}, paused {}\n", s.program, s.pid, s.frame, s.paused);
     print("threads:\n");
@@ -1367,6 +1408,12 @@ i32 dump(State &s, Data &d)
         if (f.id < d.calls.size()) { calls = d.calls[f.id]; };
         if (f.id < d.spikes.size()) { spike = d.spikes[f.id]; };
         print("  {:>3} {:>10} {:>6} {:>10} {}\n", heat, ticks, calls, spike, f.name);
+    };
+    if (s.client.request("edges", d.lines) && (d.lines.size() == 0 || !starts_with(d.lines[0], "error")))
+    {
+        parseGraph(s, d.lines);
+        print("direct calls between structs:\n");
+        iterate<i, link&> s.graph.links { print("  {} -> {}\n", d.funcs[link.src].name, d.funcs[link.dst].name); };
     };
     print("values:\n");
     iterate<i, n&> d.nodes
@@ -1427,7 +1474,8 @@ i32 main(array<string> args)
     {
         if (i > 0)
         {
-            if (a.hash() == "--dump".hash()) { dumpOnly = true; } elif (a.hash() == "--heatmap".hash()) { s.heatView = true; } else { s.wantPid = parse_i64(a); };
+            if (a.hash() == "--dump".hash()) { dumpOnly = true; } elif (a.hash() == "--heatmap".hash()) { s.heatView = true; s.graphView = false; }
+            elif (a.hash() == "--graph".hash()) { s.graphView = true; s.heatView = false; } else { s.wantPid = parse_i64(a); };
         };
     };
     if (dumpOnly) { return dump(s, d); };
@@ -1485,7 +1533,8 @@ i32 main(array<string> args)
                     if (s.paused) { s.client.request("resume", lines); } else { s.client.request("pause", lines); };
                 }
                 elif (event.key.key == SDL_Keycode.s && s.client.connected()) { s.client.request("step", lines); }
-                elif (event.key.key == SDL_Keycode.h) { s.heatView = !s.heatView; }
+                elif (event.key.key == SDL_Keycode.g) { toggleGraph(s); }
+                elif (event.key.key == SDL_Keycode.h) { toggleHeat(s); }
                 elif (event.key.key == SDL_Keycode.n) { s.client.close(); s.wantPid = 0; };
                 lastRefresh = 0;
             }
@@ -1535,7 +1584,8 @@ i32 main(array<string> args)
         drawHeader(ui, s, d, w);
         f32 top = 58.0;
         f32 avail = h - top - 12.0;
-        if (s.client.connected() && s.heatView) { drawHeatView(ui, s, d, 12.0, top, w - 24.0, avail); }
+        if (s.client.connected() && s.graphView) { drawGraph(ui, s, d, 12.0, top, w - 24.0, avail); }
+        elif (s.client.connected() && s.heatView) { drawHeatView(ui, s, d, 12.0, top, w - 24.0, avail); }
         elif (s.client.connected())
         {
             drawThreads(ui, s, d, 12.0, top, leftW, avail * 0.5 - 5.0);

@@ -374,6 +374,15 @@ built with `--profile` and shows, while it runs:
   outside structs share the quad called `(functions)`. Pointing at a struct lists its methods on the right, and pointing at a method also picks it out of the list. The list stays when the mouse leaves the quads, and the
   wheel scrolls it. A left click locks what's under the mouse, so it stays while the mouse moves (its outline turns blue);
   another left click locks onto something else, and Escape or a middle click unlocks it. **Overview** (or h) goes back.
+* **Graph** (G) shows direct method calls observed since the program started. Pick a struct from the alphabetical
+  list or press G over a selected heat map group. Callers are on the left and the structs it calls are on the right.
+  Click a neighbour to follow a link. Double-click a struct to see its heat map. The coloured bar shows the heat of
+  its hottest method. The lower panel lists each distinct method pair behind the links. Double-click either method
+  to open its source or right-click to toggle a breakpoint.
+  The runtime records a pair once across all threads, including calls through interfaces to the concrete method.
+  The graph omits calls within a struct, free functions, unexecuted paths and calls whose caller is beyond the
+  profiler's 128 stored stack entries. The inspector requests the pairs only when the graph is open and the
+  number of pairs changes. Rebuild older targets with the updated runtime and `--profile` to enable this view.
 * **Functions**: each function's heat bar (as `heat_map`), its time per frame in
   microseconds and its calls per frame (from `call_map`), averaged over half a second, slowest first, and its longest
   frame so far in microseconds (from `spike_map`). **Clear spikes** starts the longest frames again, for every function.
@@ -399,6 +408,7 @@ built with `--profile` and shows, while it runs:
 vizcomp examples\examples.vzp run_bouncing_quad -- 600   # bouncing_quad for 10 minutes
 vizcomp examples\examples.vzp run_inspector              # in another console
 build\examples\inspector.exe 1234          # attach to process 1234 (default: the first one found)
+build\examples\inspector.exe --graph       # start with the struct call graph
 build\examples\inspector.exe --heatmap     # start with the heat map
 build\examples\inspector.exe --dump        # one snapshot of every view, as text, and exit
 ```

@@ -80,12 +80,26 @@ struct Checker
         inspect_parse_funcs(lines, funcs);
         bool sawTick = false;
         bool sawRun = false;
+        i32 runId = -1;
+        i32 targetId = -1;
         iterate<i, f&> funcs
         {
             if (f.name.hash() == "tick".hash()) { sawTick = true; };
-            if (f.name.hash() == "Checker.run".hash()) { sawRun = true; };
+            if (f.name.hash() == "Checker.run".hash()) { sawRun = true; runId = f.id; };
+            if (f.name.hash() == "Vec2.nudge".hash()) { targetId = f.id; };
         };
         print("funcs: tick {}, Checker.run {}\n", sawTick, sawRun);
+        // Two calls from this thread must yield one directed method pair, even as main calls nudge too.
+        Vec2 sample;
+        sample.nudge(1.0, "first");
+        sample.nudge(2.0, "again");
+        c.request("status", lines);
+        bool hasEdges = inspect_status_number(lines, "edges") > 0;
+        c.request("edges", lines);
+        i32 matches = 0;
+        string edge = string.format("{}\t{}", runId, targetId);
+        iterate<i, line&> lines { if (line.hash() == edge.hash()) { matches += 1; }; };
+        print("edges: unique Checker.run to Vec2.nudge {}\n", hasEdges && matches == 1);
         c.request("heat", lines);
         array<u8> heat;
         inspect_parse_heat(lines, heat);
