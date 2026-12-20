@@ -1,7 +1,7 @@
 {
   "name": "vizc",
   "displayName": "VizC",
-  "description": "VizC language support (.vc files): syntax highlighting and Go to Definition on imports",
+  "description": "VizC language support (.vc files): syntax highlighting, Go to Definition, symbols, and opening .vzp projects",
   "version": "1.0.0",
   "publisher": "madpuppet",
   "license": "MIT",
@@ -18,7 +18,9 @@
   ],
   "main": "./extension.js",
   "activationEvents": [
-    "onLanguage:vizc"
+    "onLanguage:vizc",
+    "onLanguage:vzp",
+    "workspaceContains:*.vzp"
   ],
   "contributes": {
     "languages": [
@@ -33,6 +35,24 @@
           ".vc"
         ],
         "configuration": "./language-configuration.json"
+      },
+      {
+        "id": "vzp",
+        "aliases": [
+          "VizC Project",
+          "vzp"
+        ],
+        "extensions": [
+          ".vzp"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "vizc.openProject",
+        "title": "Open Project (.vzp)",
+        "category": "VizC"
       }
     ],
     "grammars": [
@@ -45,6 +65,11 @@
     "configuration": {
       "title": "VizC",
       "properties": {
+        "vizc.openProjectFolder": {
+          "type": "boolean",
+          "default": true,
+          "description": "When a .vzp project file is opened, open the folder it's in too. Off: only the VizC: Open Project (.vzp) command does."
+        },
         "vizc.importPaths": {
           "type": "array",
           "items": {
