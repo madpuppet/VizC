@@ -14,6 +14,7 @@ struct Vec2
     f32 y;
 
     void nudge(f32 by, string &why) { x += by; };
+    void unused() { x = 0.0; };
 };
 
 struct Node
@@ -82,24 +83,47 @@ struct Checker
         bool sawRun = false;
         i32 runId = -1;
         i32 targetId = -1;
+        i32 unusedId = -1;
         iterate<i, f&> funcs
         {
             if (f.name.hash() == "tick".hash()) { sawTick = true; };
             if (f.name.hash() == "Checker.run".hash()) { sawRun = true; runId = f.id; };
             if (f.name.hash() == "Vec2.nudge".hash()) { targetId = f.id; };
+            if (f.name.hash() == "Vec2.unused".hash()) { unusedId = f.id; };
         };
         print("funcs: tick {}, Checker.run {}\n", sawTick, sawRun);
         // Two calls from this thread must yield one directed method pair, even as main calls nudge too.
         Vec2 sample;
+        if (gStop.load() != 0) { sample.unused(); }; // present at compile time, never run
         sample.nudge(1.0, "first");
         sample.nudge(2.0, "again");
         c.request("status", lines);
         bool hasEdges = inspect_status_number(lines, "edges") > 0;
         c.request("edges", lines);
         i32 matches = 0;
+        string unusedEdge = string.format("{}\t{}", runId, unusedId);
+        bool executed = false;
+        iterate<i, row&> lines { if (row.hash() == unusedEdge.hash()) { executed = true; }; };
         string edge = string.format("{}\t{}", runId, targetId);
         iterate<i, line&> lines { if (line.hash() == edge.hash()) { matches += 1; }; };
         print("edges: unique Checker.run to Vec2.nudge {}\n", hasEdges && matches == 1);
+        c.request("static_edges", lines);
+        bool foundUnused = false;
+        bool foundBoth = false;
+        iterate<i, row&> lines
+        {
+            if (row.hash() == unusedEdge.hash()) { foundUnused = true; };
+            if (row.hash() == edge.hash()) { foundBoth = true; };
+        };
+        c.request("structs", lines);
+        bool located = false;
+        array<string> fields;
+        iterate<i, row&> lines
+        {
+            split_text(row, 9, fields);
+            if (fields.size() == 3 && fields[0].hash() == "Vec2".hash() && fields[1].ends_with("inspect.vc") && parse_i64(fields[2]) == 11) { located = true; };
+        };
+        print("graph: static only {}, both {}, declaration {}\n", foundUnused && !executed, foundBoth && matches == 1, located);
         c.request("heat", lines);
         array<u8> heat;
         inspect_parse_heat(lines, heat);

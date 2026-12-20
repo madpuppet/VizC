@@ -4,7 +4,7 @@
 //   - its values as a tree: every global, every value it passed to inspect(x), and its new objects by type;
 //     click a + to open a struct, array or hashtable, right-click a value to pin it in the watches;
 //   - its new objects counted by type;
-//   - its graph (g): pick a struct to see direct callers and callees observed since startup;
+//   - its graph (g): pick a struct or file to see static and observed direct calls;
 //   - its heat map, with the Heat map button or h: the whole window as a quad for each struct, with a quad
 //     for each of its methods inside, from green (cold) to red (hot). Pointing at one lists the struct's methods on the
 //     right, which the wheel scrolls. A left click locks
@@ -20,6 +20,7 @@
 // program, Escape unlocks the heat map.
 //
 //   inspector [pid]          attach to that program (default: the first one found), and follow the next if it ends
+//   inspector --files [pid]    start with the file call graph
 //   inspector --graph [pid]    start with the struct call graph
 //   inspector --heatmap [pid]  start with the heat map
 //   inspector --dump [pid]   print one snapshot of every view to the console and exit (no window)
@@ -134,7 +135,7 @@ void padLeft(string &s, i32 width, string &out)
 
 // ------------------------------------------------------------------ clicks
 
-enum HitKind { node, pause, step, next, watch, view, spikes, sort, map, mapMethod, func, cont, local, graphView, graphNode };
+enum HitKind { node, pause, step, next, watch, view, spikes, sort, map, mapMethod, func, cont, local, graphView, graphNode, graphLevel };
 
 // Somewhere the last frame drew that a click does something.
 struct Hit
@@ -432,7 +433,7 @@ bool attach(State &s, Data &d)
     s.client.request("funcs", d.lines);
     inspect_parse_funcs(d.lines, d.funcs);
     groupFuncs(s, d);
-    resetGraph(s, d);
+    resetGraph(s);
     d.tickSums.clear();
     d.micros.clear();
     d.callSums.clear();
@@ -486,20 +487,7 @@ void toggleBreak(State &s, Data &d, i32 f)
 bool refresh(State &s, Data &d, u64 now)
 {
     if (!s.client.request("status", d.lines)) { return false; };
-    if (s.graphView)
-    {
-        i64 revision = inspect_status_number(d.lines, "edges");
-        if (revision != s.graph.revision)
-        {
-            if (revision >= 0)
-            {
-                array<string> edges;
-                if (!s.client.request("edges", edges)) { return false; };
-                parseGraph(s, edges);
-            };
-            s.graph.revision = revision;
-        };
-    };
+    if (s.graphView && !refreshGraph(s, d, inspect_status_number(d.lines, "graph"), inspect_status_number(d.lines, "edges"))) { return false; };
     s.frame = inspect_status_number(d.lines, "frame");
     s.paused = inspect_status_number(d.lines, "paused") == 1;
     s.tps = inspect_status_number(d.lines, "tps");
@@ -1306,12 +1294,18 @@ void lockOn(State &s, i32 group, i32 method)
 void openSource(Data &d, i32 f)
 {
     if (f < 0 || f >= d.funcs.size() || d.funcs[f].file.size() == 0) { return; };
+    openLocation(d.funcs[f].file, d.funcs[f].line);
+};
+
+void openLocation(string &fileName, i32 lineNumber)
+{
+    if (fileName.size() == 0) { return; };
     string path;
-    iterate<i, c> d.funcs[f].file
+    iterate<i, c> fileName
     {
         if (c == '\\') { path.append('/'); } elif (c == ' ') { path += "%20"; } else { path.append(c); };
     };
-    string url = string.format("vscode://file/{}:{}", path, d.funcs[f].line);
+    string url = string.format("vscode://file/{}:{}", path, lineNumber);
     SDL_OpenURL(url.cstr());
 };
 
@@ -1331,8 +1325,9 @@ void click(State &s, Data &d, f32 px, f32 py, u8 which, u8 clicks)
     if (which == 1 && clicks == 2 && s.graphView && s.graph.focus >= 0 &&
         (kind == HitKind.graphNode || (index < 0 && py >= 58.0)))
     {
-        toggleHeat(s);
-        lockOn(s, s.graph.nodes[s.graph.focus].group, -1);
+        GraphNode &node := s.graph.nodes[s.graph.focus];
+        if (node.group >= 0) { toggleHeat(s); lockOn(s, node.group, -1); }
+        else { openLocation(node.path, node.line); };
         return;
     };
     if (index < 0) { return; };
@@ -1354,7 +1349,12 @@ void click(State &s, Data &d, f32 px, f32 py, u8 which, u8 clicks)
     elif ((kind == HitKind.mapMethod || kind == HitKind.func) && which == 3) { toggleBreak(s, d, index); }
     elif (kind == HitKind.cont) { s.client.request("continue", d.lines); }
     elif (kind == HitKind.view) { toggleHeat(s); }
+    elif (kind == HitKind.graphLevel) { switchGraphLevel(s, d); }
     elif (kind == HitKind.graphView) { toggleGraph(s); }
+    elif (kind == HitKind.graphNode && which == 3 && index < s.graph.nodes.size())
+    {
+        openLocation(s.graph.nodes[index].path, s.graph.nodes[index].line);
+    }
     elif (kind == HitKind.graphNode && which == 1 && index < s.graph.nodes.size())
     {
         focusGraph(s, index);
@@ -1409,11 +1409,14 @@ i32 dump(State &s, Data &d)
         if (f.id < d.spikes.size()) { spike = d.spikes[f.id]; };
         print("  {:>3} {:>10} {:>6} {:>10} {}\n", heat, ticks, calls, spike, f.name);
     };
-    if (s.client.request("edges", d.lines) && (d.lines.size() == 0 || !starts_with(d.lines[0], "error")))
+    if (s.client.request("status", d.lines) && inspect_status_number(d.lines, "edges") >= 0 &&
+        refreshGraph(s, d, inspect_status_number(d.lines, "graph"), inspect_status_number(d.lines, "edges")))
     {
-        parseGraph(s, d.lines);
-        print("direct calls between structs:\n");
-        iterate<i, link&> s.graph.links { print("  {} -> {}\n", d.funcs[link.src].name, d.funcs[link.dst].name); };
+        print("direct calls (static, observed):\n");
+        iterate<i, link&> s.graph.links
+        {
+            print("  {} -> {} ({}, {})\n", d.funcs[link.src].name, d.funcs[link.dst].name, link.known, link.observed >= 0);
+        };
     };
     print("values:\n");
     iterate<i, n&> d.nodes
@@ -1475,6 +1478,7 @@ i32 main(array<string> args)
         if (i > 0)
         {
             if (a.hash() == "--dump".hash()) { dumpOnly = true; } elif (a.hash() == "--heatmap".hash()) { s.heatView = true; s.graphView = false; }
+            elif (a.hash() == "--files".hash()) { s.graphView = true; s.graph.files = true; s.heatView = false; }
             elif (a.hash() == "--graph".hash()) { s.graphView = true; s.heatView = false; } else { s.wantPid = parse_i64(a); };
         };
     };

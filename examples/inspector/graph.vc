@@ -1,48 +1,183 @@
-// Direct calls accumulated by the profiled process. Group ids refer to the sorted heat map.
+// Both graph levels share function indices. Static and live pairs are merged before grouping.
 struct GraphNode
 {
-    i32 group;
+    i32 group = -1;
     string name;
+    string path;
+    i32 line;
+    array<i32> funcs;
     array<i32> callers;
     array<i32> callees;
+    i32 inHeat = -1;
+    i32 outHeat = -1;
 };
-struct MethodLink { i32 src; i32 dst; };
+struct MethodLink
+{
+    i32 src;
+    i32 dst;
+    bool known;                      // resolved at compile time
+    i32 observed = -1;               // row of the "edges" reply, or -1
+};
 struct CallGraph
 {
     array<GraphNode> nodes;
-    array<i32> owner;                 // function index -> node, -1 for free functions
+    array<i32> owner;
     array<MethodLink> links;
     array<MethodLink> visible;
+    array<string> declarations;
+    array<string> compiled;
+    array<string> live;
+    array<u8> heat;
+    bool files;
+    bool loaded;
+    bool combined;
     i32 focus = -1;
     i64 revision = -1;
     i32 pairs;
 };
 
-void resetGraph(State &s, Data &d)
+void resetGraph(State &s)
 {
     CallGraph &g := s.graph;
+    g.loaded = false;
+    g.combined = false;
+    g.revision = -1;
+    g.focus = -1;
+    g.pairs = 0;
     g.nodes.clear();
     g.links.clear();
     g.visible.clear();
+    g.declarations.clear();
+    g.compiled.clear();
+    g.live.clear();
+    g.heat.clear();
+};
+
+// Keep the complete path as identity, including when two source directories share a basename.
+void addGraphNode(CallGraph &g, hashtable<i32> &found, string &name, string &path, i32 line)
+{
+    i64 key = name.hash();
+    if (g.files) { key = path.hash(); };
+    if (found.contains(key)) { return; };
+    GraphNode n;
+    n.name = name;
+    n.path = path;
+    n.line = line;
+    if (g.files)
+    {
+        if (path.size() == 0) { return; };
+        i32 start = 0;
+        iterate<i, b> path { if (b == 47 || b == 92) { start = i + 1; }; };
+        slice_text(path, start, path.size(), n.name);
+        n.line = 1;
+    };
+    found.insert(key, g.nodes.size());
+    g.nodes.append(n);
+};
+
+void graphNodes(State &s, Data &d)
+{
+    CallGraph &g := s.graph;
+    g.nodes.clear();
     g.focus = -1;
-    g.revision = -1;
-    g.pairs = 0;
     g.owner.set_size(d.funcs.size());
     iterate<i, item&> g.owner { item = -1; };
+    hashtable<i32> found;
+    array<string> fields;
+    iterate<i, row&> g.declarations
+    {
+        split_text(row, 9, fields);
+        if (fields.size() == 3) { addGraphNode(g, found, fields[0], fields[1], cast<i32>(parse_i64(fields[2]))); };
+    };
+    // Old runtimes expose only methods. Files also include standalone functions.
     iterate<i, group&> s.groups
     {
-        if (group.name.hash() == "(functions)".hash()) { continue; };
-        GraphNode n;
-        n.group = i;
-        n.name = group.name;
-        g.nodes.append(n);
+        if (!g.files && group.name.hash() == "(functions)".hash()) { continue; };
+        iterate<j, f> group.funcs { addGraphNode(g, found, group.name, d.funcs[f].file, d.funcs[f].line); };
     };
-    g.nodes.sort([] (GraphNode &a, GraphNode &b) { return compareNames(a.name, b.name) < 0; });
+    g.nodes.sort([] (GraphNode &a, GraphNode &b)
+    {
+        i32 order = compareNames(a.name, b.name);
+        if (order == 0) { return compareNames(a.path, b.path) < 0; };
+        return order < 0;
+    });
+    // Adjacent equal basenames are sorted by path. Include the directory so they are distinguishable.
+    if (g.files)
+    {
+        i32 first = 0;
+        while (first < g.nodes.size())
+        {
+            i32 end = first + 1;
+            while (end < g.nodes.size() && compareNames(g.nodes[first].name, g.nodes[end].name) == 0) { end += 1; };
+            if (end > first + 1)
+            {
+                i32 common = 0;
+                string &a := g.nodes[first].path;
+                string &b := g.nodes[end - 1].path;
+                i32 pos = 0;
+                while (pos < a.size() && pos < b.size() && a[pos] == b[pos])
+                {
+                    if (a[pos] == 47 || a[pos] == 92) { common = pos + 1; };
+                    pos += 1;
+                };
+                i32 j = first;
+                while (j < end)
+                {
+                    GraphNode &entry := g.nodes[j];
+                    slice_text(entry.path, common, entry.path.size(), entry.name);
+                    j += 1;
+                };
+            };
+            first = end;
+        };
+    };
+    hashtable<i32> indices;
     iterate<i, n&> g.nodes
     {
-        iterate<j, f> s.groups[n.group].funcs { g.owner[f] = i; };
+        if (g.files) { indices.insert(n.path.hash(), i); } else { indices.insert(n.name.hash(), i); };
+    };
+    iterate<i, group&> s.groups
+    {
+        iterate<j, f> group.funcs
+        {
+            i64 key = group.name.hash();
+            if (g.files) { key = d.funcs[f].file.hash(); };
+            if (!indices.contains(key)) { continue; };
+            i32 node = indices.find(key);
+            g.owner[f] = node;
+            g.nodes[node].funcs.append(f);
+            if (!g.files) { g.nodes[node].group = i; };
+        };
     };
     s.scroll.panes[cast<i32>(Pane.structs)].first = 0;
+};
+
+i32 linkHeat(CallGraph &g, MethodLink &link)
+{
+    if (link.observed < 0) { return -1; };
+    if (link.observed >= g.heat.size()) { return 0; };
+    return cast<i32>(g.heat[link.observed]);
+};
+
+SDL_Color edgeColour(i32 heat)
+{
+    if (heat < 0) { return rgb(121, 132, 153); };
+    return heatColour(cast<u8>(heat));
+};
+
+// The brightest observed method pair determines each directed arrow independently.
+void colourLinks(CallGraph &g)
+{
+    if (g.focus < 0) { return; };
+    iterate<i, n&> g.nodes { n.inHeat = -1; n.outHeat = -1; };
+    iterate<i, link&> g.visible
+    {
+        i32 h = linkHeat(g, link);
+        GraphNode &src := g.nodes[g.owner[link.src]];
+        GraphNode &dst := g.nodes[g.owner[link.dst]];
+        if (h > src.inHeat) { src.inHeat = h; };
+        if (h > dst.outHeat) { dst.outHeat = h; };
+    };
 };
 
 void focusGraph(State &s, i32 index)
@@ -61,15 +196,12 @@ void focusGraph(State &s, i32 index)
     {
         if (g.owner[link.src] == index || g.owner[link.dst] == index) { g.visible.append(link); };
     };
+    colourLinks(g);
 };
 
-void parseGraph(State &s, array<string> &lines)
+void mergeLinks(State &s, array<string> &lines, bool known, hashtable<i32> &seen)
 {
     CallGraph &g := s.graph;
-    g.links.clear();
-    g.pairs = 0;
-    iterate<i, n&> g.nodes { n.callers.clear(); n.callees.clear(); };
-    hashtable<bool> seen;
     array<string> parts;
     iterate<i, line&> lines
     {
@@ -77,11 +209,31 @@ void parseGraph(State &s, array<string> &lines)
         if (parts.size() != 2) { continue; };
         i32 src = funcIndex(s, parse_i64(parts[0]));
         i32 dst = funcIndex(s, parse_i64(parts[1]));
-        if (src < 0 || dst < 0) { continue; };
-        i32 a = g.owner[src];
-        i32 b = g.owner[dst];
-        if (a < 0 || b < 0 || a == b) { continue; };
-        g.links.append({ src, dst });
+        if (src < 0 || dst < 0 || g.owner[src] < 0 || g.owner[dst] < 0 || g.owner[src] == g.owner[dst]) { continue; };
+        i64 key = cast<i64>(src) * cast<i64>(g.owner.size()) + cast<i64>(dst);
+        if (!seen.contains(key))
+        {
+            seen.insert(key, g.links.size());
+            g.links.append({ src, dst, known, -1 });
+        };
+        if (!known) { g.links[seen.find(key)].observed = i; };
+    };
+};
+
+void parseGraph(State &s)
+{
+    CallGraph &g := s.graph;
+    g.links.clear();
+    g.pairs = 0;
+    iterate<i, n&> g.nodes { n.callers.clear(); n.callees.clear(); };
+    hashtable<i32> methods;
+    mergeLinks(s, g.compiled, true, methods);
+    mergeLinks(s, g.live, false, methods);
+    hashtable<bool> seen;
+    iterate<i, link&> g.links
+    {
+        i32 a = g.owner[link.src];
+        i32 b = g.owner[link.dst];
         i64 key = cast<i64>(a) * cast<i64>(g.nodes.size()) + cast<i64>(b);
         if (seen.contains(key)) { continue; };
         seen.insert(key, true);
@@ -101,11 +253,58 @@ void parseGraph(State &s, array<string> &lines)
     focusGraph(s, pick);
 };
 
+bool refreshGraph(State &s, Data &d, i64 version, i64 revision)
+{
+    CallGraph &g := s.graph;
+    array<string> lines;
+    bool first = !g.loaded;
+    if (first)
+    {
+        g.combined = version >= 2;
+        if (g.combined)
+        {
+            if (!s.client.request("structs", g.declarations) || !s.client.request("static_edges", g.compiled)) { return false; };
+        };
+        graphNodes(s, d);
+        g.loaded = true;
+    };
+    if (first || revision != g.revision)
+    {
+        if (revision >= 0 && !s.client.request("edges", g.live)) { return false; };
+        g.revision = revision;
+        parseGraph(s);
+        if (first && s.group >= 0 && s.groups[s.group].funcs.size() > 0)
+        {
+            focusGraph(s, g.owner[s.groups[s.group].funcs[0]]);
+        };
+    };
+    if (g.combined && revision > 0)
+    {
+        if (!s.client.request("edge_heat", lines)) { return false; };
+        inspect_parse_heat(lines, g.heat);
+        // Edges are append-only. If an insertion raced this snapshot, wait for the next topology refresh.
+        if (g.heat.size() != g.live.size()) { g.heat.clear(); };
+        colourLinks(g);
+    };
+    return true;
+};
+
+void switchGraphLevel(State &s, Data &d)
+{
+    CallGraph &g := s.graph;
+    i32 f = -1;
+    if (g.focus >= 0 && g.nodes[g.focus].funcs.size() > 0) { f = g.nodes[g.focus].funcs[0]; };
+    g.files = !g.files;
+    graphNodes(s, d);
+    parseGraph(s);
+    if (f >= 0) { focusGraph(s, g.owner[f]); };
+};
+
 void toggleGraph(State &s)
 {
-    if (!s.graphView && s.heatView && s.group >= 0)
+    if (!s.graphView && s.heatView && s.group >= 0 && s.graph.loaded && s.groups[s.group].funcs.size() > 0)
     {
-        iterate<i, n&> s.graph.nodes { if (n.group == s.group) { focusGraph(s, i); break; }; };
+        focusGraph(s, s.graph.owner[s.groups[s.group].funcs[0]]);
     };
     s.graphView = !s.graphView;
     s.heatView = false;
@@ -137,7 +336,7 @@ void graphCard(Ui &ui, State &s, Data &d, i32 index, f32 x, f32 y, f32 w, f32 h,
     fill(ui, x, y, w, h, bg);
     outline(ui, x, y, w, h, ink);
     u8 hottest = 0;
-    iterate<j, f> s.groups[n.group].funcs
+    iterate<j, f> n.funcs
     {
         i32 id = d.funcs[f].id;
         if (id >= 0 && id < d.heat.size() && d.heat[id] > hottest) { hottest = d.heat[id]; };
@@ -161,7 +360,7 @@ void graphSide(Ui &ui, State &s, Data &d, array<i32> &ids, bool incoming, f32 x,
     f32 mid = (top + y + h) * 0.5;
     f32 step = ui.rowH;
     if (count * 2 <= list.fit) { step *= 2.0; };
-    if (count == 0) { text(ui, "None observed", x + 10.0, mid, rgb(127, 136, 169), 0); };
+    if (count == 0) { text(ui, "No links", x + 10.0, mid, rgb(127, 136, 169), 0); };
     i32 r = 0;
     while (r < count)
     {
@@ -169,6 +368,9 @@ void graphSide(Ui &ui, State &s, Data &d, array<i32> &ids, bool incoming, f32 x,
         f32 cy = mid + dy * step;
         f32 port = mid + dy * 34.0 / cast<f32>(count);
         f32 rowH = step - 2.0;
+        GraphNode &other := s.graph.nodes[ids[list.first + r]];
+        ink = edgeColour(other.outHeat);
+        if (incoming) { ink = edgeColour(other.inHeat); };
         if (incoming) { graphArrow(ui, x + w - 14.0, cy, anchor, port, ink); }
         else { graphArrow(ui, anchor, port, x + 4.0, cy, ink); };
         graphCard(ui, s, d, ids[list.first + r], x + 4.0, cy - rowH * 0.5, w - 18.0, rowH, ink);
@@ -179,17 +381,23 @@ void graphSide(Ui &ui, State &s, Data &d, array<i32> &ids, bool incoming, f32 x,
 void drawGraph(Ui &ui, State &s, Data &d, f32 x, f32 y, f32 w, f32 h)
 {
     CallGraph &g := s.graph;
-    string note = string.format("{} structs   {} links    Click to focus   Double-click for heat map", g.nodes.size(), g.pairs);
-    f32 top = panel(ui, "Struct calls", note, x, y, w, h);
+    string heading = "Struct calls";
+    string all = "All structs";
+    string mode = "Show files";
+    if (g.files) { heading = "File calls"; all = "All files"; mode = "Show structs"; };
+    string note = string.format("{} links   Grey: static only   Green to red: observed, cold to hot", g.pairs);
+    if (!g.combined) { note = "Runtime only. Rebuild with the new compiler and --profile for static calls and heat."; };
+    f32 top = panel(ui, heading, note, x, y, w - 154.0, 30.0);
+    button(ui, d.hits, mode, HitKind.graphLevel, x + w - 148.0, y + 1.0, 144.0);
     string why;
-    if (g.revision == -1) { why = "Rebuild the target with the updated runtime and --profile to see struct calls."; }
+    if (g.revision == -1) { why = "Rebuild the target with the updated runtime and --profile to see calls."; }
     elif (g.revision < 0) { why = "The target could not allocate its call graph."; }
-    elif (g.focus < 0) { why = "This program has no profiled struct methods."; }
+    elif (g.focus < 0) { why = "No nodes at this level. Try switching views."; }
     elif (w < 760.0 || h < 300.0) { why = "Enlarge the window to see the graph."; };
     if (why.size() > 0) { text(ui, why, x + 12.0, top + 12.0, rgb(235, 189, 120), 0); return; };
 
     f32 side = w * 0.2;
-    f32 start = panel(ui, "All structs", "", x, top, side, h - 30.0);
+    f32 start = panel(ui, all, string.format("{}", g.nodes.size()), x, top, side, h - 30.0);
     Scroller &list := scrollList(ui, s.scroll, Pane.structs, g.nodes.size(), start, x, top, side, h - 30.0);
     iterate<i, n&> g.nodes
     {
@@ -216,20 +424,37 @@ void drawGraph(Ui &ui, State &s, Data &d, f32 x, f32 y, f32 w, f32 h)
 
     f32 bottom = top + gh + 6.0;
     f32 bh = y + h - bottom;
-    f32 rows = panel(ui, "Direct method calls", focus.name, gx, bottom, gw, bh);
+    string location = focus.path;
+    if (!g.files) { location += string.format("  line {}", focus.line); };
+    i32 limit = cast<i32>((gw - 155.0) / ui.charW);
+    if (location.size() > limit)
+    {
+        string tail;
+        slice_text(location, location.size() - limit + 3, location.size(), tail);
+        location = "..." + tail;
+    };
+    f32 rows = panel(ui, "Direct calls", location, gx, bottom, gw, bh);
     Scroller &methods := scrollList(ui, s.scroll, Pane.links, g.visible.size(), rows, gx, bottom, gw, bh);
-    if (g.visible.size() == 0) { text(ui, "No cross-struct calls observed yet", gx + 10.0, rows, rgb(145, 154, 188), 0); };
+    if (g.visible.size() == 0) { text(ui, "No calls across this boundary", gx + 10.0, rows, rgb(145, 154, 188), 0); };
     iterate<i, link&> g.visible
     {
         i32 r = i - methods.first;
         if (r < 0 || r >= methods.fit) { continue; };
         f32 ry = rows + cast<f32>(r) * ui.rowH;
-        f32 half = (gw - 60.0) * 0.5;
+        string tag = "STATIC";
+        if (link.observed >= 0)
+        {
+            tag = "LIVE";
+            if (link.known) { tag = "BOTH"; };
+        };
+        SDL_Color tint = edgeColour(linkHeat(g, link));
+        text(ui, tag, gx + 8.0, ry, tint, 0);
+        f32 half = (gw - 124.0) * 0.5;
         i32 chars = cast<i32>(half / ui.charW);
-        text(ui, d.funcs[link.src].name, gx + 10.0, ry, rgb(153, 177, 255), chars);
-        text(ui, "->", gx + half + 14.0, ry, rgb(201, 207, 230), 0);
-        text(ui, d.funcs[link.dst].name, gx + half + 42.0, ry, rgb(105, 221, 203), chars);
-        d.hits.append({ HitKind.func, link.src, gx + 10.0, ry, half, ui.rowH });
-        d.hits.append({ HitKind.func, link.dst, gx + half + 42.0, ry, half, ui.rowH });
+        text(ui, d.funcs[link.src].name, gx + 74.0, ry, rgb(153, 177, 255), chars);
+        text(ui, "->", gx + half + 78.0, ry, tint, 0);
+        text(ui, d.funcs[link.dst].name, gx + half + 106.0, ry, rgb(105, 221, 203), chars);
+        d.hits.append({ HitKind.func, link.src, gx + 74.0, ry, half, ui.rowH });
+        d.hits.append({ HitKind.func, link.dst, gx + half + 106.0, ry, half, ui.rowH });
     };
 };

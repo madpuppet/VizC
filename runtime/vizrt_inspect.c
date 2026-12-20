@@ -9,6 +9,9 @@
  *   status          "key value" lines: program, pid, frame, paused, threads, heap, heat, profile, calls, edges, tps
  *   threads         index  os_id  state  name          (state: running, finished, sleep, mutex ..., paused)
  *   funcs           id  name                           (every function and method with a heat_map/profile_map id)
+ *   structs         struct name  file  line
+ *   static_edges    caller id  callee id               (resolved direct calls from all input files)
+ *   edge_heat       two hex digits per observed pair, in edges order
  *   edges           caller id  callee id               (distinct direct calls since startup)
  *   heat            one line: two hex digits per function, heat_map by id
  *   profile         one line: profile_map by id, in ticks, separated by spaces
@@ -453,6 +456,14 @@ static void insp_node(i32 depth, i32 maxDepth, const char* name, i32 nameLen, co
 
 /* ------------------------------------------------------------------ the requests */
 
+// Compile-time metadata lives in the profiled executable. Older compilers leave these null.
+static const char *insp_catalog, *insp_structs, *insp_static_edges;
+void vizc_graph_init(const char* catalog, const char* structs, const char* edges) {
+    insp_catalog = catalog;
+    insp_structs = structs;
+    insp_static_edges = edges;
+}
+
 static void insp_status(void) {
     out_text("program ");
     out_text(insp_program);
@@ -480,6 +491,7 @@ static void insp_status(void) {
     out_int(vizc_profile_map.size);
     out_text("\ncalls ");
     out_int(vizc_call_map.size);
+    if (insp_catalog) out_text("\ngraph 2");
     out_text("\nedges ");
     out_int(rt_edges && !__atomic_load_n(&rt_edge_failed, __ATOMIC_RELAXED)
                 ? __atomic_load_n(&rt_edge_count, __ATOMIC_ACQUIRE) : -2);
@@ -522,19 +534,31 @@ static void insp_threads(void) {
     ReleaseSRWLockExclusive(&rt_ctx_lock);
 }
 
-static void insp_edges(void) {
+static void insp_edges(int heat) {
+    static const char hex[] = "0123456789abcdef";
     if (!rt_edges) return;
+    u64 now = __atomic_load_n(&vizc_frames, __ATOMIC_RELAXED);
     for (i32 i = 0; i < vizc_profile_map.size; ++i) {
         for (rt_call_edge* e = __atomic_load_n(&rt_edges[i], __ATOMIC_ACQUIRE); e; e = e->next) {
-            out_int(i);
-            out_tab();
-            out_int(e->callee);
-            out_nl();
+            if (heat) {
+                u64 last = __atomic_load_n(&e->last_frame, __ATOMIC_RELAXED);
+                u64 age = now > last ? now - last : 0;
+                unsigned h = age >= 255 ? 0 : 255 - (unsigned)age;
+                char two[2] = {hex[h >> 4], hex[h & 15]};
+                out_bytes(two, 2);
+            } else {
+                out_int(i);
+                out_tab();
+                out_int(e->callee);
+                out_nl();
+            }
         }
     }
+    if (heat) out_nl();
 }
 
 static void insp_funcs(void) {
+    if (insp_catalog) { out_text(insp_catalog); return; }
     if (!insp_types) return;
     const vizc_reflect_type* types = (const vizc_reflect_type*)insp_types->data;
     for (i32 i = 0; i < insp_types->size; ++i) {
@@ -832,7 +856,10 @@ static void insp_request(const char* line, i32 n) {
     if (word_is(line, n, "status")) insp_status();
     else if (word_is(line, n, "threads")) insp_threads();
     else if (word_is(line, n, "funcs")) insp_funcs();
-    else if (word_is(line, n, "edges")) insp_edges();
+    else if (word_is(line, n, "edges")) insp_edges(0);
+    else if (word_is(line, n, "edge_heat")) insp_edges(1);
+    else if (word_is(line, n, "structs") && insp_structs) out_text(insp_structs);
+    else if (word_is(line, n, "static_edges") && insp_static_edges) out_text(insp_static_edges);
     else if (word_is(line, n, "heat")) insp_heat();
     else if (word_is(line, n, "profile")) insp_ticks(&vizc_profile_map);
     else if (word_is(line, n, "spikes")) insp_ticks(&vizc_spike_map);

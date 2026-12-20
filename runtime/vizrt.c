@@ -1840,23 +1840,31 @@ vizc_arr vizc_spike_map;
 u8* vizc_break_map;
 static void rt_break_hit(vizc_thread_ctx* c, i32 id);
 
-/* One immutable list per caller. Publish a new pair once across all threads. Entries live
+u64 vizc_frames;
+
+/* One append-only list per caller. Publish a new pair once across all threads. Entries live
    until process exit, so reading a snapshot needs no lock, even at a breakpoint. */
 typedef struct rt_call_edge {
     struct rt_call_edge* next;
     i32 callee;
+    u64 last_frame;
 } rt_call_edge;
 static rt_call_edge** rt_edges;
 static i32 rt_edge_count;
 static i32 rt_edge_failed;
 
 static void rt_record_edge(i32 caller, i32 callee) {
+    u64 frame = __atomic_load_n(&vizc_frames, __ATOMIC_RELAXED);
     rt_call_edge** slot = &rt_edges[caller];
     rt_call_edge* head = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
     rt_call_edge* fresh = 0;
     for (;;) {
         for (rt_call_edge* e = head; e; e = e->next) {
             if (e->callee == callee) {
+                // Only the first call per frame needs to write. A late worker cannot move time backwards.
+                u64 prev = __atomic_load_n(&e->last_frame, __ATOMIC_RELAXED);
+                while (prev < frame && !__atomic_compare_exchange_n(&e->last_frame, &prev, frame, 0,
+                                                                   __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
                 if (fresh) HeapFree(GetProcessHeap(), 0, fresh);
                 return;
             }
@@ -1868,6 +1876,7 @@ static void rt_record_edge(i32 caller, i32 callee) {
                 return;
             }
             fresh->callee = callee;
+            fresh->last_frame = frame;
         }
         fresh->next = head;
         if (__atomic_compare_exchange_n(slot, &head, fresh, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
@@ -1938,7 +1947,6 @@ void clear_spikes(void) {
 }
 
 /* The frame count, and the live inspector's pause: while paused, vizc_frame() waits (see vizrt_inspect.c). */
-u64 vizc_frames;
 i32 vizc_inspect_pause;
 static void rt_inspect_paused(void);
 

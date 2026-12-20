@@ -27,8 +27,15 @@ public:
     // entry to its exit to the current frame's profile entry. The entry point sizes both with kHeatCountPlaceholder,
     // which vizcomp replaces with the final count once every file is compiled. New objects record their
     // reflect_type, and the entry point starts the live inspector's thread.
-    void setProfile(std::unordered_map<std::string, int>* ids) {
-        heatIds_ = ids;
+    struct Profile {
+        std::unordered_map<std::string, int> ids;
+        std::string functions, structs;
+        std::set<std::pair<int, std::string>> calls; // target symbol may be defined in a later input
+        std::set<std::string> declarations;
+    };
+    void setProfile(Profile* data) {
+        graph_ = data;
+        heatIds_ = &data->ids;
         profile_ = true;
     }
     static constexpr const char* kHeatCountPlaceholder = "@@VIZC_HEAT_COUNT@@";
@@ -43,6 +50,7 @@ private:
     void emitDeclaration(const FuncDecl& fn);
     void emitEntryPoint(bool takesArgs);
     std::unordered_map<std::string, int>* heatIds_ = nullptr;
+    Profile* graph_ = nullptr;
     bool profile_ = false;
     const Type* globalsType_ = nullptr; // the implicit globals struct, if the file has one (for the live inspector)
     int profileId_ = -1;

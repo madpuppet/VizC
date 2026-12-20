@@ -190,7 +190,7 @@ static bool gOptimized = true;
 // time to profile_map[id], and the program serves the live inspector on \\.\pipe\vizc-<pid>-<program>.
 static std::string gTarget = kTriple;
 static bool gProfile = false;
-static std::unordered_map<std::string, int> gHeatIds;
+static IrGen::Profile gProfileData;
 static std::vector<fs::path> gImportDirs; // -I<dir>: where import "x.vc" looks after the importing file's folder
 static fs::path gLibDir;                  // VizC's own lib folder (std/math.vc, jobs.vc, ...), where it looks last
 
@@ -292,7 +292,31 @@ static void loadImports(Module& root, const std::string& rootPath, Diagnostics& 
 // --profile: the entry point sizes heat_map to the number of functions in the whole build.
 static void fillHeatCount(std::string& ir) {
     const std::string mark = IrGen::kHeatCountPlaceholder;
-    for (size_t at; (at = ir.find(mark)) != std::string::npos;) ir.replace(at, mark.size(), std::to_string(gHeatIds.size()));
+    for (size_t at; (at = ir.find(mark)) != std::string::npos;) ir.replace(at, mark.size(), std::to_string(gProfileData.ids.size()));
+    if (!gProfile || ir.find("call void @vizc_graph_init(") == std::string::npos) return;
+    // Emit one immutable catalogue in the entry module, covering all compilation units.
+    auto emit = [&](const std::string& symbol, const std::string& data) {
+        ir += "\n@vizc." + symbol + " = private constant [" + std::to_string(data.size() + 1) + " x i8] c\"";
+        const char* hex = "0123456789ABCDEF";
+        for (unsigned char c : data) {
+            if (c >= 32 && c < 127 && c != '"' && c != '\\') ir += static_cast<char>(c);
+            else {
+                ir += '\\';
+                ir += hex[c >> 4];
+                ir += hex[c & 15];
+            }
+        }
+        ir += "\\00\"\n";
+    };
+    std::string edges;
+    for (const auto& call : gProfileData.calls) {
+        auto it = gProfileData.ids.find(call.second);
+        if (it != gProfileData.ids.end())
+            edges += std::to_string(call.first) + "\t" + std::to_string(it->second) + "\n";
+    }
+    emit("catalog", gProfileData.functions);
+    emit("structs", gProfileData.structs);
+    emit("edges", edges);
 }
 
 static bool compileToIr(const std::string& input, std::string& ir) {
@@ -316,7 +340,7 @@ static bool compileToIr(const std::string& input, std::string& ir) {
         return false;
     }
     IrGen gen(diag, gDebug, gDebugInfo, gOptimized);
-    if (gProfile) gen.setProfile(&gHeatIds);
+    if (gProfile) gen.setProfile(&gProfileData);
     ir = t.time(IrGen_, [&] { return gen.generate(module, fs::path(input).filename().string(), gTarget); });
     if (diag.errorCount()) { // --target c64: something IrGen can't do there
         std::fprintf(stderr, "%d error(s)\n", diag.errorCount());

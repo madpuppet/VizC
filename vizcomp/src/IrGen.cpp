@@ -221,13 +221,25 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
 
     // --profile: an id for every function and method (lambdas aren't named, so they have none).
     if (heatIds_) {
+        auto location = [&](SourceLoc loc) {
+            std::error_code ec;
+            return fs::absolute(diag_.fileName(loc.file), ec).lexically_normal().string() + "\t" + std::to_string(loc.line) + "\n";
+        };
         auto give = [&](const FuncDecl& fn) {
             if (fn.isExtern || fn.isLambda) return;
-            heatIds_->emplace(fn.irName, static_cast<int>(heatIds_->size()));
+            int id = static_cast<int>(heatIds_->size());
+            if (heatIds_->emplace(fn.irName, id).second) {
+                std::string name = fn.owner ? fn.owner->name + "." + fn.name : fn.name;
+                graph_->functions += std::to_string(id) + "\t" + name + "\t" + location(fn.loc);
+            }
         };
         for (auto& fn : m.funcs) give(*fn);
-        for (auto& s : m.structs)
+        for (auto& s : m.structs) {
+            if (s->isInterface) continue; // signatures have no bodies or runtime ids
+            if (graph_->declarations.insert(s->name).second)
+                graph_->structs += s->name + "\t" + location(s->loc);
             for (auto& meth : s->methods) give(*meth);
+        }
     }
 
     for (auto& s : m.structs) emitStructType(*s);
@@ -431,6 +443,7 @@ void IrGen::emitEntryPoint(bool takesArgs) {
     if (takesArgs) out_ << "declare void @vizc_args_init(ptr)\ndeclare void @vizc_args_free(ptr)\n";
     if (profile_) out_ << "declare void @vizc_heat_init(i32)\n";
     if (profile_) out_ << "declare void @vizc_profile_init(i32)\n";
+    if (profile_) out_ << "declare void @vizc_graph_init(ptr, ptr, ptr)\n";
     if (profile_) out_ << "declare void @vizc_inspect_start(ptr, ptr, ptr)\n";
     out_ << "\n";
     out_ << "define dso_local void @mainCRTStartup() noreturn nounwind {\n"
@@ -439,6 +452,7 @@ void IrGen::emitEntryPoint(bool takesArgs) {
     if (usesSync_) out_ << "  call void @vizc_threads_init()\n"; // the TLS slot and the main thread's context
     if (profile_) out_ << "  call void @vizc_heat_init(i32 " << kHeatCountPlaceholder << ")\n"; // one byte per function
     if (profile_) out_ << "  call void @vizc_profile_init(i32 " << kHeatCountPlaceholder << ")\n"; // one i64 per function
+    if (profile_) out_ << "  call void @vizc_graph_init(ptr @vizc.catalog, ptr @vizc.structs, ptr @vizc.edges)\n";
     if (profile_ && globalsType_) // the live inspector's thread, serving \\.\pipe\vizc-<pid>-<program>
         out_ << "  call void @vizc_inspect_start(ptr @vizc.globals, ptr " << reflectName(globalsType_)
              << ", ptr @vizc.reflect_types)\n";
@@ -845,6 +859,7 @@ void IrGen::emitFunction(const FuncDecl& fn) {
         }
     }
     profileStart_.clear();
+    profileId_ = -1;
     if (int id = heatId(fn); id >= 0 && profile_) { // --profile: counts the call, puts it on the thread's call
         profileStart_ = tmp();                         // stack, stops at a breakpoint, and gives the time at entry
         body_ << "  " << profileStart_ << " = call i64 @vizc_profile_enter(i32 " << id << ")\n";
@@ -1970,6 +1985,10 @@ std::string IrGen::emitCast(const std::string& v, const Type* from, const Type* 
 std::string IrGen::emitCall(const FuncDecl& fn, const std::string* thisPtr, const std::vector<ExprPtr>& args,
                              const std::string* dst, const std::string* callee) {
     std::vector<std::string> vals, temps, ops;
+    // Direct calls only, before LLVM can inline or eliminate them. An interface or
+    // function value contributes its concrete destination at run time.
+    if (graph_ && profileId_ >= 0 && !callee && !fn.isRuntime)
+        graph_->calls.emplace(profileId_, fn.irName);
     const bool reads = fn.isRuntime && fn.name.rfind(".str_", 0) == 0;
     for (size_t i = 0; i < args.size(); ++i)
         vals.push_back(reads && args[i]->kind == ExprKind::StringLit ? literalString(static_cast<const StringLitExpr&>(*args[i]))
