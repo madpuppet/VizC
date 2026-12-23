@@ -415,6 +415,7 @@ std::string IrGen::generate(const Module& m, const std::string& sourceName, cons
         out_ << "\\00\", align 1\n";
     }
     if (dbg_) emitDebugMetadata();
+    emitAliasTags();
     return gC64 ? lowerForC64(out_.str()) : out_.str();
 }
 
@@ -1054,7 +1055,7 @@ void IrGen::emitStmtKind(const Stmt& s) {
             std::string v = emitExpr(*a.value);
             compoundAddr_ = saved;
             compoundVolatile_ = savedVol;
-            body_ << "  store " << (vol ? "volatile " : "") << t->llvmName << " " << v << ", ptr " << addr << alignSuffix(t) << "\n";
+            body_ << "  store " << (vol ? "volatile " : "") << t->llvmName << " " << v << ", ptr " << addr << alignSuffix(t) << dataTag() << "\n";
             break;
         }
         if (needsDrop(t) || a.value->kind == ExprKind::InitList || a.value->kind == ExprKind::Lambda) {
@@ -1082,7 +1083,7 @@ void IrGen::emitStmtKind(const Stmt& s) {
         }
         std::string v = emitExpr(*a.value);
         std::string addr = emitAddr(*a.target);
-        body_ << "  store " << (isVolatile(*a.target) ? "volatile " : "") << t->llvmName << " " << v << ", ptr " << addr << alignSuffix(t) << "\n";
+        body_ << "  store " << (isVolatile(*a.target) ? "volatile " : "") << t->llvmName << " " << v << ", ptr " << addr << alignSuffix(t) << dataTag() << "\n";
         break;
     }
     case StmtKind::Delete: emitDelete(static_cast<const DeleteStmt&>(s)); break;
@@ -1243,7 +1244,7 @@ void IrGen::emitStmtKind(const Stmt& s) {
             else {
                 std::string size = tmp();
                 count = tmp();
-                body_ << "  " << size << " = load i32, ptr " << base << ", align 8\n";
+                body_ << "  " << size << " = load i32, ptr " << base << ", align 8" << headerTag() << "\n";
                 body_ << "  " << count << " = zext i32 " << size << " to i64\n";
             }
             body_ << "  " << c << " = icmp ult i64 " << i << ", " << count << "\n";
@@ -1262,7 +1263,7 @@ void IrGen::emitStmtKind(const Stmt& s) {
         } else {
             std::string dataPtr = tmp(), data = tmp();
             body_ << "  " << dataPtr << " = getelementptr inbounds %vizc.arr, ptr " << base << ", i32 0, i32 2\n";
-            body_ << "  " << data << " = load ptr, ptr " << dataPtr << ", align 8\n";
+            body_ << "  " << data << " = load ptr, ptr " << dataPtr << ", align 8" << headerTag() << "\n";
             body_ << "  " << p << " = getelementptr inbounds " << et->llvmName << ", ptr " << data << ", i64 " << i << "\n";
         }
         // A copied item that owns heap memory is the pass's own, freed when the pass ends (or a break leaves).
@@ -1877,11 +1878,11 @@ std::string IrGen::emitAddr(const Expr& e) {
         }
         // Dynamic (array<T> or string): check against the size, then index the data buffer.
         std::string size = tmp(), size64 = tmp(), dataPtr = tmp(), data = tmp();
-        body_ << "  " << size << " = load i32, ptr " << base << ", align 8\n";
+        body_ << "  " << size << " = load i32, ptr " << base << ", align 8" << headerTag() << "\n";
         body_ << "  " << size64 << " = zext i32 " << size << " to i64\n";
         boundsCheck(idx, size64);
         body_ << "  " << dataPtr << " = getelementptr inbounds %vizc.arr, ptr " << base << ", i32 0, i32 2\n";
-        body_ << "  " << data << " = load ptr, ptr " << dataPtr << ", align 8\n";
+        body_ << "  " << data << " = load ptr, ptr " << dataPtr << ", align 8" << headerTag() << "\n";
         body_ << "  " << p << " = getelementptr inbounds " << at->elem->llvmName << ", ptr " << data << ", i64 " << idx
               << "\n";
         return p;
@@ -2573,7 +2574,7 @@ void IrGen::emitArrayMethod(const MethodCallExpr& c) {
             count = tmp();
             body_ << "  " << count << " = sext i32 " << size << " to i64\n";
             data = tmp();
-            body_ << "  " << data << " = load ptr, ptr " << dataPtr << ", align 8\n";
+            body_ << "  " << data << " = load ptr, ptr " << dataPtr << ", align 8" << headerTag() << "\n";
         }
         body_ << "  call void @vizc_sort(ptr " << data << ", i64 " << count << ", i64 " << es << ", ptr " << fn << ", ptr "
               << sortThunk(cmp.type) << ")\n";
@@ -2660,7 +2661,7 @@ void IrGen::emitDynArrayInto(const InitListExpr& l, const std::string& dst) {
     if (l.items.empty()) return;
     std::string dataPtr = tmp(), data = tmp();
     body_ << "  " << dataPtr << " = getelementptr inbounds %vizc.arr, ptr " << dst << ", i32 0, i32 2\n";
-    body_ << "  " << data << " = load ptr, ptr " << dataPtr << ", align 8\n";
+    body_ << "  " << data << " = load ptr, ptr " << dataPtr << ", align 8" << headerTag() << "\n";
     for (size_t i = 0; i < l.items.size(); ++i) {
         std::string p = tmp();
         body_ << "  " << p << " = getelementptr inbounds " << et->llvmName << ", ptr " << data << ", i64 " << i << "\n";
@@ -2955,12 +2956,38 @@ std::string IrGen::fieldAddr(const Type* t, const std::string& base, size_t inde
 // Structs and static arrays are always zeroed and copied as memory, never as one LLVM value: clang's optimiser
 // splits such a value into its every field and element, and takes minutes over one of a few hundred KB.
 
+// Type-based alias information for optimised code. A dynamic array or string keeps its size and buffer address in a
+// %vizc.arr, which only the runtime and copies of whole values write (with untagged instructions, which may alias
+// anything). So the loads of those two (headerTag) can't be changed by assigning a plain value (dataTag), and clang can
+// read them once before a loop that writes elements, instead of again after every write.
+std::string IrGen::headerTag() { return aliasTag(0); }
+std::string IrGen::dataTag() { return aliasTag(1); }
+
+std::string IrGen::aliasTag(int which) {
+    if (!optimized_ || gAmiga || gC64) return ""; // Amiga code goes through C, which has no use for it
+    if (!aliasTags_) {
+        aliasTags_ = metaCounter_ + 1; // the root, the two types, and a tag for each
+        metaCounter_ += 5;
+    }
+    return ", !tbaa !" + std::to_string(aliasTags_ + 3 + which);
+}
+
+void IrGen::emitAliasTags() {
+    if (!aliasTags_) return;
+    auto id = [&](int i) { return "!" + std::to_string(aliasTags_ + i); };
+    out_ << "\n" << id(0) << " = !{!\"vizc\"}\n";
+    out_ << id(1) << " = !{!\"vizc array header\", " << id(0) << ", i64 0}\n";
+    out_ << id(2) << " = !{!\"vizc data\", " << id(0) << ", i64 0}\n";
+    out_ << id(3) << " = !{" << id(1) << ", " << id(1) << ", i64 0}\n";
+    out_ << id(4) << " = !{" << id(2) << ", " << id(2) << ", i64 0}\n";
+}
+
 // Copies the bytes of the value at src to dst. Unless `overlap`, they're separate or the same object.
 void IrGen::emitCopy(const std::string& dst, const std::string& src, const Type* t, bool overlap) {
     if (!typeSize(t)) return;
     std::string al = "ptr align " + std::to_string(typeAlign(t)) + " ";
     body_ << "  call void @llvm." << (overlap ? "memmove" : "memcpy") << ".p0.p0.i64(" << al << dst << ", " << al << src
-          << ", i64 " << typeSize(t) << ", i1 false)\n";
+          << ", i64 " << typeSize(t) << ", i1 false)" << (needsDrop(t) ? "" : dataTag()) << "\n";
 }
 
 void IrGen::emitZero(const std::string& dst, const Type* t) {
@@ -3263,7 +3290,7 @@ std::string IrGen::emitHashMethod(const MethodCallExpr& c) {
 // The number of bytes in the string at p, as an i64.
 std::string IrGen::stringBytes(const std::string& p) {
     std::string size = tmp(), n = tmp();
-    body_ << "  " << size << " = load i32, ptr " << p << ", align 8\n";
+    body_ << "  " << size << " = load i32, ptr " << p << ", align 8" << headerTag() << "\n";
     body_ << "  " << n << " = zext i32 " << size << " to i64\n";
     return n;
 }

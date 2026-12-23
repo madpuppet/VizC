@@ -134,6 +134,11 @@ private:
     std::string callArg(const Param& p, const Expr& arg, std::vector<std::string>& temps);
     std::string tmp();
     std::string alignSuffix(const Type* t) const;
+    std::string headerTag(); // ", !tbaa !N" for a load of a dynamic array's or string's size or buffer address
+    std::string dataTag();   // ", !tbaa !N" for storing a plain value, which can't be either of those
+    std::string aliasTag(int which);
+    void emitAliasTags();
+    int aliasTags_ = 0; // the first of their metadata nodes, or 0 if none is used
 
     Diagnostics& diag_;
     bool debug_ = false;

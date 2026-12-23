@@ -1160,6 +1160,8 @@ i32 useIt()
     **This isn't checked**: unlike `pointer`, a rawptr doesn't know what it points at, so a wrong type reads
     or writes the wrong bytes, as a C cast would. A null rawptr gives an empty reference (`r.valid` is
     `false`, and a debug build reports a use of it).
+    Don't use one to write over an array's or string's own size or address: optimised builds assume that writing
+    a number never changes those, and may go on using the old ones.
     ```c
     i64 some_value = 64;
     rawptr ptr := some_value;

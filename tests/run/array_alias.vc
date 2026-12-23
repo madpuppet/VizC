@@ -1,0 +1,88 @@
+// Element writes can't change an array's size or address, so optimised builds keep both in registers across them.
+// Anything that can change them must still be seen: growing, clearing, assigning and swapping arrays inside loops,
+// through references, fields and calls.
+
+struct Row { i32 total; array<i32> cells; string label; };
+struct Point { i64 size; i64 data; };                       // laid out like an array's own size and address
+
+void grow(array<i32> &a, i32 v) { a.append(v); };
+
+i32 fill(array<i32> &a, array<i32> &b)                      // a and b may be the same array
+{
+    countup<i> 0..a.size() - 1
+    {
+        a[i] = i;
+        if (b.size() < 20) { grow(b, 100 + i); };           // moves a's buffer too when they're the same
+        a[i] += 1;
+    };
+    i32 sum = 0;
+    iterate<i, x> a { sum += x; };
+    return sum;
+};
+
+i32 main()
+{
+    array<i32> a = { 0, 0, 0 };
+    array<i32> b;
+    print("{} {} {}\n", fill(a, b), a.size(), b.size());    // 6 3 3
+    print("{} {}\n", fill(a, a), a.size());                 // 309 6
+
+    // the loop's own condition reads the size that its body changes
+    array<i64> list = { 1 };
+    i32 i = 0;
+    while (i < list.size())
+    {
+        list[i] *= 3;
+        if (list.size() < 10) { list.append(list[i]); };
+        i += 1;
+    };
+    print("{} {}\n", list.size(), list[9]);                 // 10 59049
+
+    // arrays held in an array's elements, beside plain fields that are written
+    array<Row> rows;
+    rows.set_size(4);
+    countup<r> 0..3
+    {
+        countup<c> 0..r
+        {
+            rows[r].cells.append(c);
+            rows[r].cells[c] += r * 10;
+            rows[r].total += rows[r].cells[c];
+            rows[r].label += "x";
+            rows[r].label[c] = 'a' + cast<u8>(c);
+        };
+    };
+    iterate<r, row&> rows { print("{} {} {}\n", row.total, row.cells.size(), row.label); };
+
+    // whole arrays replaced between element writes
+    array<i32> small = { 7 };
+    countup<k> 0..2
+    {
+        a[0] = k;
+        a = small;
+        a[0] += k;
+        small = { a[0], k };
+    };
+    print("{} {} {}\n", a.size(), a[0], small.size());      // 2 10 2
+
+    // structs copied into elements
+    array<Point> points;
+    points.set_size(3);
+    Point p = { 5, 6 };
+    iterate<n, x&> points
+    {
+        points[n] = p;
+        p.size += 1;
+        if (n == 0) { points.append(p); };
+        if (n >= 3) { break; };
+    };
+    iterate<n, x> points { print("{} {}, ", x.size, x.data); };
+    print("\n");
+
+    // a string read and written while it grows
+    string s = "ab";
+    countup<n> 0..9 { s[n] += 1; s.append(s[n]); };
+    print("{} {}\n", s, s.size());
+    print("{}\n", heapAllocations() > 0);
+    return 0;
+};
