@@ -219,14 +219,15 @@ bool recordMuted(InspectClient &c, i32 frames, f64 seconds, string &gpu, bool al
     if (want <= 0) { want = 36000; };
     f64 limit = seconds;
     if (frames > 0) { limit = 60.0; };                       // so a program that has stopped can't hold it for ever
-    if (!recordAdd(c, "#status", "status", r, error) || !c.request("status", lines)) { return false; };
+    // (the names go first: parse looks up the rest's ids in them)
+    if (!recordAdd(c, "#status", "status", r, error) || !recordAdd(c, "#names", "funcs", r, error) || !c.request("status", lines)) { return false; };
     if (inspect_status_number(lines, "paused") == 1) { error = "the program is paused: resume it first"; return false; };
     if (!all)
     {
         if (!recordStart(c, 30, error) || !recordWait(c, 2.0, "", r, error) || !recordAdd(c, "#muted", "mute 5", r, error)) { return false; };
     };
     if (!recordStart(c, want, error) || !recordWait(c, limit, gpu, r, error)) { return false; };
-    if (!recordAdd(c, "#names", "funcs", r, error) || !recordAdd(c, "#frames", "record_frames", r, error) ||
+    if (!recordAdd(c, "#frames", "record_frames", r, error) ||
         !recordAdd(c, "#funcs", "record_funcs", r, error) || !recordAdd(c, "#edges", "record_edges", r, error) ||
         !recordAdd(c, "#worst", "record_worst", r, error)) { return false; };
     if (!r.parse()) { error = "the recording can't be read"; return false; };
