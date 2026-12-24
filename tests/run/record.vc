@@ -27,6 +27,9 @@ i32 gFrame;
 
 void leaf() { sleep_ms(1); };
 void strings() { string a = string.format("{} {}", gFrame, gFrame); };
+i32 gTiny;
+void tiny() { gTiny += 1; };
+void many() { countup<i> 1..200 { tiny(); }; };
 void slow() { sleep_ms(40); };
 void work()
 {
@@ -61,11 +64,21 @@ struct Checker
         iterate<i, line&> lines { print("{} -> {}\n", request.replace("\t", " = "), line.replace("\t", " | ")); };
     };
 
+    void recordFrames(i32 frames)
+    {
+        c.request(string.format("record {}", frames), lines);
+        i32 waited = 0;
+        while (waited < 5000 && c.request("record_status", lines) && !lines[0].starts_with("done")) { sleep_ms(5); waited += 5; };
+        c.request("record_funcs", lines);
+    };
+
     i32 run() { check(); gStop.store(1); return 0; };
     void check()
     {
         string pipe = string.format("\\\\.\\pipe\\vizc-{}-record", GetCurrentProcessId());     // inspect.vc finds its by looking
-        if (!c.open(pipe)) { print("couldn't connect\n"); return; };
+        i32 tries = 0;
+        while (!c.open(pipe) && tries < 100) { sleep_ms(10); tries += 1; };      // the pipe is made on another thread
+        if (!c.connected()) { print("couldn't connect\n"); return; };
         c.request("funcs", lines);
         inspect_parse_funcs(lines, funcs);
 
@@ -111,6 +124,17 @@ struct Checker
             elif (worst == 1 && f[0].to_i64() == idOf("slow")) { named = true; };
         };
         print("slowest frames: {}, the longest first {}, with slow in it {}\n", worst, first, named);
+
+        // tiny is quicker than timing it, so it can be left out, and put back.
+        c.request("mute 5", lines);
+        bool found = false;
+        iterate<i, line&> lines { if (line == string.format("{}\t200", idOf("tiny"))) { found = true; }; };
+        print("muted: only tiny {}\n", found && lines.size() == 1);
+        recordFrames(5);
+        print("calls timed: tiny {}, many {}\n", row("tiny").calls, row("many").calls);
+        show("mute 0");
+        recordFrames(5);
+        print("calls timed: tiny {}, many {}\n", row("tiny").calls, row("many").calls);
 
         show("value 1 globals/gGame/score");
         show("value 3 globals/gGame/items");
@@ -158,7 +182,7 @@ i32 main()
     Checker checker;
     thread t;
     t.start(checker.run, "checker");
-    while (gStop.load() == 0) { work(); gFrame += 1; vizc_frame(); };
+    while (gStop.load() == 0) { work(); many(); gFrame += 1; vizc_frame(); };
     print("done {}\n", t.join());
     return 0;
 };

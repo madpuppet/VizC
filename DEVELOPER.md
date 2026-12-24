@@ -451,6 +451,10 @@ build\examples\inspector_mcp.exe compare before=before.rec after=after.rec
 * A recording is added up inside the program by `vizc_frame()`, so no frame is missed. A function's own time leaves out the
   functions it called. C functions, and lambdas, count in the function that called them, so waiting for the display or the
   GPU shows as the own time of whichever function waits.
+* `profile` first records 30 frames, to find the functions called at least 100 times a frame that take less than five times
+  what timing a call costs. They aren't timed in the real recording, so their time is in their callers' own. Without
+  that, a game that calls thousands of small functions spends most of its frame being measured. `all=true` times them too. A
+  `--profile` build is still slower than a release build, as a function with the profiler's hooks can't be inlined.
 * Heap blocks are those of strings, arrays, hashtables, lambdas and `new`, counted for the function running at the time.
 * GPU times are read from an array of structs with `name`, `depth` and `ms` in the program: `globals/gGpuTimers/times`, where the
   Voyager engine has them, or the `gpu=` path given. They're looked at about 25 times a second, not every frame.
@@ -507,6 +511,7 @@ programs, sending requests, parsing each reply), which the inspector and `tests\
 | `record_frames` | One line: the ticks of each frame, separated by spaces. This and the next three need a finished recording |
 | `record_funcs` | `id`, `ticks`, `self` (ticks, without what it called), `calls`, `allocations`, `bytes`, `longest` (ticks in its longest frame) per function that ran: totals of the whole recording |
 | `record_edges` | `caller id` (-1: none, as where a thread starts), `callee id`, `calls`, `ticks` per pair |
+| `mute times` | `id`, `calls` (per frame) for each function that isn't timed from now on: those that the finished recording has at least 100 calls a frame of, and less than `times` times what timing a call costs in each. `mute 0` times everything again, as does the last inspector going |
 | `record_worst` | The five slowest frames, slowest first: a line `frame`, `number`, `ticks`, then its functions as in `record_funcs`, without `longest` |
 
 A line starting with `error` is why a request couldn't be done.

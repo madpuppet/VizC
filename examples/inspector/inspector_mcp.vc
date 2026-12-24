@@ -42,10 +42,11 @@ void makeTools()
     addArg("top", "integer", "how many functions to list (default 30)");
     addArg("filter", "string", "only functions with this in their name or file");
     addArg("save", "string", "a file to keep the recording in, for compare");
+    addArg("all", "boolean", "true to time every function. Usually those so quick that timing them takes longer than they do are left out, and count as part of their callers");
     addArg("gpu", "string", "the path of the program's array of GPU times (structs with name, depth and ms). Default: globals/gGpuTimers/times, which is Voyager's");
     addRecording();
     addTool("callers", "Who calls a function and what it calls, with the time and calls per frame of each, from the last recording.");
-    addArg("function", "string", "its name, such as World.Update, or part of it");
+    addArg("function", "string", "its name, such as World.Update, or part of it, or where it is, such as world.vc:120");
     addRecording();
     addTool("call_tree", "The last recording as a tree of calls, from each thread's first function down.");
     addArg("function", "string", "start from this one instead");
@@ -192,7 +193,7 @@ bool runTool(string &name, Json &args, string &out)
             if (seconds > 60.0) { seconds = 60.0; };
             string gpu = args.text_of("gpu");
             if (gpu.size() == 0) { gpu = "globals/gGpuTimers/times"; };
-            if (!record(gClient, cast<i32>(number(args, "frames", 0.0)), seconds, gpu, r, out)) { return false; };
+            if (!record(gClient, cast<i32>(number(args, "frames", 0.0)), seconds, gpu, args.text_of("all") == "true", r, out)) { return false; };
         };
         string sort = args.text_of("sort");
         if (sort.size() == 0) { sort = "self"; };

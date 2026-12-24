@@ -31,6 +31,8 @@ struct Recording
     array<RecordedFrame> worst;
     array<RecordedPass> passes;          // the GPU's
     i32 looks;                           // how many times those were read
+    array<i32> muted;                    // places in funcs of those that weren't timed, being too quick, and
+    array<i64> mutedCalls;               // how often each was called in a frame
 
     f64 count() { return cast<f64>(frames.size()); };
     f64 ms(i64 ticks) { return cast<f64>(ticks) / perMs; };
@@ -39,7 +41,7 @@ struct Recording
     // Splits text up into the rest. False if it isn't a recording.
     bool parse()
     {
-        frames.clear(); funcs.clear(); edges.clear(); worst.clear(); passes.clear();
+        frames.clear(); funcs.clear(); edges.clear(); worst.clear(); passes.clear(); muted.clear(); mutedCalls.clear();
         looks = 0;
         array<i32> places;               // in funcs, by id
         string part;
@@ -75,6 +77,10 @@ struct Recording
                     if (at < 0) { continue; };
                     counts(funcs[at], f);
                     funcs[at].most = f[6].to_i64();
+                case "#muted":
+                    if (f.size() < 2 || place(places, f[0].to_i32()) < 0) { continue; };
+                    muted.append(place(places, f[0].to_i32()));
+                    mutedCalls.append(f[1].to_i64());
                 case "#edges":
                     if (f.size() < 4) { continue; };
                     RecordedEdge e = { place(places, f[0].to_i32()), place(places, f[1].to_i32()), f[2].to_i64(), f[3].to_i64() };
@@ -137,13 +143,13 @@ struct Recording
         inPass = false;
     };
 
-    i32 find(string &name)               // in funcs: by its whole name, else the one that took longest with name in it, else -1
+    i32 find(string &name)               // in funcs: by its whole name or place (matrix.vc:26, for one of several with a name), else the one that took longest with name in it, else -1
     {
         i32 best = -1;
         string low = name.lower();
         iterate<i, f&> funcs
         {
-            if (f.name == name) { return i; };
+            if (f.name == name || funcPlace(f) == name) { return i; };
             if (f.name.lower().contains(low) && (best < 0 || f.ticks > funcs[best].ticks)) { best = i; };
         };
         return best;
@@ -162,8 +168,50 @@ bool recordAdd(InspectClient &c, string &heading, string &request, Recording &r,
     return true;
 };
 
-// Records the program for so many frames (or, if that's 0, seconds). gpu is the path of the GPU's times.
-bool record(InspectClient &c, i32 frames, f64 seconds, string &gpu, Recording &r, string &error)
+bool recordStart(InspectClient &c, i32 frames, string &error)
+{
+    array<string> lines;
+    if (!c.request(string.format("record {}", frames), lines)) { error = "the program closed"; return false; };
+    if (lines.size() > 0 && lines[0] == "ok") { return true; };
+    error = "the program was built by a VIZC without recordings: build it again";
+    return false;
+};
+
+// Waits for the recording to be done, or stops it after so many seconds.
+bool recordWait(InspectClient &c, f64 seconds, string &gpu, Recording &r, string &error)
+{
+    array<string> lines;
+    i64 start = timer_now();
+    bool hasGpu = gpu.size() > 0;
+    while (true)
+    {
+        sleep_ms(40);
+        if (!c.request("record_status", lines) || lines.size() == 0) { error = "the program closed"; return false; };
+        if (lines[0].starts_with("done")) { return true; };
+        if (hasGpu && lines[0].starts_with("on"))
+        {
+            if (!c.request("value 3 " + gpu, lines)) { error = "the program closed"; return false; };
+            hasGpu = lines.size() > 0 && !lines[0].starts_with("error");
+            if (hasGpu) { r.text += "#gpu\n"; iterate<i, line&> lines { r.text += line + "\n"; }; };
+        };
+        if (cast<f64>(timer_now() - start) / cast<f64>(timer_ticks_per_second()) >= seconds) { break; };
+    };
+    if (!c.request("record_stop", lines) || !c.request("record_status", lines) || lines.size() == 0) { error = "the program closed"; return false; };
+    if (lines[0].starts_with("done")) { return true; };
+    error = "no frame ended: is the program still loading, or doesn't it call vizc_frame()?";
+    return false;
+};
+
+// Records the program for so many frames (or, if that's 0, seconds). gpu is the path of the GPU's times. Unless all, a short
+// recording first finds the functions so quick that timing them would be most of what's measured, and they aren't timed.
+bool record(InspectClient &c, i32 frames, f64 seconds, string &gpu, bool all, Recording &r, string &error)
+{
+    bool ok = recordMuted(c, frames, seconds, gpu, all, r, error);
+    array<string> lines;
+    if (c.connected()) { c.request("mute 0", lines); };
+    return ok;
+};
+bool recordMuted(InspectClient &c, i32 frames, f64 seconds, string &gpu, bool all, Recording &r, string &error)
 {
     r.text = "";
     array<string> lines;
@@ -173,33 +221,11 @@ bool record(InspectClient &c, i32 frames, f64 seconds, string &gpu, Recording &r
     if (frames > 0) { limit = 60.0; };                       // so a program that has stopped can't hold it for ever
     if (!recordAdd(c, "#status", "status", r, error) || !c.request("status", lines)) { return false; };
     if (inspect_status_number(lines, "paused") == 1) { error = "the program is paused: resume it first"; return false; };
-    if (!c.request(string.format("record {}", want), lines)) { error = "the program closed"; return false; };
-    if (lines.size() == 0 || lines[0] != "ok")
+    if (!all)
     {
-        error = "the program was built by a VIZC without recordings: build it again";
-        return false;
+        if (!recordStart(c, 30, error) || !recordWait(c, 2.0, "", r, error) || !recordAdd(c, "#muted", "mute 5", r, error)) { return false; };
     };
-    i64 start = timer_now();
-    bool hasGpu = true;
-    while (true)
-    {
-        sleep_ms(40);
-        if (!c.request("record_status", lines) || lines.size() == 0) { error = "the program closed"; return false; };
-        if (lines[0].starts_with("done")) { break; };
-        if (hasGpu && lines[0].starts_with("on"))
-        {
-            if (!c.request("value 3 " + gpu, lines)) { error = "the program closed"; return false; };
-            hasGpu = lines.size() > 0 && !lines[0].starts_with("error");
-            if (hasGpu) { r.text += "#gpu\n"; iterate<i, line&> lines { r.text += line + "\n"; }; };
-        };
-        if (cast<f64>(timer_now() - start) / cast<f64>(timer_ticks_per_second()) >= limit)
-        {
-            c.request("record_stop", lines);
-            break;
-        };
-    };
-    if (!c.request("record_status", lines) || lines.size() == 0) { error = "the program closed"; return false; };
-    if (!lines[0].starts_with("done")) { error = "no frame ended: is the program paused, or doesn't it call vizc_frame()?"; return false; };
+    if (!recordStart(c, want, error) || !recordWait(c, limit, gpu, r, error)) { return false; };
     if (!recordAdd(c, "#names", "funcs", r, error) || !recordAdd(c, "#frames", "record_frames", r, error) ||
         !recordAdd(c, "#funcs", "record_funcs", r, error) || !recordAdd(c, "#edges", "record_edges", r, error) ||
         !recordAdd(c, "#worst", "record_worst", r, error)) { return false; };
@@ -282,6 +308,12 @@ string funcPlace(RecordedFunc &f)
 
 f64 callsOf(Recording &r) { i64 n = 0; iterate<i, f&> r.funcs { n += f.calls; }; return cast<f64>(n) / r.count(); };
 
+string recursive(Recording &r, i32 which)
+{
+    iterate<i, e&> r.edges { if (e.caller == which && e.callee == which) { return "  calls itself: total counts every level"; }; };
+    return "";
+};
+
 string profileReport(Recording &r, string &sort, i32 top, string &filter)
 {
     FrameTimes t = frameTimes(r);
@@ -290,6 +322,17 @@ string profileReport(Recording &r, string &sort, i32 top, string &filter)
     f64 calls = callsOf(r);
     out += string.format("profiling itself: about {:.3f} ms a frame ({:.0f} calls, {:.0f} ns or more each), so tiny functions look slower than they are\n",
                          calls * r.probe, calls, r.probe * 1000000.0);
+    if (r.muted.size() > 0)
+    {
+        f64 untimed = 0.0;
+        array<f64> often;
+        iterate<i, n> r.mutedCalls { untimed += cast<f64>(n); often.append(cast<f64>(n)); };
+        array<i32> first;
+        largestFirst(often, first);
+        out += string.format("not timed: {} quick functions called {:.0f} times a frame, whose time is in their callers' own. The most called:", r.muted.size(), untimed);
+        iterate<i, at> first { if (i < 8) { out += string.format(" {} {:.0f},", r.funcs[r.muted[at]].name, often[at]); }; };
+        out += "\n";
+    };
 
     if (r.passes.size() > 0)
     {
@@ -332,9 +375,9 @@ string profileReport(Recording &r, string &sort, i32 top, string &filter)
     {
         if (i >= top || keys[at] <= 0.0) { break; };
         RecordedFunc &f := r.funcs[at];
-        out += string.format("{:>10.3f}{:>10.3f}{:>10.1f}{:>10.1f}{:>10.1f}{:>10.3f}  {}  ({})\n", r.each(f.self), r.each(f.ticks),
+        out += string.format("{:>10.3f}{:>10.3f}{:>10.2f}{:>10.2f}{:>10.1f}{:>10.3f}  {}  ({}){}\n", r.each(f.self), r.each(f.ticks),
                              cast<f64>(f.calls) / r.count(), cast<f64>(f.allocs) / r.count(), cast<f64>(f.bytes) / r.count() / 1024.0,
-                             r.ms(f.most), f.name, funcPlace(f));
+                             r.ms(f.most), f.name, funcPlace(f), recursive(r, at));
     };
 
     out += "\nslowest frames, and where they spent more than an average one (self ms):\n";
@@ -432,7 +475,7 @@ string treeReport(Recording &r, i32 which, f64 least, i32 deepest)
     w.r := r;
     w.least = least;
     w.deepest = deepest;
-    w.out = "        ms     calls  (in an average frame, what it called included)\n";
+    w.out = "        ms     calls  (in an average frame, what it called included; one with several callers has what it calls shared out between them, so not every line happened)\n";
     if (which >= 0)
     {
         treeLine(w, which, r.each(r.funcs[which].ticks), cast<f64>(r.funcs[which].calls) / r.count());
@@ -466,6 +509,15 @@ string change(f64 before, f64 after)
     return string.format("{:+.1f}%", (after - before) * 100.0 / before);
 };
 
+// The same for a function in both: its name and file, and which it is of those that share them (an operator for several types).
+i64 compareKey(Recording &r, i32 which)
+{
+    RecordedFunc &f := r.funcs[which];
+    i32 before = 0;
+    iterate<i, g&> r.funcs { if (i < which && g.name == f.name && g.file == f.file) { before += 1; }; };
+    return string.format("{}|{}|{}", f.name, f.file, before).hash();
+};
+
 // What changed between two recordings, whose programs can be different builds: functions are matched by name.
 string compareReport(Recording &a, Recording &b, i32 top)
 {
@@ -492,13 +544,13 @@ string compareReport(Recording &a, Recording &b, i32 top)
         };
     };
     hashtable<i32> old;
-    iterate<i, f&> a.funcs { old.insert(f.name.hash(), i); };
+    iterate<i, f&> a.funcs { old.insert(compareKey(a, i), i); };
     array<f64> keys;
     array<i32> before;
     iterate<i, f&> b.funcs
     {
         i32 was = -1;
-        i64 h = f.name.hash();
+        i64 h = compareKey(b, i);
         if (old.contains(h)) { was = old.find(h); old.remove(h); };
         before.append(was);
         f64 moved = b.each(f.self);

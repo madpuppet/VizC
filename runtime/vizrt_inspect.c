@@ -35,6 +35,9 @@
  *   record_frames   one line: the ticks each frame took, separated by spaces
  *   record_funcs    id  ticks  self  calls  allocations  bytes  longest frame   (totals; self leaves out what it called)
  *   record_edges    caller id (-1 for none: a thread's first)  callee id  calls  ticks
+ *   mute times      id  calls a frame                  (stops timing the functions that, in the last recording, were called
+ *                   100 times a frame or more and took less than this many times what timing a call costs, and gives
+ *                   them: their time is their callers' from then on. 0 times everything again, as does closing the last pipe)
  *   record_worst    frame  its number in the recording  ticks, then that frame's functions as id  ticks  self  calls
  *                   allocations  bytes; for each of the slowest frames, slowest first
  *
@@ -1109,6 +1112,32 @@ static void insp_record_rows(const i64* data, const i64* most) {
     }
 }
 
+/* "mute <times>" */
+static void insp_mute(i64 times) {
+    i32 n = vizc_profile_map.size;
+    if (!rt_muted) return;
+    if (times <= 0) {
+        for (i32 i = 0; i < n; ++i) __atomic_store_n(&rt_muted[i], 0, __ATOMIC_RELAXED);
+        out_text("ok\n");
+        return;
+    }
+    const rt_recorder* r = &rt_rec;
+    if (__atomic_load_n(&r->state, __ATOMIC_ACQUIRE) != REC_DONE) {
+        out_text("error there's no finished recording\n");
+        return;
+    }
+    i64 tps = timer_ticks_per_second();
+    for (i32 i = 0; i < n; ++i) {
+        i64 calls = r->totals[i + (usize)n * REC_CALLS], self = r->totals[i + (usize)n * REC_SELF];
+        if (calls / r->frames < 100 || self * (1000000000 / tps) >= calls * rt_probe_ns * times) continue;
+        __atomic_store_n(&rt_muted[i], 1, __ATOMIC_RELAXED);
+        out_int(i);
+        out_tab();
+        out_int(calls / r->frames);
+        out_nl();
+    }
+}
+
 /* The parts of a finished recording: 'r' frames, 'u' funcs, 'd' edges, 'o' worst (the second letters). vizc_frame()
    leaves one that's done alone. */
 static void insp_record_get(char part) {
@@ -1262,6 +1291,7 @@ static void insp_request(const char* line, i32 n) {
     else if (word_is(line, n, "value")) insp_value(line, n);
     else if (word_is(line, n, "set")) insp_set(line, n);
     else if (word_is(line, n, "record")) insp_record(line, n);
+    else if (word_is(line, n, "mute")) insp_mute(insp_number(line + 5, n - 5));
     else if (word_is(line, n, "record_stop")) insp_record_stop();
     else if (word_is(line, n, "record_status")) insp_record_status();
     else if (word_is(line, n, "record_frames")) insp_record_get('r');
@@ -1344,6 +1374,7 @@ static u32 __stdcall insp_client_main(void* p) {
     if (--insp_clients == 0) { /* the last inspector went: don't stay paused */
         __atomic_store_n(&vizc_inspect_pause, 0, __ATOMIC_RELEASE);
         insp_clear_breaks();
+        if (rt_muted) memset(rt_muted, 0, (usize)vizc_profile_map.size);
     }
     ReleaseSRWLockExclusive(&insp_request_lock);
     HeapFree(GetProcessHeap(), 0, client->d.out.data);

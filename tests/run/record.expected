@@ -8,6 +8,10 @@ self: leaf's is all of its time true, work's is what's left true
 longest: slow's true, inside the frames true
 work calls leaf 40 times, for all of its time true
 slowest frames: 5, the longest first true, with slow in it true
+muted: only tiny true
+calls timed: tiny 0, many 5
+mute 0 -> ok
+calls timed: tiny 1000, many 5
 value 1 globals/gGame/score -> 0 | - | score | i32 | 7
 value 3 globals/gGame/items -> 0 | c | items | array<Item> | [2]
 value 3 globals/gGame/items -> 1 | c | [0] | Item | 

@@ -1854,6 +1854,7 @@ static void rt_break_hit(vizc_thread_ctx* c, i32 id);
 static i64* rt_self_work;
 static i64* rt_alloc_work;
 static i64* rt_bytes_work;
+static u8* rt_muted;    /* by id: functions the inspector has said not to time, as timing them takes longer than they do */
 static i64 rt_probe_ns; /* what timing one call costs, measured before main */
 
 u64 vizc_frames;
@@ -1921,6 +1922,7 @@ void vizc_profile_init(i32 count) {
     u32* calls = (u32*)HeapAlloc(GetProcessHeap(), 8, (usize)count * 4);
     void* callsShown = HeapAlloc(GetProcessHeap(), 8, (usize)count * 4);
     void* spikes = HeapAlloc(GetProcessHeap(), 8, (usize)count * 8);
+    rt_muted = (u8*)HeapAlloc(GetProcessHeap(), 8, (usize)count);
     i64* more = (i64*)HeapAlloc(GetProcessHeap(), 8, (usize)count * 3 * 8);
     if (!work || !shown || !calls || !callsShown || !spikes || !more) return;
     rt_self_work = more;
@@ -1947,6 +1949,7 @@ void vizc_profile_init(i32 count) {
 /* --profile: at the start of every function. Counts the call, puts it on the thread's call stack, and returns the
    time, for vizc_profile_exit. */
 i64 vizc_profile_enter(i32 id) {
+    if (rt_muted && __atomic_load_n(&rt_muted[id], __ATOMIC_RELAXED)) return 0; /* as if it were part of its caller */
     if (vizc_call_work) __atomic_fetch_add(&vizc_call_work[id], 1, __ATOMIC_RELAXED);
     vizc_thread_ctx* c = vizc_thread_current();
     rt_call_edge* e = 0;
@@ -1966,6 +1969,7 @@ i64 vizc_profile_enter(i32 id) {
 /* --profile: at every return. Adds the time since vizc_profile_enter, atomically, since a function can run on several
    threads at once, and takes the call off the thread's stack. */
 void vizc_profile_exit(i32 id, i64 start) {
+    if (start == 0) return; /* it was muted when it was called */
     i64 took = vizc_timer_now() - start;
     if (vizc_profile_work) __atomic_fetch_add(&vizc_profile_work[id], took, __ATOMIC_RELAXED);
     vizc_thread_ctx* c = rt_ctx_peek();
