@@ -1,0 +1,368 @@
+// The live inspector for an AI assistant: an MCP server (Model Context Protocol, over stdin and stdout) that records and
+// looks into a running program built with vizcomp --profile. The program serves up to four inspectors, so the graphical one
+// can be watching it too. Its tools:
+//   programs, status, profile, callers, call_tree, compare, read_value, set_value, control
+//
+//   inspector_mcp                              the server. Claude Code starts it, once told:
+//                                              claude mcp add vizc-inspector -- C:\Projects\VizC\build\examples\inspector_mcp.exe
+//   inspector_mcp tools                        what each tool does, and its arguments
+//   inspector_mcp profile seconds=5 top=40     one tool, from the command line, printing its answer
+//   inspector_mcp profile save=a.rec           keeps the recording, for
+//   inspector_mcp callers function=Draw recording=a.rec
+//
+// Build it with `vizcomp examples\examples.vzp inspector_mcp`. It needs nothing but Windows.
+import "std/json.vc";
+import "recording.vc";
+
+extern rawptr GetStdHandle(u32 which);
+extern i32 ReadFile(rawptr file, rawptr to, u32 size, u32 &got, rawptr overlapped);
+
+// ------------------------------------------------------------------ the tools
+
+struct ToolArg { string name; string type; string about; };
+struct Tool { string name; string about; array<ToolArg> args; };
+
+array<Tool> gTools;
+
+void addTool(string &name, string &about) { Tool t; t.name = name; t.about = about; gTools.append(t); };
+void addArg(string &name, string &type, string &about) { gTools[gTools.size() - 1].args.append({ name, type, about }); };
+void addProgram() { addArg("program", "string", "which program: its pid, or part of its name (default: the one in use, else the first found)"); };
+void addRecording() { addArg("recording", "string", "a file that profile saved, to use instead of the last recording"); };
+
+void makeTools()
+{
+    addTool("programs", "Lists the running programs that were built with vizcomp --profile, which the other tools can look into.");
+    addTool("status", "A program's frame count, whether it's paused, what each thread is doing, and its live heap objects by type.");
+    addProgram();
+    addTool("profile", "Records a running program for a few seconds and reports frame times (average, percentiles, longest), GPU passes (Voyager games), functions by time with calls and allocations per frame, and what made the slowest frames slow. Start here. Timings include waiting, such as for vsync or the GPU, in whichever function waits.");
+    addProgram();
+    addArg("seconds", "number", "how long to record (default 3, at most 60)");
+    addArg("frames", "integer", "or how many frames");
+    addArg("sort", "string", "self (default), total, calls, allocs, bytes or longest");
+    addArg("top", "integer", "how many functions to list (default 30)");
+    addArg("filter", "string", "only functions with this in their name or file");
+    addArg("save", "string", "a file to keep the recording in, for compare");
+    addArg("gpu", "string", "the path of the program's array of GPU times (structs with name, depth and ms). Default: globals/gGpuTimers/times, which is Voyager's");
+    addRecording();
+    addTool("callers", "Who calls a function and what it calls, with the time and calls per frame of each, from the last recording.");
+    addArg("function", "string", "its name, such as World.Update, or part of it");
+    addRecording();
+    addTool("call_tree", "The last recording as a tree of calls, from each thread's first function down.");
+    addArg("function", "string", "start from this one instead");
+    addArg("min_ms", "number", "leave out calls that take less than this per frame (default 0.05)");
+    addArg("depth", "integer", "how far down to go (default 12)");
+    addRecording();
+    addTool("compare", "What changed between two saved recordings: frame times, GPU passes, and the functions whose own time changed most.");
+    addArg("before", "string", "a file that profile saved");
+    addArg("after", "string", "another (default: the last recording)");
+    addArg("top", "integer", "how many functions to list (default 30)");
+    addTool("read_value", "Reads a value and what's in it from the running program: globals/<name>, watched/<name> or heap/<type>/#0, then /field, /[index], /0x<hash> for a hashtable's item or /* for what a pointer points at. The path globals alone lists the globals.");
+    addProgram();
+    addArg("path", "string", "such as globals/gGame/party/[0]/name");
+    addArg("depth", "integer", "how many levels to show (default 3)");
+    addTool("set_value", "Changes a number, bool or enum in the running program, for trying a setting without building again. Tell the user what you change, and set it back after.");
+    addProgram();
+    addArg("path", "string", "as in read_value");
+    addArg("value", "string", "the new value: a number, true, false, or an enum entry's name");
+    addTool("control", "Pauses the program at the end of its frame, steps it, or resumes it.");
+    addProgram();
+    addArg("action", "string", "pause, step or resume");
+    addArg("frames", "integer", "how many to step (default 1)");
+};
+
+InspectClient gClient;
+InspectTarget gTarget;
+Recording gLast;
+
+bool fits(InspectTarget &t, string &which)
+{
+    return which == "" || which == t.pipe || which == string.format("{}", t.pid) || t.program.lower().contains(which.lower());
+};
+
+// Connects to the program that which names, unless it's connected already.
+bool attach(string &which, string &error)
+{
+    array<string> lines;
+    if (gClient.connected() && fits(gTarget, which) && gClient.request("status", lines)) { return true; };
+    gClient.close();
+    array<InspectTarget> targets;
+    inspect_find_targets(targets);
+    if (which.starts_with("\\\\")) { InspectTarget named; named.pipe = which; named.program = which; targets.append(named); };
+    iterate<i, t&> targets
+    {
+        if (!fits(t, which)) { continue; };
+        if (!gClient.open(t.pipe)) { error = t.program + " is running, but has no room for another inspector"; continue; };
+        gTarget = t;
+        return true;
+    };
+    if (error.size() == 0)
+    {
+        error = "no program built with vizcomp --profile is running";
+        if (which.size() > 0) { error += " with '" + which + "' as its pid or in its name"; };
+    };
+    return false;
+};
+
+// The lines of a request's answer. False, with the reason, if it can't be done.
+bool ask(string &request, array<string> &lines, string &out)
+{
+    if (!gClient.request(request, lines)) { out = "the program closed"; return false; };
+    if (lines.size() > 0 && lines[0].starts_with("error")) { out = lines[0].substring(6); return false; };
+    return true;
+};
+
+string showValues(array<string> &lines)
+{
+    array<InspectNode> nodes;
+    inspect_parse_values(lines, nodes);
+    string out;
+    iterate<i, n&> nodes
+    {
+        countup<k> 1..n.depth { out += "  "; };
+        out += n.name;
+        if (n.type.size() > 0) { out += " (" + n.type + ")"; };
+        if (n.value.size() > 0) { out += " = " + n.value; };
+        out += "\n";
+    };
+    return out;
+};
+
+f64 number(Json &args, string &name, f64 usual)
+{
+    string text = args.text_of(name);
+    if (text.size() == 0) { return usual; };
+    return text.to_f64();
+};
+
+// The recording to report on: the file named in the arguments, or the last one made.
+bool pickRecording(Json &args, Recording &loaded, string &out)
+{
+    string path = args.text_of("recording");
+    if (path.size() > 0) { return recordingLoad(path, loaded, out); };
+    if (gLast.frames.size() == 0) { out = "there's no recording yet: use profile first, or give recording a file that it saved"; return false; };
+    loaded = gLast;
+    return true;
+};
+
+// Does what a tool does. False if it couldn't, and out says why.
+bool runTool(string &name, Json &args, string &out)
+{
+    array<string> lines;
+    Recording r;
+    if (name == "programs")
+    {
+        array<InspectTarget> targets;
+        inspect_find_targets(targets);
+        iterate<i, t&> targets { out += string.format("{} {}\n", t.pid, t.program); };
+        if (targets.size() == 0) { out = "none is running. Build a program with vizcomp --profile, and start it\n"; };
+        return true;
+    };
+    if (name == "callers" || name == "call_tree")
+    {
+        if (!pickRecording(args, r, out)) { return false; };
+        i32 which = -1;
+        string function_name = args.text_of("function");
+        if (function_name.size() > 0 || name == "callers")
+        {
+            if (function_name.size() > 0) { which = r.find(function_name); };
+            if (which < 0) { out = "there's no function '" + function_name + "'"; return false; };
+        };
+        if (name == "callers") { out = callersReport(r, which); }
+        else { out = treeReport(r, which, number(args, "min_ms", 0.05), cast<i32>(number(args, "depth", 12.0))); };
+        return true;
+    };
+    if (name == "compare")
+    {
+        Recording before;
+        if (!recordingLoad(args.text_of("before"), before, out)) { return false; };
+        string after = args.text_of("after");
+        if (after.size() > 0) { if (!recordingLoad(after, r, out)) { return false; }; }
+        elif (!pickRecording(args, r, out)) { return false; };
+        out = compareReport(before, r, cast<i32>(number(args, "top", 30.0)));
+        return true;
+    };
+    if (name == "profile")
+    {
+        if (args.text_of("recording").size() > 0) { if (!pickRecording(args, r, out)) { return false; }; }
+        else
+        {
+            if (!attach(args.text_of("program"), out)) { return false; };
+            f64 seconds = number(args, "seconds", 3.0);
+            if (seconds < 0.1) { seconds = 0.1; };
+            if (seconds > 60.0) { seconds = 60.0; };
+            string gpu = args.text_of("gpu");
+            if (gpu.size() == 0) { gpu = "globals/gGpuTimers/times"; };
+            if (!record(gClient, cast<i32>(number(args, "frames", 0.0)), seconds, gpu, r, out)) { return false; };
+        };
+        string sort = args.text_of("sort");
+        if (sort.size() == 0) { sort = "self"; };
+        gLast = r;
+        out = profileReport(r, sort, cast<i32>(number(args, "top", 30.0)), args.text_of("filter"));
+        string save = args.text_of("save");
+        if (save.size() > 0)
+        {
+            if (recordingSave(save, r)) { out += "\nsaved in " + save + "\n"; } else { out += "\ncouldn't save it in " + save + "\n"; };
+        };
+        return true;
+    };
+
+    if (name != "status" && name != "read_value" && name != "set_value" && name != "control") { out = "there's no tool '" + name + "'"; return false; };
+    if (!attach(args.text_of("program"), out)) { return false; };
+    string path = args.text_of("path");
+    switch (name)
+    {
+        case "status":
+            array<string> requests = { "status", "threads", "heap" };
+            array<string> headings = { "", "\nthreads: index, os id, state, name\n", "\nlive heap objects: count, bytes, type\n" };
+            iterate<i, request&> requests
+            {
+                if (!ask(request, lines, out)) { return false; };
+                out += headings[i];
+                iterate<k, line&> lines { out += line + "\n"; };
+            };
+        case "read_value":
+            i32 depth = cast<i32>(number(args, "depth", 3.0));
+            if (path == "globals" || path == "watched" || path == "heap")       // whole sections: just the one
+            {
+                if (args.text_of("depth").size() == 0) { depth = 2; };
+                if (!ask(string.format("values {}", depth), lines, out)) { return false; };
+                array<string> section;
+                bool wanted = false;
+                iterate<i, line&> lines
+                {
+                    if (line.starts_with("0\t")) { wanted = line.starts_with("0\tc\t" + path + "\t"); };
+                    if (wanted) { section.append(line); };
+                };
+                out = showValues(section);
+                return true;
+            };
+            if (!ask(string.format("value {} {}", depth, path), lines, out)) { return false; };
+            out = showValues(lines);
+        case "set_value":
+            if (!ask("value 1 " + path, lines, out)) { return false; };
+            string was = showValues(lines);
+            if (!ask("set " + path + "\t" + args.text_of("value"), lines, out)) { return false; };
+            out = "was " + was + "now " + showValues(lines);
+        case "control":
+            string action = args.text_of("action");
+            if (action != "pause" && action != "step" && action != "resume") { out = "action is pause, step or resume"; return false; };
+            i32 times = 1;
+            if (action == "step") { times = cast<i32>(number(args, "frames", 1.0)); };
+            countup<i> 1..times { if (!ask(action, lines, out)) { return false; }; };
+            sleep_ms(50);
+            if (!ask("status", lines, out)) { return false; };
+            out = string.format("frame {}, paused {}\n", inspect_status_number(lines, "frame"), inspect_status_number(lines, "paused"));
+        default:
+    };
+    return true;
+};
+
+// ------------------------------------------------------------------ MCP: JSON-RPC, a message on each line
+
+void answer(string &id, string &result) { string line = "{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"result\":" + result + "}\n"; print(line); };
+void refuse(string &id, i32 code, string &message)
+{
+    string line = "{\"jsonrpc\":\"2.0\",\"id\":" + id + string.format(",\"error\":{{\"code\":{},\"message\":", code) + json_quote(message) + "}}\n";
+    print(line);
+};
+
+string toolList()
+{
+    string out = "{\"tools\":[";
+    iterate<i, t&> gTools
+    {
+        if (i > 0) { out += ","; };
+        out += "{\"name\":" + json_quote(t.name) + ",\"description\":" + json_quote(t.about) + ",\"inputSchema\":{\"type\":\"object\",\"properties\":{";
+        string required;
+        iterate<k, a&> t.args
+        {
+            if (k > 0) { out += ","; };
+            out += json_quote(a.name) + ":{\"type\":" + json_quote(a.type) + ",\"description\":" + json_quote(a.about) + "}";
+            bool needed = a.name == "path" || a.name == "value" || a.name == "action" || a.name == "before" || (a.name == "function" && t.name == "callers");
+            if (needed) { if (required.size() > 0) { required += ","; }; required += json_quote(a.name); };
+        };
+        out += "},\"required\":[" + required + "]}}";
+    };
+    return out + "]}";
+};
+
+void message(string &line)
+{
+    Json doc;
+    if (!json_parse(line, doc)) { refuse("null", -32700, "that isn't JSON"); return; };
+    Json &idAt := doc.find("id");
+    if (!idAt.valid) { return; };                                // a notification: nothing to say
+    string id = idAt.write();
+    Json none;
+    Json &params := none;
+    if (doc.find("params").valid) { params := doc.find("params"); };
+    switch (doc.text_of("method"))
+    {
+        case "initialize":
+            string version = params.text_of("protocolVersion");
+            if (version.size() == 0) { version = "2025-06-18"; };
+            answer(id, "{\"protocolVersion\":" + json_quote(version) + ",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"vizc-inspector\",\"version\":\"1.0\"}}");
+        case "ping": answer(id, "{}");
+        case "tools/list": answer(id, toolList());
+        case "tools/call":
+            Json &args := none;
+            if (params.find("arguments").valid) { args := params.find("arguments"); };
+            string out;
+            string failed = "true";
+            if (runTool(params.text_of("name"), args, out)) { failed = "false"; };
+            answer(id, "{\"content\":[{\"type\":\"text\",\"text\":" + json_quote(out) + "}],\"isError\":" + failed + "}");
+        default: refuse(id, -32601, "there's no method " + doc.text_of("method"));
+    };
+};
+
+void serve()
+{
+    rawptr input = GetStdHandle(0xFFFFFFF6);                     // STD_INPUT_HANDLE
+    array<u8> chunk;
+    chunk.set_size(65536);
+    rawptr to := chunk[0];
+    string line;
+    u32 got;
+    while (ReadFile(input, to, 65536, got, nullptr) != 0 && got > 0)
+    {
+        countup<i> 0..cast<i32>(got) - 1
+        {
+            if (chunk[i] != '\n') { line.append(chunk[i]); continue; };
+            if (line.trim().size() > 0) { message(line); };
+            line.clear();
+        };
+    };
+};
+
+i32 main(array<string> args)
+{
+    makeTools();
+    if (args.size() < 2) { serve(); gClient.close(); return 0; };
+    if (args[1] == "tools" || args[1] == "--help")
+    {
+        iterate<i, t&> gTools
+        {
+            print("{}\n  {}\n", t.name, t.about);
+            iterate<k, a&> t.args { print("    {}=  {}\n", a.name, a.about); };
+        };
+        return 0;
+    };
+    Json given;
+    given.kind = JsonKind.Object;
+    countup<i> 2..args.size() - 1
+    {
+        i32 equals = args[i].find("=");
+        if (equals < 1) { print("arguments are name=value, not '{}'\n", args[i]); return 1; };
+        Json value;
+        value.kind = JsonKind.String;
+        value.name = args[i].substring(0, equals);
+        value.text = args[i].substring(equals + 1);
+        given.items.append(value);
+    };
+    string out;
+    bool ok = runTool(args[1], given, out);
+    print("{}\n", out);
+    gClient.close();
+    if (!ok) { return 1; };
+    return 0;
+};

@@ -421,6 +421,42 @@ build\examples\inspector.exe --heatmap     # start with the heat map
 build\examples\inspector.exe --dump        # one snapshot of every view, as text, and exit
 ```
 
+A program serves up to four inspectors at once, and stays paused or stopped at a breakpoint until the last one goes.
+
+#### Profiling from the command line, or by an AI assistant
+
+`examples\inspector\inspector_mcp.vc` looks into a running `--profile` program without a window. It's an
+[MCP](https://modelcontextprotocol.io) server, so an assistant such as Claude can use it, and each of its tools also works
+from the command line:
+
+```
+vizcomp examples\examples.vzp inspector_mcp
+claude mcp add --scope user vizc-inspector -- C:\Projects\VizC\build\examples\inspector_mcp.exe    # for Claude Code
+build\examples\inspector_mcp.exe tools                                    # what each does, and its arguments
+build\examples\inspector_mcp.exe profile seconds=5 save=before.rec        # name=value for each argument
+build\examples\inspector_mcp.exe callers function=World.Update recording=before.rec
+build\examples\inspector_mcp.exe compare before=before.rec after=after.rec
+```
+
+| Tool | What it gives |
+| --- | --- |
+| `programs`, `status` | What's running; one program's frame count, threads and heap objects |
+| `profile` | Records every frame for a few seconds: frame times (average, median, 95%, 99%, longest), GPU passes, each function's own time and total time, calls, heap blocks and bytes per frame, and what the five slowest frames did more of than usual |
+| `callers` | Who calls a function and what it calls, with the time and calls of each |
+| `call_tree` | The recording from each thread's first function down |
+| `compare` | What changed between two saved recordings, which can be of different builds |
+| `read_value`, `set_value` | One value by its path (`globals/gGame/party/[0]/name`); a number, bool or enum can be changed, to try a setting without a build |
+| `control` | `pause`, `step` or `resume` |
+
+* A recording is added up inside the program by `vizc_frame()`, so no frame is missed. A function's own time leaves out the
+  functions it called. C functions, and lambdas, count in the function that called them, so waiting for the display or the
+  GPU shows as the own time of whichever function waits.
+* Heap blocks are those of strings, arrays, hashtables, lambdas and `new`, counted for the function running at the time.
+* GPU times are read from an array of structs with `name`, `depth` and `ms` in the program: `globals/gGpuTimers/times`, where the
+  Voyager engine has them, or the `gpu=` path given. They're looked at about 25 times a second, not every frame.
+* The call tree is made from pairs of caller and callee, so a function with several callers has its time split between them by
+  how long each one's calls took.
+
 The inspector finds programs by listing the machine's pipes (`\\.\pipe\vizc-*`), attaches to the first one (or
 the pid given), and moves on to the next when that one ends or when you press Next program.
 
@@ -448,7 +484,7 @@ programs, sending requests, parsing each reply), which the inspector and `tests\
 
 | Request | Reply |
 | --- | --- |
-| `status` | `key value` lines: `program`, `pid`, `frame` (calls to `vizc_frame()` so far), `paused` (0 or 1), `threads`, `heap` (live `new` objects), `heat`, `profile` and `calls` (their sizes), `tps` (`timer_ticks_per_second()`) |
+| `status` | `key value` lines: `program`, `pid`, `frame` (calls to `vizc_frame()` so far), `paused` (0 or 1), `threads`, `heap` (live `new` objects), `heat`, `profile` and `calls` (their sizes), `tps` (`timer_ticks_per_second()`), `probe` (what timing one call costs, in ns, or a little more) |
 | `threads` | `index`, `os id`, `state`, `name` per thread |
 | `funcs` | `id`, `name`, `file`, `line` for every function and method with a `heat_map`/`profile_map` id (`Struct.method` for methods; `file` and `line` say where it's declared) |
 | `heat` | One line: `heat_map`, two hex digits per function, by id |
@@ -462,7 +498,18 @@ programs, sending requests, parsing each reply), which the inspector and `tests\
 | `locals [depth]` | Per thread stopped at a breakpoint, a depth-0 section named `#index name` whose value is the function, then its `this` (for a method) and parameters as `values` nodes, at most `depth` levels (default 8) |
 | `heap` | `count`, `bytes`, `type` per type of live `new` object |
 | `values [depth]` | The value tree, depth first, at most `depth` levels (default 8): `depth`, `kind` (`c` if its children follow, `-` for a leaf), `name`, `type` (`&T` for a reference), `value`. Sections `globals`, `watched` and `heap` are at depth 0. Strings are quoted and escaped, at most 200 bytes; arrays and hashtables show at most 64 items |
+| `value depth path` | One value and what's in it, as `values` nodes from depth 0. The path is the names that `values` shows, with `/` between: `globals/name`, `watched/name` or `heap/type/#0`, then fields, `[i]` (any index), a hashtable item's `0x` hash, or `*` for what a `pointer` or interface refers to |
+| `set path<tab>value` | The value's new line, after changing it. Numbers, bools, enums (by entry name) and atomics of them |
 | `pause`, `resume`, `step` | `ok` |
+| `record frames` | `ok`, after starting a recording of that many whole frames (at most 36000) from the next one, in place of any other |
+| `record_stop` | `ok`, after ending it with the frames it has |
+| `record_status` | `none`, `armed` (waiting for a frame to start), `on` or `done`; the frames so far; the frames wanted |
+| `record_frames` | One line: the ticks of each frame, separated by spaces. This and the next three need a finished recording |
+| `record_funcs` | `id`, `ticks`, `self` (ticks, without what it called), `calls`, `allocations`, `bytes`, `longest` (ticks in its longest frame) per function that ran: totals of the whole recording |
+| `record_edges` | `caller id` (-1: none, as where a thread starts), `callee id`, `calls`, `ticks` per pair |
+| `record_worst` | The five slowest frames, slowest first: a line `frame`, `number`, `ticks`, then its functions as in `record_funcs`, without `longest` |
+
+A line starting with `error` is why a request couldn't be done.
 
 ### Imports
 
@@ -501,6 +548,7 @@ i32 main() { string title = "Game"; rawptr window = SDL_CreateWindow(title.cstr(
 | `std/vector.vc` | `vec2`, `vec3`, `vec4`, `ivec2`, `ivec3`, `ivec4` with operators, and `rect`, `volume` and `plane` |
 | `std/matrix.vc` | `mat4x4`: `mat_translate`, `mat_rotate`, `mat_inverse`, `mat_look_at`, `mat_perspective` and `mat_ortho` (for Vulkan's clip space), ..., and `quat`, which is only storage |
 | `std/random.vc` | `Rng`, a seeded generator: `next`, `below`, `range`, `unit`, `range_f32`, `chance` |
+| `std/json.vc` | Reading JSON into a tree of values, and writing it |
 | `std/text.vc` | Words, hex, UTF-8 to code points and back, C strings to strings, and splitting and joining paths |
 
 ```c
@@ -1762,5 +1810,5 @@ It stops when the program ends (exit code 0), after that many frames (2), or whe
 | `lib/vulkan.vc`, `lib/vulkan_ext.c` | The Vulkan bindings, to `import`, and the extension functions to compile with them (both generated) |
 | `tools/vkgen/vkgen.py` | Generates the Vulkan bindings from the Vulkan SDK's `vk.xml` (needs Python 3) |
 | `editors/vscode/` | The VS Code extension: syntax highlighting for `.vc` files, Go to Definition on imports, and its `install.ps1` |
-| `examples/inspector/` | The live inspector, a VIZC + SDL3 program |
+| `examples/inspector/` | The live inspector, a VIZC + SDL3 program, and `inspector_mcp.vc`, the one for the command line and AI assistants |
 | `examples/` | Example programs, such as `print_vc_files.vc` (prints every .vc file in the current folder), and `examples.vzp`, which builds them |

@@ -405,6 +405,7 @@ these again in a program, and don't declare a name that an imported file has.
 - `std/matrix.vc`: `mat4x4` (row vectors: `v * m`; `a * b` applies a first), `mat_identity mat_translate mat_scale mat_rotate mat_inverse
   mat_look_at mat_perspective mat_ortho`. Imports the two above.
 - `std/random.vc`: `Rng rng; rng.seed(n);` then `rng.range(1, 6)` (both included), `below(n)`, `unit()`, `range_f32(a, b)`, `chance(percent)`.
+- `std/json.vc`: `json_parse(text, doc)` into a `Json` (`kind`, `text`, `items`, `find(key)`, `text_of(key)`, `write()`), and `json_quote(s)`.
 - `std/text.vc`: `text_tokens`, `hex_to_u64`, `utf8_to_codes`, `utf8_append`, `string_from_c`, `path_split`, `path_join`, `path_filename`.
 
 ## Vulkan
@@ -442,6 +443,8 @@ these again in a program, and don't declare a name that an imported file has.
   `\\.\pipe\vizc-<pid>-<program>`: threads, globals, `new` objects, heat map, profile, pause/step at `vizc_frame()`.
   `inspect(x);` / `inspect(x, "name");` add a variable, field or element to its watched values (not a temporary);
   `uninspect(x);` removes it (do that before a watched local goes out of scope). `lib/inspect_client.vc` is a client.
+- To find what makes a program slow, build `examples\examples.vzp inspector_mcp` and run `build\examples\inspector_mcp.exe profile seconds=5`
+  while it runs (`tools` lists the rest: `callers`, `call_tree`, `compare`, `read_value`, `set_value`, ...). It's also an MCP server.
 - Use reflection structs only by reference, as in `reflect_type &t := x.reflect;` and `iterate<i, m&> t.members`.
   - Copy a name before passing it to your own `string&` parameter. `print` can read it directly.
   - Fields and enum entries can't be called `reflect` or `valid`.

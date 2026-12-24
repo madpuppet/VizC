@@ -1,0 +1,164 @@
+// flags: --profile
+// The live inspector's recordings, values by path and more than one client at a time. A thread of the program is the
+// client, as in inspect.vc: it records 20 frames of the main thread, whose work is the same in each but the slow one.
+// Must print exactly record.expected.
+import "../../lib/inspect_client.vc";
+
+extern u32 GetCurrentProcessId();
+
+enum Mode { Easy, Normal, Hard };
+struct Item { string name; i32 count; };
+struct Game
+{
+    i32 score = 7;
+    f32 speed = 1.5;
+    bool fast;
+    Mode mode = Mode.Normal;
+    u8 small = 3;
+    atomic<i32> hits;
+    array<Item> items;
+    hashtable<Item> byName;
+    Item &best;
+    pointer any;
+};
+Game gGame;
+atomic<i32> gStop;
+i32 gFrame;
+
+void leaf() { sleep_ms(1); };
+void strings() { string a = string.format("{} {}", gFrame, gFrame); };
+void slow() { sleep_ms(40); };
+void work()
+{
+    leaf();
+    leaf();
+    strings();
+    if (gFrame % 20 == 10) { slow(); };
+};
+
+struct Row { i64 ticks; i64 self; i64 calls; i64 allocs; i64 bytes; i64 most; };
+
+struct Checker
+{
+    InspectClient c;
+    array<string> lines;
+    array<InspectFunc> funcs;
+
+    i64 idOf(string &name) { iterate<i, f&> funcs { if (f.name == name) { return cast<i64>(f.id); }; }; return -1; };
+    Row row(string &name)
+    {
+        Row r;
+        iterate<i, line&> lines
+        {
+            array<string> f = line.split("\t");
+            if (f[0].to_i64() == idOf(name)) { r = { f[1].to_i64(), f[2].to_i64(), f[3].to_i64(), f[4].to_i64(), f[5].to_i64(), f[6].to_i64() }; };
+        };
+        return r;
+    };
+    void show(string &request)
+    {
+        c.request(request, lines);
+        iterate<i, line&> lines { print("{} -> {}\n", request.replace("\t", " = "), line.replace("\t", " | ")); };
+    };
+
+    i32 run() { check(); gStop.store(1); return 0; };
+    void check()
+    {
+        string pipe = string.format("\\\\.\\pipe\\vizc-{}-record", GetCurrentProcessId());     // inspect.vc finds its by looking
+        if (!c.open(pipe)) { print("couldn't connect\n"); return; };
+        c.request("funcs", lines);
+        inspect_parse_funcs(lines, funcs);
+
+        show("record_funcs");
+        show("record 0");
+        show("record 20");
+        i32 waited = 0;
+        while (waited < 5000 && c.request("record_status", lines) && !lines[0].starts_with("done")) { sleep_ms(5); waited += 5; };
+        show("record_status");
+        c.request("record_frames", lines);
+        array<i64> frames;
+        inspect_parse_profile(lines, frames);
+        i64 all = 0;
+        i64 longest = 0;
+        iterate<i, t> frames { all += t; if (t > longest) { longest = t; }; };
+
+        c.request("record_funcs", lines);
+        Row work = row("work");
+        Row leaf = row("leaf");
+        Row strings = row("strings");
+        Row slow = row("slow");
+        print("calls: work {}, leaf {}, strings {}, slow {}\n", work.calls, leaf.calls, strings.calls, slow.calls);
+        print("allocs: work {}, strings {}, with bytes {}\n", work.allocs, strings.allocs > 0 && strings.allocs % 20 == 0, strings.bytes > 0);
+        print("self: leaf's is all of its time {}, work's is what's left {}\n", leaf.self == leaf.ticks,
+              work.self == work.ticks - leaf.ticks - strings.ticks - slow.ticks);
+        print("longest: slow's {}, inside the frames {}\n", slow.most == slow.ticks, work.ticks <= all && work.ticks > 0);
+
+        c.request("record_edges", lines);
+        iterate<i, line&> lines
+        {
+            array<string> f = line.split("\t");
+            if (f[0].to_i64() == idOf("work") && f[1].to_i64() == idOf("leaf")) { print("work calls leaf {} times, for all of its time {}\n", f[2], f[3].to_i64() == leaf.ticks); };
+        };
+
+        c.request("record_worst", lines);
+        i32 worst = 0;
+        bool first = false;
+        bool named = false;
+        iterate<i, line&> lines
+        {
+            array<string> f = line.split("\t");
+            if (f[0] == "frame") { worst += 1; if (worst == 1) { first = f[2].to_i64() == longest; }; }
+            elif (worst == 1 && f[0].to_i64() == idOf("slow")) { named = true; };
+        };
+        print("slowest frames: {}, the longest first {}, with slow in it {}\n", worst, first, named);
+
+        show("value 1 globals/gGame/score");
+        show("value 3 globals/gGame/items");
+        show("value 1 globals/gGame/items/[1]/name");
+        show("value 2 globals/gGame/byName/" + string.format("{:#x}", cast<u64>("axe".hash())));
+        show("value 1 globals/gGame/best/count");
+        show("value 1 globals/gGame/any/*/count");
+        show("value 1 globals/gGame/items/[2]");
+        show("value 1 globals/gGame/nothing");
+        show("value 1 bogus");
+        show("set globals/gGame/score\t-12");
+        show("set globals/gGame/speed\t2.25");
+        show("set globals/gGame/fast\ttrue");
+        show("set globals/gGame/mode\tHard");
+        show("set globals/gGame/small\t255");
+        show("set globals/gGame/hits\t5");
+        show("set globals/gGame/items/[0]/count\t99");
+        show("set globals/gGame/score\tlots");
+        show("set globals/gGame/mode\tImpossible");
+        show("set globals/gGame/items\t1");
+        print("the program sees {} {} {} {} {} {} {}\n", gGame.score, gGame.speed, gGame.fast, gGame.mode, gGame.small, gGame.hits.load(), gGame.items[0].count);
+
+        // A second client, at the same time. A pause outlasts it, as the first is still there.
+        InspectClient other;
+        print("second client {}\n", other.open(pipe));
+        other.request("pause", lines);
+        c.request("status", lines);
+        print("the first sees its pause {}\n", inspect_status_number(lines, "paused") == 1);
+        other.close();
+        sleep_ms(50);
+        c.request("status", lines);
+        print("still paused {}\n", inspect_status_number(lines, "paused") == 1);
+        c.request("resume", lines);
+        c.close();
+    };
+};
+
+i32 main()
+{
+    gGame.items.append({ "sword", 1 });
+    gGame.items.append({ "axe", 2 });
+    gGame.byName.insert("axe".hash(), { "axe", 2 });
+    gGame.best := gGame.items[1];
+    gGame.any := gGame.items[0];
+    Checker checker;
+    thread t;
+    t.start(checker.run, "checker");
+    while (gStop.load() == 0) { work(); gFrame += 1; vizc_frame(); };
+    print("done {}\n", t.join());
+    return 0;
+};

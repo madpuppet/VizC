@@ -13,7 +13,7 @@ SDL3_DIR ?= "..\third_party\SDL3\lib\x64";
 
 OUT = "..\build\examples";
 
-target all { depends = bouncing_quad, stackfall, emberdeep, inspector, gpu_info, print_vc_files; };
+target all { depends = bouncing_quad, stackfall, emberdeep, inspector, inspector_mcp, gpu_info, print_vc_files; };
 
 // What the SDL3 programs have in common.
 target sdl3
@@ -29,6 +29,7 @@ target bouncing_quad : visual { sources = "sdl3\bouncing_quad.vc";     output = 
 target stackfall     : visual { sources = "stackfall\stackfall.vc";    output = "$(OUT)\stackfall.exe"; };
 target emberdeep     : visual { sources = "emberdeep\emberdeep.vc";    output = "$(OUT)\emberdeep.exe"; };
 target inspector     : sdl3   { sources = "inspector\inspector.vc";    output = "$(OUT)\inspector.exe"; };
+target inspector_mcp          { sources = "inspector\inspector_mcp.vc"; output = "$(OUT)\inspector_mcp.exe"; };    // for AI assistants
 target print_vc_files         { sources = "print_vc_files.vc";         output = "$(OUT)\print_vc_files.exe"; };
 
 // Needs the Vulkan SDK, whose installer sets VULKAN_SDK.

@@ -1,0 +1,29 @@
+// lib/std/json.vc: reading JSON, and writing it again.
+// Must print exactly json.expected.
+import "std/json.vc";
+
+void show(string &text)
+{
+    Json doc;
+    if (json_parse(text, doc)) { print("{} {}\n", doc.kind, doc.write()); } else { print("not valid: {}\n", text); };
+};
+
+i32 main()
+{
+    show("{ \"name\": \"Ada\", \"scores\": [3, -4.5e2, []], \"on\" : true, \"off\":false, \"none\": null, \"in\": {} }");
+    show("  \"a \\\"quote\\\", a \\\\, a tab\\t, \\u0041, \\u00e9, \\u20ac and \\ud83d\\ude00\" ");
+    show("12");
+    show("[1, 2");
+    show("[1 2]");
+    show("{ \"a\" 1 }");
+    show("nul");
+    show("\"open");
+    show("1 2");
+    show("");
+    Json doc;
+    json_parse("{\"a\":{\"b\":\"found\"}}", doc);
+    Json &a := doc.find("a");
+    print("{} {} '{}'\n", a.text_of("b"), doc.find("z").valid, doc.text_of("z"));
+    print("{}\n", json_quote("line\nand \x01"));
+    return 0;
+};

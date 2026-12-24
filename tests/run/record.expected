@@ -1,0 +1,42 @@
+record_funcs -> error there's no finished recording
+record 0 -> error record takes 1 to 36000 frames
+record 20 -> ok
+record_status -> done | 20 | 20
+calls: work 20, leaf 40, strings 20, slow 1
+allocs: work 0, strings true, with bytes true
+self: leaf's is all of its time true, work's is what's left true
+longest: slow's true, inside the frames true
+work calls leaf 40 times, for all of its time true
+slowest frames: 5, the longest first true, with slow in it true
+value 1 globals/gGame/score -> 0 | - | score | i32 | 7
+value 3 globals/gGame/items -> 0 | c | items | array<Item> | [2]
+value 3 globals/gGame/items -> 1 | c | [0] | Item | 
+value 3 globals/gGame/items -> 2 | - | name | string | "sword"
+value 3 globals/gGame/items -> 2 | - | count | i32 | 1
+value 3 globals/gGame/items -> 1 | c | [1] | Item | 
+value 3 globals/gGame/items -> 2 | - | name | string | "axe"
+value 3 globals/gGame/items -> 2 | - | count | i32 | 2
+value 1 globals/gGame/items/[1]/name -> 0 | - | name | string | "axe"
+value 2 globals/gGame/byName/0xe734c4190553ed1b -> 0 | c | 0xe734c4190553ed1b | Item | 
+value 2 globals/gGame/byName/0xe734c4190553ed1b -> 1 | - | name | string | "axe"
+value 2 globals/gGame/byName/0xe734c4190553ed1b -> 1 | - | count | i32 | 2
+value 1 globals/gGame/best/count -> 0 | - | count | i32 | 2
+value 1 globals/gGame/any/*/count -> 0 | - | count | i32 | 1
+value 1 globals/gGame/items/[2] -> error there's no value at 'globals/gGame/items/[2]'
+value 1 globals/gGame/nothing -> error there's no value at 'globals/gGame/nothing'
+value 1 bogus -> error there's no value at 'bogus'
+set globals/gGame/score = -12 -> 0 | - | score | i32 | -12
+set globals/gGame/speed = 2.25 -> 0 | - | speed | f32 | 2.25
+set globals/gGame/fast = true -> 0 | - | fast | bool | true
+set globals/gGame/mode = Hard -> 0 | - | mode | Mode | Hard
+set globals/gGame/small = 255 -> 0 | - | small | u8 | 255
+set globals/gGame/hits = 5 -> 0 | - | hits | atomic<i32> | 5
+set globals/gGame/items/[0]/count = 99 -> 0 | - | count | i32 | 99
+set globals/gGame/score = lots -> error 'lots' isn't a value of type i32
+set globals/gGame/mode = Impossible -> error 'Impossible' isn't a value of type Mode
+set globals/gGame/items = 1 -> error only numbers, bools and enums can be set, and this is a array<Item>
+the program sees -12 2.25 true Hard 255 5 99
+second client true
+the first sees its pause true
+still paused true
+done 0

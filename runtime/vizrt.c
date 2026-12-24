@@ -172,7 +172,14 @@ typedef struct vizc_str {
 
 static i32 rt_live_blocks; /* heap blocks (strings, arrays and lambda captures) not yet freed; changed atomically */
 
+#ifdef VIZC_PROFILE /* vizcomp --profile compiles the runtime with this */
+static void rt_count_alloc(u64 size);
+#endif
+
 static void* rt_alloc(u64 size) {
+#ifdef VIZC_PROFILE
+    rt_count_alloc(size);
+#endif
     void* p = HeapAlloc(GetProcessHeap(), 0, (usize)size);
     if (!p) {
         rt_write("vizc: out of memory\n", 20);
@@ -1543,6 +1550,8 @@ typedef struct vizc_thread_ctx {
        stacks. depth counts them all; only the first VIZC_STACK_MAX are kept. */
     i32 depth;
     i32 stack[VIZC_STACK_MAX];
+    i64 inner[VIZC_STACK_MAX];                 /* the ticks spent so far in what each of them called */
+    struct rt_call_edge* edge[VIZC_STACK_MAX]; /* the caller and callee pair of each call, or 0 */
     i32 halted;             /* stopped at a breakpoint, until the live inspector says to continue */
     i32 breakId;            /* the function it stopped in */
     void* const* frame;     /* while stopped: the addresses of its this (for a method) and parameters, in order */
@@ -1840,20 +1849,31 @@ vizc_arr vizc_spike_map;
 u8* vizc_break_map;
 static void rt_break_hit(vizc_thread_ctx* c, i32 id);
 
+/* Beside vizc_profile_work, for the live inspector's "record": each function's ticks without those of the functions it
+   called, and the heap blocks and bytes it allocated itself. */
+static i64* rt_self_work;
+static i64* rt_alloc_work;
+static i64* rt_bytes_work;
+static i64 rt_probe_ns; /* what timing one call costs, measured before main */
+
 u64 vizc_frames;
 
-/* One append-only list per caller. Publish a new pair once across all threads. Entries live
-   until process exit, so reading a snapshot needs no lock, even at a breakpoint. */
+/* One append-only list per caller, then one for calls with no profiled caller (where a thread starts). Publish a new
+   pair once across all threads. Entries live until process exit, so reading a snapshot needs no lock, even at a
+   breakpoint. */
 typedef struct rt_call_edge {
     struct rt_call_edge* next;
     i32 callee;
     u64 last_frame;
+    i64 calls, ticks;         /* since the program started */
+    i64 fromCalls, fromTicks; /* what those were when the recording started, */
+    i64 toCalls, toTicks;     /* and when it ended */
 } rt_call_edge;
 static rt_call_edge** rt_edges;
 static i32 rt_edge_count;
 static i32 rt_edge_failed;
 
-static void rt_record_edge(i32 caller, i32 callee) {
+static rt_call_edge* rt_record_edge(i32 caller, i32 callee) {
     u64 frame = __atomic_load_n(&vizc_frames, __ATOMIC_RELAXED);
     rt_call_edge** slot = &rt_edges[caller];
     rt_call_edge* head = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
@@ -1866,25 +1886,30 @@ static void rt_record_edge(i32 caller, i32 callee) {
                 while (prev < frame && !__atomic_compare_exchange_n(&e->last_frame, &prev, frame, 0,
                                                                    __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
                 if (fresh) HeapFree(GetProcessHeap(), 0, fresh);
-                return;
+                return e;
             }
         }
         if (!fresh) {
-            fresh = (rt_call_edge*)HeapAlloc(GetProcessHeap(), 0, sizeof(rt_call_edge));
+            fresh = (rt_call_edge*)HeapAlloc(GetProcessHeap(), 8 /* HEAP_ZERO_MEMORY */, sizeof(rt_call_edge));
             if (!fresh) {
                 __atomic_store_n(&rt_edge_failed, 1, __ATOMIC_RELAXED);
-                return;
+                return 0;
             }
             fresh->callee = callee;
             fresh->last_frame = frame;
         }
         fresh->next = head;
         if (__atomic_compare_exchange_n(slot, &head, fresh, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-            __atomic_fetch_add(&rt_edge_count, 1, __ATOMIC_RELEASE);
-            return;
+            if (caller < vizc_profile_map.size) __atomic_fetch_add(&rt_edge_count, 1, __ATOMIC_RELEASE);
+            return fresh;
         }
     }
 }
+
+i64 vizc_profile_enter(i32 id);
+void vizc_profile_exit(i32 id, i64 start);
+i64 vizc_timer_now(void);
+i64 timer_ticks_per_second(void);
 
 /* Before main, with --profile: count zeroed entries in each. */
 void vizc_profile_init(i32 count) {
@@ -1896,8 +1921,11 @@ void vizc_profile_init(i32 count) {
     u32* calls = (u32*)HeapAlloc(GetProcessHeap(), 8, (usize)count * 4);
     void* callsShown = HeapAlloc(GetProcessHeap(), 8, (usize)count * 4);
     void* spikes = HeapAlloc(GetProcessHeap(), 8, (usize)count * 8);
-    if (!work || !shown || !calls || !callsShown || !spikes) return;
-    rt_edges = (rt_call_edge**)HeapAlloc(GetProcessHeap(), 8, (usize)count * sizeof(*rt_edges));
+    i64* more = (i64*)HeapAlloc(GetProcessHeap(), 8, (usize)count * 3 * 8);
+    if (!work || !shown || !calls || !callsShown || !spikes || !more) return;
+    rt_self_work = more;
+    rt_alloc_work = more + count;
+    rt_bytes_work = more + (usize)count * 2;
     vizc_profile_map.data = shown;
     vizc_profile_map.size = vizc_profile_map.capacity = count;
     vizc_profile_work = work;
@@ -1906,18 +1934,31 @@ void vizc_profile_init(i32 count) {
     vizc_call_work = calls;
     vizc_spike_map.data = spikes;
     vizc_spike_map.size = vizc_spike_map.capacity = count;
+    /* What timing a call costs (without finding its caller's pair, so it's a little more), then as if it never ran. */
+    enum { PROBES = 1000 };
+    i64 from = vizc_timer_now();
+    for (i32 i = 0; i < PROBES; ++i) vizc_profile_exit(0, vizc_profile_enter(0));
+    rt_probe_ns = (vizc_timer_now() - from) * (1000000000 / PROBES) / timer_ticks_per_second();
+    work[0] = more[0] = 0;
+    calls[0] = 0;
+    rt_edges = (rt_call_edge**)HeapAlloc(GetProcessHeap(), 8, ((usize)count + 1) * sizeof(*rt_edges));
 }
-
-i64 vizc_timer_now(void);
 
 /* --profile: at the start of every function. Counts the call, puts it on the thread's call stack, and returns the
    time, for vizc_profile_exit. */
 i64 vizc_profile_enter(i32 id) {
     if (vizc_call_work) __atomic_fetch_add(&vizc_call_work[id], 1, __ATOMIC_RELAXED);
     vizc_thread_ctx* c = vizc_thread_current();
-    if (rt_edges && c->depth > 0 && c->depth <= VIZC_STACK_MAX)
-        rt_record_edge(c->stack[c->depth - 1], id);
-    if (c->depth >= 0 && c->depth < VIZC_STACK_MAX) c->stack[c->depth] = id;
+    rt_call_edge* e = 0;
+    if (rt_edges && c->depth >= 0 && c->depth <= VIZC_STACK_MAX) {
+        e = rt_record_edge(c->depth > 0 ? c->stack[c->depth - 1] : vizc_profile_map.size, id);
+        if (e) __atomic_fetch_add(&e->calls, 1, __ATOMIC_RELAXED);
+    }
+    if (c->depth >= 0 && c->depth < VIZC_STACK_MAX) {
+        c->stack[c->depth] = id;
+        c->inner[c->depth] = 0;
+        c->edge[c->depth] = e;
+    }
     ++c->depth;
     return vizc_timer_now();
 }
@@ -1925,9 +1966,95 @@ i64 vizc_profile_enter(i32 id) {
 /* --profile: at every return. Adds the time since vizc_profile_enter, atomically, since a function can run on several
    threads at once, and takes the call off the thread's stack. */
 void vizc_profile_exit(i32 id, i64 start) {
-    if (vizc_profile_work) __atomic_fetch_add(&vizc_profile_work[id], vizc_timer_now() - start, __ATOMIC_RELAXED);
+    i64 took = vizc_timer_now() - start;
+    if (vizc_profile_work) __atomic_fetch_add(&vizc_profile_work[id], took, __ATOMIC_RELAXED);
     vizc_thread_ctx* c = rt_ctx_peek();
-    if (c && c->depth > 0) --c->depth;
+    if (!c || c->depth <= 0) return;
+    i32 d = --c->depth;
+    if (d > 0 && d <= VIZC_STACK_MAX) c->inner[d - 1] += took;
+    if (d >= VIZC_STACK_MAX) return; /* too deep to know what it called: it's in none of the self times */
+    if (rt_self_work) __atomic_fetch_add(&rt_self_work[id], took - c->inner[d], __ATOMIC_RELAXED);
+    if (c->edge[d]) __atomic_fetch_add(&c->edge[d]->ticks, took, __ATOMIC_RELAXED);
+}
+
+#ifdef VIZC_PROFILE
+/* A heap block (a string's, array's, hashtable's or lambda's, or a new object) is counted for the function running. */
+static void rt_count_alloc(u64 size) {
+    if (!rt_alloc_work) return;
+    vizc_thread_ctx* c = rt_ctx_peek();
+    if (!c || c->depth <= 0 || c->depth > VIZC_STACK_MAX) return;
+    i32 id = c->stack[c->depth - 1];
+    __atomic_fetch_add(&rt_alloc_work[id], 1, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&rt_bytes_work[id], (i64)size, __ATOMIC_RELAXED);
+}
+#endif
+
+/*
+ * Recording, for the live inspector: "record 300" adds up the next 300 whole frames, so nothing is missed between two
+ * looks at profile_map. It keeps how long each frame took, each function's totals, and everything about the slowest few
+ * frames. vizc_frame() does the adding, holding rt_rec_lock, and the inspector reads it only once it's done.
+ */
+#define REC_FRAMES 36000 /* 10 minutes at 60 frames a second */
+#define REC_WORST 5
+enum { REC_NONE, REC_ARMED, REC_ON, REC_DONE };              /* armed: it starts with the next frame */
+enum { REC_TICKS, REC_SELF, REC_CALLS, REC_ALLOCS, REC_BYTES, REC_KINDS };
+typedef struct rt_recorder {
+    i32 state, want, frames;
+    i64* frameTicks;         /* [REC_FRAMES] */
+    i64* most;               /* by id: its longest frame */
+    i64* totals;             /* [REC_KINDS][functions] */
+    i64* now;                /* the same, of the frame just ended */
+    i32 worst;               /* how many of these there are, slowest first */
+    i32 worstFrame[REC_WORST];
+    i64* worstData[REC_WORST];
+} rt_recorder;
+static rt_recorder rt_rec;
+static void* rt_rec_lock; /* an SRWLOCK */
+static i64 rt_frame_start;
+
+/* Where each pair's counts are as a recording starts (end 0) or ends (end 1). */
+static void rt_rec_edges(i32 end) {
+    if (!rt_edges) return;
+    for (i32 i = 0; i <= vizc_profile_map.size; ++i)
+        for (rt_call_edge* e = __atomic_load_n(&rt_edges[i], __ATOMIC_ACQUIRE); e; e = e->next) {
+            i64 calls = __atomic_load_n(&e->calls, __ATOMIC_RELAXED), ticks = __atomic_load_n(&e->ticks, __ATOMIC_RELAXED);
+            if (end) e->toCalls = calls, e->toTicks = ticks;
+            else e->fromCalls = calls, e->fromTicks = ticks;
+        }
+}
+
+/* The frame that has just ended, whose counts are in rt_rec.now. */
+static void rt_rec_frame(i64 took) {
+    rt_recorder* r = &rt_rec;
+    usize n = (usize)vizc_profile_map.size;
+    AcquireSRWLockExclusive(&rt_rec_lock);
+    if (r->state == REC_ARMED) { /* that was the end of a frame it saw only part of */
+        rt_rec_edges(0);
+        r->state = REC_ON;
+    } else if (r->state == REC_ON) {
+        for (usize i = 0; i < n * REC_KINDS; ++i) r->totals[i] += r->now[i];
+        for (usize i = 0; i < n; ++i)
+            if (r->now[i] > r->most[i]) r->most[i] = r->now[i];
+        i32 at = r->worst;
+        while (at > 0 && r->frameTicks[r->worstFrame[at - 1]] < took) --at;
+        if (at < REC_WORST) { /* the slowest are in order: those after it move down, and the last one's buffer is used again */
+            i32 last = r->worst < REC_WORST ? r->worst++ : REC_WORST - 1;
+            i64* data = r->worstData[last];
+            for (i32 i = last; i > at; --i) {
+                r->worstFrame[i] = r->worstFrame[i - 1];
+                r->worstData[i] = r->worstData[i - 1];
+            }
+            r->worstFrame[at] = r->frames;
+            r->worstData[at] = data;
+            memcpy(data, r->now, n * REC_KINDS * 8);
+        }
+        r->frameTicks[r->frames++] = took;
+        if (r->frames >= r->want) {
+            rt_rec_edges(1);
+            r->state = REC_DONE;
+        }
+    }
+    ReleaseSRWLockExclusive(&rt_rec_lock);
 }
 
 /* --profile: a function with a breakpoint calls this once its parameters are in their slots. frame holds
@@ -1950,22 +2077,43 @@ void clear_spikes(void) {
 i32 vizc_inspect_pause;
 static void rt_inspect_paused(void);
 
+/* A counter's value, and 0 in its place. Most functions don't run in most frames, and looking costs less than swapping. */
+static i64 rt_take(i64* counter) {
+    return __atomic_load_n(counter, __ATOMIC_RELAXED) ? __atomic_exchange_n(counter, 0, __ATOMIC_RELAXED) : 0;
+}
+
 void vizc_frame(void) {
     __atomic_fetch_add(&vizc_frames, 1, __ATOMIC_RELAXED);
-    if (__atomic_load_n(&vizc_inspect_pause, __ATOMIC_ACQUIRE)) rt_inspect_paused();
+    i64 now = vizc_timer_now();
+    i64 took = now - rt_frame_start;
+    if (__atomic_load_n(&vizc_inspect_pause, __ATOMIC_ACQUIRE)) {
+        rt_inspect_paused();
+        now = vizc_timer_now(); /* the pause is in neither frame */
+    }
+    rt_frame_start = now;
     u8* h = (u8*)vizc_heat_map.data;
     for (i32 i = 0; i < vizc_heat_map.size; ++i)
         if (h[i]) --h[i];
+    if (!vizc_profile_work) return;
     i64* shown = (i64*)vizc_profile_map.data;
     i64* spikes = (i64*)vizc_spike_map.data;
-    if (vizc_profile_work)
-        for (i32 i = 0; i < vizc_profile_map.size; ++i) {
-            shown[i] = __atomic_exchange_n(&vizc_profile_work[i], 0, __ATOMIC_RELAXED);
-            if (shown[i] > __atomic_load_n(&spikes[i], __ATOMIC_RELAXED)) __atomic_store_n(&spikes[i], shown[i], __ATOMIC_RELAXED);
-        }
     u32* calls = (u32*)vizc_call_map.data;
-    if (vizc_call_work)
-        for (i32 i = 0; i < vizc_call_map.size; ++i) calls[i] = __atomic_exchange_n(&vizc_call_work[i], 0, __ATOMIC_RELAXED);
+    i32 n = vizc_profile_map.size;
+    i32 state = __atomic_load_n(&rt_rec.state, __ATOMIC_ACQUIRE);
+    i64* rec = state == REC_ARMED || state == REC_ON ? rt_rec.now : 0;
+    for (i32 i = 0; i < n; ++i) {
+        shown[i] = rt_take(&vizc_profile_work[i]);
+        if (shown[i] > __atomic_load_n(&spikes[i], __ATOMIC_RELAXED)) __atomic_store_n(&spikes[i], shown[i], __ATOMIC_RELAXED);
+        calls[i] = __atomic_load_n(&vizc_call_work[i], __ATOMIC_RELAXED) ? __atomic_exchange_n(&vizc_call_work[i], 0, __ATOMIC_RELAXED) : 0;
+        i64 self = rt_take(&rt_self_work[i]), allocs = rt_take(&rt_alloc_work[i]), bytes = rt_take(&rt_bytes_work[i]);
+        if (!rec) continue;
+        rec[i] = shown[i];
+        rec[i + (usize)n * REC_SELF] = self;
+        rec[i + (usize)n * REC_CALLS] = calls[i];
+        rec[i + (usize)n * REC_ALLOCS] = allocs;
+        rec[i + (usize)n * REC_BYTES] = bytes;
+    }
+    if (rec) rt_rec_frame(took);
 }
 
 /* ------------------------------------------------------------------- timers */

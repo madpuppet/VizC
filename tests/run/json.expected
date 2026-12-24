@@ -1,0 +1,12 @@
+Object {"name":"Ada","scores":[3,-4.5e2,[]],"on":true,"off":false,"none":null,"in":{}}
+String "a \"quote\", a \\, a tab\t, A, é, € and 😀"
+Number 12
+not valid: [1, 2
+not valid: [1 2]
+not valid: { "a" 1 }
+not valid: nul
+not valid: "open
+not valid: 1 2
+not valid: 
+found false ''
+"line\nand \u0001"

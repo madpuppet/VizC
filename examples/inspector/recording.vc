@@ -1,0 +1,528 @@
+// A recording of a running program: what a --profile build added up over a number of whole frames (the record requests
+// of lib/inspect_client.vc), as numbers, and the reports that inspector_mcp.vc makes from it.
+import "../../lib/inspect_client.vc";
+
+struct RecordedFunc
+{
+    i32 id;
+    string name;
+    string file;
+    i32 line;
+    i64 ticks;                           // the whole recording's: what it called included,
+    i64 self;                            // and not
+    i64 calls;
+    i64 allocs;
+    i64 bytes;
+    i64 most;                            // its longest frame, in ticks
+};
+struct RecordedEdge { i32 caller; i32 callee; i64 calls; i64 ticks; };          // places in funcs; caller -1: a thread's first
+struct RecordedFrame { i32 index; i64 ticks; array<RecordedFunc> funcs; };      // a slow one: funcs have only id and numbers
+struct RecordedPass { string name; i32 depth; f64 ms; f64 most; i32 looks; };   // ms: the total of all the looks
+
+struct Recording
+{
+    string text;                         // as it was collected, and as it's saved
+    string program;
+    f64 perMs;                           // ticks in a ms
+    f64 probe;                           // ms that timing one call costs
+    array<i64> frames;                   // how long each took
+    array<RecordedFunc> funcs;
+    array<RecordedEdge> edges;
+    array<RecordedFrame> worst;
+    array<RecordedPass> passes;          // the GPU's
+    i32 looks;                           // how many times those were read
+
+    f64 count() { return cast<f64>(frames.size()); };
+    f64 ms(i64 ticks) { return cast<f64>(ticks) / perMs; };
+    f64 each(i64 ticks) { return cast<f64>(ticks) / perMs / count(); };         // ms in an average frame
+
+    // Splits text up into the rest. False if it isn't a recording.
+    bool parse()
+    {
+        frames.clear(); funcs.clear(); edges.clear(); worst.clear(); passes.clear();
+        looks = 0;
+        array<i32> places;               // in funcs, by id
+        string part;
+        array<string> lines = text.split("\n");
+        iterate<i, line&> lines
+        {
+            if (line.size() == 0) { continue; };
+            if (line[0] == '#') { part = line; if (part == "#gpu") { looks += 1; startPasses(); }; continue; };
+            array<string> f = line.split("\t");
+            switch (part)
+            {
+                case "#status":
+                    array<string> pair = line.split(" ");
+                    if (pair[0] == "program") { program = line.substring(8); }
+                    elif (pair[0] == "tps") { perMs = pair[1].to_f64() / 1000.0; }
+                    elif (pair[0] == "probe") { probe = pair[1].to_f64() / 1000000.0; };
+                case "#frames":
+                    array<string> ticks = line.split(" ");
+                    iterate<k, t&> ticks { frames.append(t.to_i64()); };
+                case "#names":
+                    if (f.size() < 4) { continue; };
+                    RecordedFunc named;
+                    named.id = f[0].to_i32();
+                    named.name = f[1];
+                    named.file = f[2];
+                    named.line = f[3].to_i32();
+                    while (places.size() <= named.id) { places.append(-1); };
+                    places[named.id] = funcs.size();
+                    funcs.append(named);
+                case "#funcs":
+                    if (f.size() < 7 || f[0].to_i32() >= places.size()) { continue; };
+                    i32 at = places[f[0].to_i32()];
+                    if (at < 0) { continue; };
+                    counts(funcs[at], f);
+                    funcs[at].most = f[6].to_i64();
+                case "#edges":
+                    if (f.size() < 4) { continue; };
+                    RecordedEdge e = { place(places, f[0].to_i32()), place(places, f[1].to_i32()), f[2].to_i64(), f[3].to_i64() };
+                    if (e.callee >= 0) { edges.append(e); };
+                case "#worst":
+                    if (f[0] == "frame") { RecordedFrame w; w.index = f[1].to_i32(); w.ticks = f[2].to_i64(); worst.append(w); continue; };
+                    if (f.size() < 6 || worst.size() == 0) { continue; };
+                    RecordedFunc row;
+                    row.id = place(places, f[0].to_i32());
+                    if (row.id < 0) { continue; };
+                    counts(row, f);
+                    worst[worst.size() - 1].funcs.append(row);
+                case "#gpu":
+                    if (f.size() >= 5) { addPass(f); };
+                default:
+            };
+        };
+        flushPass();
+        return frames.size() > 0 && perMs > 0.0;
+    };
+
+    i32 place(array<i32> &places, i32 id) { if (id < 0 || id >= places.size()) { return -1; }; return places[id]; };
+    void counts(RecordedFunc &f, array<string> &fields)
+    {
+        f.ticks = fields[1].to_i64();
+        f.self = fields[2].to_i64();
+        f.calls = fields[3].to_i64();
+        f.allocs = fields[4].to_i64();
+        f.bytes = fields[5].to_i64();
+    };
+
+    // A look at the GPU's times is an array of structs with name, depth and ms, as Voyager's gGpuTimers.times is.
+    // Passes with the same name in one look add up.
+    RecordedPass pass;
+    bool inPass;
+    array<f64> look;                     // this look's ms, by place in passes
+    void startPasses() { flushPass(); countup<i> 0..look.size() - 1 { look[i] = 0.0; }; };
+    void addPass(array<string> &f)
+    {
+        if (f[0] == "1") { flushPass(); inPass = true; }
+        elif (f[2] == "name") { pass.name = f[4].replace("\"", ""); }
+        elif (f[2] == "depth") { pass.depth = f[4].to_i32(); }
+        elif (f[2] == "ms") { pass.ms = f[4].to_f64(); };
+    };
+    void flushPass()
+    {
+        // a look can catch the array changing: a name that can't be read isn't one, and no pass takes 10 s
+        if (inPass && pass.name.size() > 0 && pass.name[0] != '<' && pass.ms >= 0.0 && pass.ms < 10000.0)
+        {
+            i32 at = 0;
+            while (at < passes.size() && (passes[at].name != pass.name || passes[at].depth != pass.depth)) { at += 1; };
+            if (at == passes.size()) { RecordedPass made; made.name = pass.name; made.depth = pass.depth; passes.append(made); look.append(0.0); };
+            passes[at].ms += pass.ms;
+            if (look[at] == 0.0) { passes[at].looks += 1; };
+            look[at] += pass.ms;
+            if (look[at] > passes[at].most) { passes[at].most = look[at]; };
+        };
+        RecordedPass none;
+        pass = none;
+        inPass = false;
+    };
+
+    i32 find(string &name)               // in funcs: by its whole name, else the one that took longest with name in it, else -1
+    {
+        i32 best = -1;
+        string low = name.lower();
+        iterate<i, f&> funcs
+        {
+            if (f.name == name) { return i; };
+            if (f.name.lower().contains(low) && (best < 0 || f.ticks > funcs[best].ticks)) { best = i; };
+        };
+        return best;
+    };
+};
+
+// ------------------------------------------------------------------ collecting one
+
+bool recordAdd(InspectClient &c, string &heading, string &request, Recording &r, string &error)
+{
+    array<string> lines;
+    if (!c.request(request, lines)) { error = "the program closed"; return false; };
+    if (lines.size() == 1 && lines[0].starts_with("error")) { error = lines[0].substring(6); return false; };
+    r.text += heading + "\n";
+    iterate<i, line&> lines { r.text += line + "\n"; };
+    return true;
+};
+
+// Records the program for so many frames (or, if that's 0, seconds). gpu is the path of the GPU's times.
+bool record(InspectClient &c, i32 frames, f64 seconds, string &gpu, Recording &r, string &error)
+{
+    r.text = "";
+    array<string> lines;
+    i32 want = frames;
+    if (want <= 0) { want = 36000; };
+    f64 limit = seconds;
+    if (frames > 0) { limit = 60.0; };                       // so a program that has stopped can't hold it for ever
+    if (!recordAdd(c, "#status", "status", r, error) || !c.request("status", lines)) { return false; };
+    if (inspect_status_number(lines, "paused") == 1) { error = "the program is paused: resume it first"; return false; };
+    if (!c.request(string.format("record {}", want), lines)) { error = "the program closed"; return false; };
+    if (lines.size() == 0 || lines[0] != "ok")
+    {
+        error = "the program was built by a VIZC without recordings: build it again";
+        return false;
+    };
+    i64 start = timer_now();
+    bool hasGpu = true;
+    while (true)
+    {
+        sleep_ms(40);
+        if (!c.request("record_status", lines) || lines.size() == 0) { error = "the program closed"; return false; };
+        if (lines[0].starts_with("done")) { break; };
+        if (hasGpu && lines[0].starts_with("on"))
+        {
+            if (!c.request("value 3 " + gpu, lines)) { error = "the program closed"; return false; };
+            hasGpu = lines.size() > 0 && !lines[0].starts_with("error");
+            if (hasGpu) { r.text += "#gpu\n"; iterate<i, line&> lines { r.text += line + "\n"; }; };
+        };
+        if (cast<f64>(timer_now() - start) / cast<f64>(timer_ticks_per_second()) >= limit)
+        {
+            c.request("record_stop", lines);
+            break;
+        };
+    };
+    if (!c.request("record_status", lines) || lines.size() == 0) { error = "the program closed"; return false; };
+    if (!lines[0].starts_with("done")) { error = "no frame ended: is the program paused, or doesn't it call vizc_frame()?"; return false; };
+    if (!recordAdd(c, "#names", "funcs", r, error) || !recordAdd(c, "#frames", "record_frames", r, error) ||
+        !recordAdd(c, "#funcs", "record_funcs", r, error) || !recordAdd(c, "#edges", "record_edges", r, error) ||
+        !recordAdd(c, "#worst", "record_worst", r, error)) { return false; };
+    if (!r.parse()) { error = "the recording can't be read"; return false; };
+    return true;
+};
+
+bool recordingLoad(string &path, Recording &r, string &error)
+{
+    file f;
+    i64 n;
+    if (file_open(path, file_open_mode.Read, f) != file_error_code.Success) { error = "can't open " + path; return false; };
+    i64 size;
+    file_size(f, size);
+    r.text = "";
+    file_read(f, size, r.text, n);
+    file_close(f);
+    if (!r.parse()) { error = path + " isn't a recording"; return false; };
+    return true;
+};
+
+bool recordingSave(string &path, Recording &r)
+{
+    file f;
+    if (file_open(path, file_open_mode.Create, f) != file_error_code.Success) { return false; };
+    bool ok = fprint(f, r.text) == file_error_code.Success;
+    file_close(f);
+    return ok;
+};
+
+// ------------------------------------------------------------------ reports
+
+// The indexes 0.. of keys, largest key first (a heap sort: there can be thousands).
+void largestFirst(array<f64> &keys, array<i32> &order)
+{
+    order.clear();
+    countup<i> 0..keys.size() - 1 { order.append(i); };
+    countdown<i> order.size() / 2 - 1..0 { siftDown(keys, order, i, order.size()); };
+    countdown<end> order.size() - 1..1
+    {
+        i32 swap = order[0];
+        order[0] = order[end];
+        order[end] = swap;
+        siftDown(keys, order, 0, end);
+    };
+};
+void siftDown(array<f64> &keys, array<i32> &order, i32 from, i32 end)     // the smallest at the top
+{
+    i32 at = from;
+    while (at * 2 + 1 < end)
+    {
+        i32 child = at * 2 + 1;
+        if (child + 1 < end && keys[order[child + 1]] < keys[order[child]]) { child += 1; };
+        if (keys[order[at]] <= keys[order[child]]) { return; };
+        i32 swap = order[at];
+        order[at] = order[child];
+        order[child] = swap;
+        at = child;
+    };
+};
+
+struct FrameTimes { f64 average; f64 median; f64 p95; f64 p99; f64 longest; };
+FrameTimes frameTimes(Recording &r)
+{
+    array<f64> all;
+    f64 total = 0.0;
+    iterate<i, t> r.frames { all.append(r.ms(t)); total += r.ms(t); };
+    array<i32> order;
+    largestFirst(all, order);
+    i32 n = order.size();
+    return { total / cast<f64>(n), all[order[n / 2]], all[order[n / 20]], all[order[n / 100]], all[order[0]] };
+};
+
+string funcPlace(RecordedFunc &f)
+{
+    string path = f.file.replace("\\", "/");
+    array<string> parts = path.split("/");
+    return string.format("{}:{}", parts[parts.size() - 1], f.line);
+};
+
+f64 callsOf(Recording &r) { i64 n = 0; iterate<i, f&> r.funcs { n += f.calls; }; return cast<f64>(n) / r.count(); };
+
+string profileReport(Recording &r, string &sort, i32 top, string &filter)
+{
+    FrameTimes t = frameTimes(r);
+    string out = string.format("{}: {} frames in {:.2f} s, {:.1f} a second\n", r.program, r.frames.size(), t.average * r.count() / 1000.0, 1000.0 / t.average);
+    out += string.format("frame ms: average {:.3f}, median {:.3f}, 95% {:.3f}, 99% {:.3f}, longest {:.3f}\n", t.average, t.median, t.p95, t.p99, t.longest);
+    f64 calls = callsOf(r);
+    out += string.format("profiling itself: about {:.3f} ms a frame ({:.0f} calls, {:.0f} ns or more each), so tiny functions look slower than they are\n",
+                         calls * r.probe, calls, r.probe * 1000000.0);
+
+    if (r.passes.size() > 0)
+    {
+        out += string.format("\nGPU passes, ms in the frames they're in (from {} looks, not every frame):\n   average   longest  pass\n", r.looks);
+        iterate<i, p&> r.passes
+        {
+            string indent;
+            countup<k> 1..p.depth { indent += "  "; };
+            out += string.format("{:>10.3f}{:>10.3f}  {}{}\n", p.ms / cast<f64>(p.looks), p.most, indent, p.name);
+        };
+    };
+
+    array<f64> keys;
+    string low = filter.lower();
+    i64 allocs = 0;
+    i64 bytes = 0;
+    iterate<i, f&> r.funcs
+    {
+        allocs += f.allocs;
+        bytes += f.bytes;
+        f64 key = cast<f64>(f.self);
+        switch (sort)
+        {
+            case "total": key = cast<f64>(f.ticks);
+            case "calls": key = cast<f64>(f.calls);
+            case "allocs": key = cast<f64>(f.allocs);
+            case "bytes": key = cast<f64>(f.bytes);
+            case "longest": key = cast<f64>(f.most);
+            default:
+        };
+        if (low.size() > 0 && !f.name.lower().contains(low) && !f.file.lower().contains(low)) { key = 0.0; };
+        keys.append(key);
+    };
+    array<i32> order;
+    largestFirst(keys, order);
+    out += string.format("\nheap blocks a frame: {:.1f}, {:.1f} KB\n", cast<f64>(allocs) / r.count(), cast<f64>(bytes) / r.count() / 1024.0);
+    out += string.format("\nfunctions, in an average frame, by {} (total has what it called in it, self doesn't; longest is total's; every thread's added up):\n", sort);
+    out += "   self ms  total ms     calls    allocs        KB   longest  function\n";
+    iterate<i, at> order
+    {
+        if (i >= top || keys[at] <= 0.0) { break; };
+        RecordedFunc &f := r.funcs[at];
+        out += string.format("{:>10.3f}{:>10.3f}{:>10.1f}{:>10.1f}{:>10.1f}{:>10.3f}  {}  ({})\n", r.each(f.self), r.each(f.ticks),
+                             cast<f64>(f.calls) / r.count(), cast<f64>(f.allocs) / r.count(), cast<f64>(f.bytes) / r.count() / 1024.0,
+                             r.ms(f.most), f.name, funcPlace(f));
+    };
+
+    out += "\nslowest frames, and where they spent more than an average one (self ms):\n";
+    iterate<i, w&> r.worst
+    {
+        out += string.format("  frame {}: {:.3f} ms, {:.1f} x the median\n", w.index, r.ms(w.ticks), r.ms(w.ticks) / t.median);
+        keys.clear();
+        iterate<k, f&> w.funcs { keys.append(r.ms(f.self) - r.each(r.funcs[f.id].self)); };
+        largestFirst(keys, order);
+        iterate<k, at> order
+        {
+            if (k >= 5 || keys[at] < 0.05) { break; };
+            RecordedFunc &f := w.funcs[at];
+            RecordedFunc &usual := r.funcs[f.id];
+            out += string.format("    +{:.3f}  {}: {:.3f} instead of {:.3f}, {} calls instead of {:.1f}, {} allocs instead of {:.1f}\n", keys[at], usual.name,
+                                 r.ms(f.self), r.each(usual.self), f.calls, cast<f64>(usual.calls) / r.count(), f.allocs, cast<f64>(usual.allocs) / r.count());
+        };
+    };
+    return out;
+};
+
+// Who calls a function, and what it calls.
+string callersReport(Recording &r, i32 which)
+{
+    RecordedFunc &f := r.funcs[which];
+    string out = string.format("{}  ({}:{})\nin an average frame: {:.1f} calls, {:.3f} ms, {:.3f} of it its own, {:.1f} allocs\n", f.name, f.file, f.line,
+                               cast<f64>(f.calls) / r.count(), r.each(f.ticks), r.each(f.self), cast<f64>(f.allocs) / r.count());
+    countup<side> 0..1
+    {
+        if (side == 0) { out += "\ncalled by:\n        ms     calls\n"; } else { out += "\ncalls:\n        ms     calls\n"; };
+        array<f64> keys;
+        iterate<i, e&> r.edges
+        {
+            f64 key = -1.0;
+            if ((side == 0 && e.callee == which) || (side == 1 && e.caller == which)) { key = cast<f64>(e.ticks); };
+            keys.append(key);
+        };
+        array<i32> order;
+        largestFirst(keys, order);
+        iterate<i, at> order
+        {
+            if (keys[at] < 0.0 || i >= 40) { break; };
+            RecordedEdge &e := r.edges[at];
+            string name = "(where a thread starts, or C code calls it)";
+            if (side == 1) { name = r.funcs[e.callee].name; } elif (e.caller >= 0) { name = r.funcs[e.caller].name; };
+            out += string.format("{:>10.3f}{:>10.1f}  {}\n", r.each(e.ticks), cast<f64>(e.calls) / r.count(), name);
+        };
+    };
+    return out;
+};
+
+struct TreeWalk { Recording &r; string out; f64 least; i32 deepest; array<i32> path; };
+
+// What a function called, below it. share is how much of the function's time was spent for this caller: the recording knows
+// each pair of caller and callee, not whole call stacks, so time is split between callers as their pairs' times are.
+void treeBelow(TreeWalk &w, i32 which, f64 share)
+{
+    if (w.path.size() >= w.deepest) { return; };
+    w.path.append(which);
+    array<f64> keys;
+    array<i32> found;
+    iterate<i, e&> w.r.edges
+    {
+        if (e.caller != which) { continue; };
+        bool inside = false;
+        iterate<k, p> w.path { if (p == e.callee) { inside = true; }; };
+        f64 ms = w.r.each(e.ticks) * share;
+        if (!inside && ms >= w.least) { keys.append(ms); found.append(i); };
+    };
+    array<i32> order;
+    largestFirst(keys, order);
+    iterate<i, at> order
+    {
+        RecordedEdge &e := w.r.edges[found[at]];
+        treeLine(w, e.callee, keys[at], cast<f64>(e.calls) / w.r.count() * share);
+        f64 all = cast<f64>(w.r.funcs[e.callee].ticks);
+        f64 part = 1.0;
+        if (all > 0.0) { part = cast<f64>(e.ticks) * share / all; };
+        if (part > 1.0) { part = 1.0; };
+        treeBelow(w, e.callee, part);
+    };
+    w.path.remove(w.path.size() - 1);
+};
+void treeLine(TreeWalk &w, i32 which, f64 ms, f64 calls)
+{
+    string indent;
+    countup<k> 1..w.path.size() { indent += "  "; };
+    w.out += string.format("{:>10.3f}{:>10.1f}  {}{}\n", ms, calls, indent, w.r.funcs[which].name);
+};
+
+// From a function down, or from where each thread starts if which is -1.
+string treeReport(Recording &r, i32 which, f64 least, i32 deepest)
+{
+    TreeWalk w;
+    w.r := r;
+    w.least = least;
+    w.deepest = deepest;
+    w.out = "        ms     calls  (in an average frame, what it called included)\n";
+    if (which >= 0)
+    {
+        treeLine(w, which, r.each(r.funcs[which].ticks), cast<f64>(r.funcs[which].calls) / r.count());
+        treeBelow(w, which, 1.0);
+        return w.out;
+    };
+    // The roots: called by no function, or still running, like main, which has no time of its own until it returns.
+    iterate<i, f&> r.funcs
+    {
+        bool root = false;
+        bool called = false;
+        f64 below = 0.0;
+        iterate<k, e&> r.edges
+        {
+            if (e.callee == i) { if (e.caller < 0) { root = true; } else { called = true; }; };
+            if (e.caller == i) { below += r.each(e.ticks); };
+        };
+        if ((!root && called) || (!root && below == 0.0)) { continue; };
+        f64 ms = r.each(f.ticks);
+        if (f.calls == 0) { ms = below; };
+        if (ms < least) { continue; };
+        treeLine(w, i, ms, cast<f64>(f.calls) / r.count());
+        treeBelow(w, i, 1.0);
+    };
+    return w.out;
+};
+
+string change(f64 before, f64 after)
+{
+    if (before <= 0.0) { return "new"; };
+    return string.format("{:+.1f}%", (after - before) * 100.0 / before);
+};
+
+// What changed between two recordings, whose programs can be different builds: functions are matched by name.
+string compareReport(Recording &a, Recording &b, i32 top)
+{
+    FrameTimes ta = frameTimes(a);
+    FrameTimes tb = frameTimes(b);
+    string out = string.format("before: {} frames, after: {} frames\n\nframe ms      before     after\n", a.frames.size(), b.frames.size());
+    out += string.format("average   {:>10.3f}{:>10.3f}  {}\n", ta.average, tb.average, change(ta.average, tb.average));
+    out += string.format("median    {:>10.3f}{:>10.3f}  {}\n", ta.median, tb.median, change(ta.median, tb.median));
+    out += string.format("95%       {:>10.3f}{:>10.3f}  {}\n", ta.p95, tb.p95, change(ta.p95, tb.p95));
+    out += string.format("99%       {:>10.3f}{:>10.3f}  {}\n", ta.p99, tb.p99, change(ta.p99, tb.p99));
+    out += string.format("longest   {:>10.3f}{:>10.3f}  {}\n", ta.longest, tb.longest, change(ta.longest, tb.longest));
+    if (a.passes.size() > 0 && b.passes.size() > 0)
+    {
+        out += "\nGPU passes, ms\n";
+        iterate<i, p&> b.passes
+        {
+            iterate<k, q&> a.passes
+            {
+                if (q.name != p.name || q.depth != p.depth) { continue; };
+                f64 was = q.ms / cast<f64>(q.looks);
+                f64 now = p.ms / cast<f64>(p.looks);
+                out += string.format("{:>10.3f}{:>10.3f}  {}  {}\n", was, now, change(was, now), p.name);
+            };
+        };
+    };
+    hashtable<i32> old;
+    iterate<i, f&> a.funcs { old.insert(f.name.hash(), i); };
+    array<f64> keys;
+    array<i32> before;
+    iterate<i, f&> b.funcs
+    {
+        i32 was = -1;
+        i64 h = f.name.hash();
+        if (old.contains(h)) { was = old.find(h); old.remove(h); };
+        before.append(was);
+        f64 moved = b.each(f.self);
+        if (was >= 0) { moved -= a.each(a.funcs[was].self); };
+        if (moved < 0.0) { moved = -moved; };
+        keys.append(moved);
+    };
+    array<i32> order;
+    largestFirst(keys, order);
+    out += "\nfunctions whose own time changed most, in an average frame\n   self ms before and after      calls before and after     allocs before and after\n";
+    iterate<i, at> order
+    {
+        if (i >= top || keys[at] < 0.0005) { break; };
+        RecordedFunc none;
+        RecordedFunc &now := b.funcs[at];
+        RecordedFunc &was := none;
+        if (before[at] >= 0) { was := a.funcs[before[at]]; };
+        out += string.format("{:>10.3f}{:>10.3f} {:>8} {:>10.1f}{:>10.1f}     {:>10.1f}{:>10.1f}  {}\n", a.each(was.self), b.each(now.self),
+                             change(a.each(was.self), b.each(now.self)), cast<f64>(was.calls) / a.count(), cast<f64>(now.calls) / b.count(),
+                             cast<f64>(was.allocs) / a.count(), cast<f64>(now.allocs) / b.count(), now.name);
+    };
+    iterate<i, at&> old
+    {
+        if (a.each(a.funcs[at].self) >= 0.01) { out += string.format("gone: {} took {:.3f} ms\n", a.funcs[at].name, a.each(a.funcs[at].self)); };
+    };
+    return out;
+};

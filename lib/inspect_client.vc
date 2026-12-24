@@ -16,9 +16,14 @@
 //   clear_spikes    starts spike_map again at 0
 //   heap            count, bytes, type: the live new objects by type
 //   values [depth]  depth, kind (c: children follow, -: a leaf), name, type, value: sections globals, watched, heap
+//   value depth path    the same for one value: globals/game/party/[2]/name
+//   set path<tab>value  changes a number, bool or enum, and gives its new line
 //   pause, resume, step
+//   record frames   adds up that many whole frames; record_stop, record_status and record_frames, _funcs, _edges and _worst
+//                   go with it (runtime/vizrt_inspect.c has their formats, examples/inspector/recording.vc reads them)
 //
-// examples/inspector/inspector.vc is the graphical inspector built on it.
+// examples/inspector/inspector.vc is the graphical inspector built on it, and inspector_mcp.vc one for AI assistants.
+// A program serves up to four clients at once.
 
 // ------------------------------------------------------------------ text helpers
 
@@ -141,7 +146,7 @@ struct InspectClient
     file pipe;
     string partial;                  // a reply line read only in part so far
 
-    // Connects to a target's pipe (waiting up to half a second if another inspector has it).
+    // Connects to a target's pipe (waiting up to half a second if it has all the inspectors it can).
     bool open(string &pipeName)
     {
         close();

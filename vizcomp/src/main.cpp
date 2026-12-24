@@ -902,6 +902,7 @@ int main(int argc, char** argv) {
                                         "-ffunction-sections", "-fdata-sections"};
         // Unwind tables for the runtime too, so stacks can be walked through it (stacktrace(), debuggers).
         if (isRuntime) cmd.insert(cmd.end(), {"-ffreestanding", "-fasynchronous-unwind-tables"});
+        if (isRuntime && gProfile) cmd.push_back("-DVIZC_PROFILE=1"); // it counts allocations, which other builds needn't pay for
         if (gDebugInfo) cmd.insert(cmd.end(), {"-g", "-gcodeview"});
         cmd.insert(cmd.end(), {"-c", src.string(), "-o", obj.string()});
         objects.push_back(obj.string());
